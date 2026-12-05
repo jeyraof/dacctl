@@ -41,7 +41,7 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 
 - [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite가 쓰는 8바이트 HID 프로토콜
 - [WalkPlay HID](walkplay/hid.md): NiceHCK Octave 등 여러 브랜드의 DSP 동글이 쓰는 리포트 `0x4B` 프로토콜
-- [FiiO HID](fiio/hid.md): FiiO BTR25 등이 쓰는 리포트 `0x07` 프로토콜 (`AA 0A` / `BB 0B` 프레임, CRC-8)
+- [FiiO HID](fiio/hid.md): FiiO BTR25 등 FiiO·JadeAudio·SNOWSKY 장비가 쓰는 프로토콜 (`AA 0A` / `BB 0B` 프레임, CRC-8, 리포트 `0x07` 등). 장치는 product string으로 식별
 
 ## 작성 규칙
 

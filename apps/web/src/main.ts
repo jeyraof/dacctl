@@ -1,5 +1,5 @@
 import "./style.css";
-import init, { Driver, hidVendorIds, identify, type ModelInfo, models, type Update } from "../wasm/dacctl_wasm.js";
+import init, { Driver, hidFilters, identify, type ModelInfo, models, type Update } from "../wasm/dacctl_wasm.js";
 import { type Control, createControl } from "./controls.ts";
 import { createDeviceList, deviceImage, verifiedMark } from "./devices.ts";
 import { createEqPanel, EQ_PANEL_SETTINGS, type EqPanel } from "./eq.ts";
@@ -174,6 +174,10 @@ function applyUpdates(updates: Update[]): void {
       active.eq?.showSetting(update.key, update.value);
     }
     else if (update.type === "firmware") ui.firmware.textContent = `Firmware ${update.version}`;
+    else if (update.type === "warning") {
+      logInfo("warn", update.text);
+      showNotice(update.text);
+    }
     else active.eq?.show(active.session.driver.eq());
   }
 }
@@ -318,11 +322,14 @@ async function connectHid(device: HIDDevice, modelId: string): Promise<void> {
   }
 }
 
-/** Opens Chrome's device picker, showing every supported vendor's devices or only `model`'s. */
+/**
+ * Opens Chrome's device picker, showing every supported device or only those that may be `model`: its USB
+ * ids, and the devices it is identified among by product string.
+ */
 async function requestDevice(model?: ModelInfo): Promise<void> {
-  const filters = model
-    ? model.hidIds.map(({ vendorId, productId }) => ({ vendorId, productId }))
-    : hidVendorIds().map((vendorId) => ({ vendorId }));
+  const filters: HIDDeviceFilter[] = model
+    ? [...model.hidIds.map(({ vendorId, productId }) => ({ vendorId, productId })), ...model.nameFilters]
+    : hidFilters();
   let devices: HIDDevice[];
   try {
     devices = await navigator.hid.requestDevice({ filters });

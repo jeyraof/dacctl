@@ -41,7 +41,9 @@ interface WaitingSet {
  * - Every input report goes to `driver.handleInput` with its report id.
  * - Requests go out one at a time. A request that expects a reply waits up to `timeoutMs`
  *   for a report that `isReply` accepts and is resent up to `retries` times.
- * - After each request the session waits `settleMs` before sending the next one.
+ * - After each request the session waits `settleMs`, then sends whatever `driver.takeRequests()`
+ *   returns before the remaining requests.
+ * - A request marked `padToReportSize` is zero-padded to the device's output report length.
  */
 export class Session {
   private queue: Promise<unknown> = Promise.resolve();
@@ -66,11 +68,9 @@ export class Session {
   init(): Promise<number> {
     return this.enqueue(async () => {
       let unanswered = 0;
-      const queue = this.driver.initRequests();
-      for (let request = queue.shift(); request; request = queue.shift()) {
+      await this.runAll(this.driver.initRequests(), async (request) => {
         if (!(await this.run(request))) unanswered++;
-        queue.unshift(...this.driver.takeRequests());
-      }
+      });
       return unanswered;
     });
   }
@@ -92,9 +92,7 @@ export class Session {
       this.waitingSets.delete(key);
       const requests = this.driver.set(key, entry.value);
       this.log("info", `set ${key} = ${entry.value}`);
-      for (const request of requests) {
-        if (!(await this.run(request))) throw new Error(`no reply to ${hex(request.data)}`);
-      }
+      await this.runAll(requests, (request) => this.runOrThrow(request));
     });
     return entry.done;
   }
@@ -104,9 +102,7 @@ export class Session {
     return this.enqueue(async () => {
       const requests = this.driver.setEq(eq);
       this.log("info", `set EQ (${requests.length} frames)`);
-      for (const request of requests) {
-        if (!(await this.run(request))) throw new Error(`no reply to ${hex(request.data)}`);
-      }
+      await this.runAll(requests, (request) => this.runOrThrow(request));
     });
   }
 
@@ -127,10 +123,35 @@ export class Session {
     return result;
   }
 
+  /**
+   * Sends requests in order with `send`, each followed by any queries the driver asks for after it (such
+   * as one per EQ band once the band count is known).
+   */
+  private async runAll(requests: DeviceRequest[], send: (request: DeviceRequest) => Promise<void>): Promise<void> {
+    const queue = [...requests];
+    for (let request = queue.shift(); request; request = queue.shift()) {
+      await send(request);
+      queue.unshift(...this.driver.takeRequests());
+    }
+  }
+
+  private async runOrThrow(request: DeviceRequest): Promise<void> {
+    if (!(await this.run(request))) throw new Error(`no reply to ${hex(request.data)}`);
+  }
+
+  /** The bytes to send: the request's data, zero-padded to the output report length when it asks for that. */
+  private payload(request: DeviceRequest): Uint8Array<ArrayBuffer> {
+    const data = request.data;
+    const length = request.padToReportSize ? (this.link.outputReportLength(request.reportId) ?? 0) : 0;
+    // A fresh ArrayBuffer: WebHID rejects views of shared or resizable buffers.
+    const out = new Uint8Array(Math.max(data.length, length));
+    out.set(data);
+    return out;
+  }
+
   /** Sends one request. Resolves to false when it expected a reply and none arrived. */
   private async run(request: DeviceRequest): Promise<boolean> {
-    // Copy into a fresh ArrayBuffer: WebHID rejects views of shared or resizable buffers.
-    const data = new Uint8Array(request.data);
+    const data = this.payload(request);
     for (let attempt = 0; attempt <= request.retries; attempt++) {
       if (this.closed) throw new Error("device is disconnected");
       const reply = request.expectsReply ? this.waitForReply(request) : null;

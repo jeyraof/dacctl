@@ -32,12 +32,13 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 
 | API | 역할 |
 | --- | --- |
-| `models()`, `identify(info)` | 지원 장비 목록, 연결된 장비 식별 (VID/PID → product string 순) |
-| `hid_vendor_ids()` | WebHID `requestDevice` 필터 등에 쓸 VID 목록 |
+| `models()`, `identify(info)` | 지원 장비 목록, 연결된 장비 식별 (VID/PID → product string 순. product string은 같은 VID의 모델이나 `DeviceModel.name_filters`가 받아들이는 장치에서만. 펌웨어 부트로더·복구 장치는 식별하지 않음) |
+| `hid_filters()` | WebHID `requestDevice` 등 장치 선택 창의 필터 (모델의 VID 전체, 그리고 `name_filters`) |
 | `DeviceModel.settings` | 장비가 가진 설정과 값 범위·선택지·기본 라벨·단위 (UI 자동 생성용). 범위 값은 정수이고, 소수가 필요한 설정은 `Unit.decimals`로 표시 배율을 정함 (예: 마이크 게인 0.1 dB 단위) |
 | `Driver::init_requests()` | 연결 직후 보낼 조회 목록 |
 | `Driver::set(id, value)` | 설정 변경에 필요한 요청 목록 |
-| `Driver::handle_input(report_id, bytes)` | 입력 리포트를 해석해 상태 갱신 목록을 돌려줌. 번호 없는 리포트의 `report_id`는 0 |
+| `Driver::handle_input(report_id, bytes)` | 입력 리포트를 해석해 상태 갱신 목록(`Update`: 설정 값, 펌웨어, EQ, 사용자에게 보일 경고)을 돌려줌. 번호 없는 리포트의 `report_id`는 0 |
+| `Driver::take_requests()` | 방금 알게 된 것 때문에 필요한 요청 (밴드 수를 읽은 뒤의 밴드 읽기 등). 러너가 요청마다 부름 |
 | `DeviceModel.eq`, `Driver::eq()`, `Driver::set_eq(eq)` | 파라메트릭 EQ가 있는 장비의 범위, 현재 값, 적용 요청. 밴드 계산과 응답 곡선은 `eq` 모듈 |
 | `Request` | 보낼 바이트, 응답 판별 규칙, 타임아웃, 재시도 횟수, 다음 요청까지 기다릴 시간(`settle_ms`) |
 
@@ -50,7 +51,8 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 
 1. 장치를 열고 입력 리포트 수신을 시작한다. **모든 입력**을 리포트 ID와 함께 `handle_input`에 넘긴다.
 2. `Request`를 **하나씩** 보낸다. `reply`가 있으면 `is_reply`를 만족하는 입력을 `timeout_ms`만큼 기다리고,
-   오지 않으면 `retries`만큼 다시 보낸다. 그다음 `settle_ms`만큼 기다린 뒤 다음 요청을 보낸다.
+   오지 않으면 `retries`만큼 다시 보낸다. 그다음 `settle_ms`만큼 기다리고, `take_requests()`가 돌려준 요청을 남은 요청보다 먼저 보낸다
+   (초기 조회, 설정 변경, EQ 적용 모두). `Packet::HidOutputPadded`는 장치 설명자의 출력 리포트 길이까지 0으로 채워 보낸다.
 3. 돌아온 `Update`를 UI 상태에 반영한다.
 
 WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있습니다. 위 세 가지에 더해 다음 규칙을 따릅니다.
@@ -80,7 +82,7 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
 
 `crates/dacctl-core/src/devices/` 아래에 제조사마다 폴더가 하나 있고, 그 `mod.rs`가 제조사의 모델 목록(`MODELS`)을 내보냅니다.
 `registry.rs`는 제조사 목록을 이어 붙이기만 하므로, 모델을 추가할 때는 그 제조사 폴더만 고칩니다 (제조사를 추가할 때만 `registry.rs`와 `devices/mod.rs`를 고침).
-`hid_vendor_ids()`도 등록된 모델에서 만들어지므로 새 VID가 있는 모델은 자동으로 장치 선택 창의 필터에 들어갑니다.
+`hid_filters()`도 등록된 모델에서 만들어지므로 새 VID나 `name_filters`가 있는 모델은 자동으로 장치 선택 창의 필터에 들어갑니다.
 
 ```
 devices/
@@ -89,9 +91,10 @@ devices/
            hid8.rs     iBasso 전용 프로토콜과 그 모델 (DC-Tonfa, DC-Elite)
   nicehck/ mod.rs      MODELS, VENDOR_ID
            octave.rs   모델 정의 (WalkPlay `Profile`)
-  fiio/    mod.rs      MODELS, VENDOR_ID
-           hid.rs      FiiO 전용 프로토콜 (드라이버)
-           btr25.rs    모델 정의
+  fiio/    mod.rs      MODELS, VENDOR_ID, APP_FILTERS (공식 웹앱의 장치 필터), NEVER_OPEN (부트로더·복구 장치)
+           hid.rs      FiiO 전용 프로토콜 (드라이버 `FiioDriver`, 모델별 `Profile`)
+           btr25.rs    모델 정의 (FiiO `Profile`)
+           testing.rs  모델 테스트용 도우미 (테스트 빌드에만)
 ```
 
 모델마다 `DeviceModel.verified`가 있습니다. 실기기 검증(L3)을 마친 모델만 `true`입니다 ([장비 지원 단계](#장비-지원-단계)).
@@ -111,7 +114,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 - **wasm 빌드:** `pnpm wasm`이 `dacctl-wasm`을 `wasm32-unknown-unknown`으로 빌드하고 `wasm-bindgen --target web`으로
   `apps/web/wasm/`에 JS 바인딩을 만듭니다 (커밋하지 않음). `wasm-bindgen` CLI 버전은 `crates/dacctl-wasm/Cargo.toml`의
   `wasm-bindgen` 버전과 정확히 같아야 합니다: `cargo install wasm-bindgen-cli --version <버전> --locked`.
-- **JS API:** `models()`, `hidVendorIds()`, `identify(vid, pid, name)`, `new Driver(modelId)`.
+- **JS API:** `models()`, `hidFilters()`, `identify(vid, pid, name)`, `new Driver(modelId)`.
   설정은 `SettingId::key()` 문자열(`"gain"` 등)로 다룹니다. 타입은 생성된 `wasm/dacctl_wasm.d.ts`에 있습니다.
 - **화면 구성:** 왼쪽 사이드바에 로고와 지원 장비 목록(제조사 이름별, 제품 사진), 오른쪽에 연결한 장치의 설정과 EQ,
   본문 맨 아래에 Protocol log를 여닫는 줄이 있습니다. 열린 장비는 목록 맨 위 "Connected" 묶음으로 올라가고 상태("Reading settings…",
@@ -122,8 +125,8 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   둘 다 동작은 같습니다 (장치 선택 창 필터, 사이드바에서 열기, 모든 설정).
 - **제품 사진:** `src/assets/devices/<brand>/<model>.webp`가 모델 id `<brand>.<model>`의 사진입니다. `src/devices.ts`가 `import.meta.glob`으로 모두 읽으므로 사진만 넣으면 됩니다.
   원본 주소는 제조사 폴더의 `README.md`에 적습니다.
-- **장치 선택:** "Connect device"의 `requestDevice` 필터에는 VID만 넣습니다 (공식 웹앱과 같음). 목록에서 장비를 누르면
-  이미 허용한 그 모델의 장치를 바로 열고, 없으면 그 모델의 VID·PID로 거른 선택 창을 띄웁니다.
+- **장치 선택:** "Connect device"의 `requestDevice` 필터는 `hidFilters()`입니다: 모델들의 VID 전체와 `nameFilters`(FiiO는 공식 웹앱의 필터에서 부트로더·복구 장치를 뺀 것). 목록에서 장비를 누르면
+  이미 허용한 그 모델의 장치를 바로 열고, 없으면 그 모델의 VID·PID와 `nameFilters`로 거른 선택 창을 띄웁니다.
   고른 장치들 중 코어가 식별하는 첫 장치를 열되, 출력 리포트가 있는 인터페이스를 우선합니다.
   한 번 허용한 장치는 페이지를 다시 열거나 다시 꽂으면 자동으로 연결합니다.
 - **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 예전 줄임 이름
@@ -135,10 +138,11 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   편집은 "Apply to device"를 누를 때만 장치에 씁니다 (EQ 적용은 장치 플래시에 저장되기 때문).
   공식 프리셋은 코어(`EqSpec.presets`)에서 오고, 사용자 프리셋은 브라우저 localStorage(`dacctl.eqPresets.<model id>`)에 저장하며 JSON 파일로 내보내고 가져올 수 있습니다.
   장치에 저장된 프리셋 번호(`Eq.preset`)로 지금 어떤 프리셋인지 판단합니다. 사용자 프리셋은 공식 도구처럼 32부터 번호를 받습니다.
-- **장치가 프리셋을 갖는 EQ (FiiO):** `EqSpec.devicePresets`가 있으면 EQ 패널 머리에 EQ 스위치(`eq_enabled`)와 장치 프리셋 선택(`eq_preset`)이 오고,
-  브라우저 프리셋 목록은 없습니다. 편집은 EQ가 켜져 있고 `devicePresets.editable`의 프리셋(USER1~10)일 때만 되고,
-  "Apply to device"는 선택된 프리셋에 씁니다 (BTR25는 이것만으로 장치에 남아 별도 저장 버튼이 없음). 밴드마다 필터 종류(`EqSpec.filterTypes`)를 고를 수 있습니다.
-  Apply 뒤 장치에서 다시 읽은 값이 보낸 값(장치 해상도로 반올림)과 다르면 패널이 알립니다.
+- **장치가 프리셋을 갖는 EQ (FiiO):** `EqSpec.devicePresets`가 있으면 EQ 패널 머리에 EQ 스위치(`eq_enabled`, 그 설정이 있는 모델만)와 장치 프리셋 선택(`eq_preset`)이 오고,
+  브라우저 프리셋 목록은 없습니다. 편집은 EQ가 켜져 있고 `devicePresets.editable`의 프리셋(USER1~10 등)일 때만 되고,
+  "Apply to device"는 선택된 프리셋에 씁니다 (BTR25는 이것만으로 장치에 남아 별도 저장 버튼이 없고, 저장 명령이 필요한 모델은 드라이버가 Apply의 마지막에 보냄). 밴드마다 필터 종류(`EqSpec.filterTypes`)를 고를 수 있습니다.
+  스위치가 없는 모델은 EQ를 켜진 것으로 보고, 드라이버가 `eq_enabled` 0을 보고하면 "The EQ is off on the device."를 보여 주며 편집을 막습니다.
+  Apply 뒤 장치에서 다시 읽은 값이 보낸 값(장치 해상도로 반올림)과 다르면 패널이 알립니다. 드라이버의 경고(`Update::Warning`, 예: 밴드 수가 모델과 다름)는 알림과 로그로 보여 줍니다.
 - **프로토콜 로그:** 본문 왼쪽 아래 "Protocol log (줄 수)"를 누르면 보내고 받은 모든 프레임이 위로 펼쳐집니다. Copy·Clear는 펼쳤을 때만 보입니다.
   실기기 검증(L3) 기록에 씁니다.
   로그는 탭의 `sessionStorage`에 저장되므로 새로고침하거나 다시 연결해도 남습니다 (최근 1000줄).

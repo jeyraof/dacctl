@@ -5,6 +5,31 @@ pub struct HidId {
     pub product_id: u16,
 }
 
+/// A device filter for HID pickers (WebHID `requestDevice`) and for identifying devices by product
+/// string: one vendor, and one of its products unless `product_id` is `None`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HidFilter {
+    pub vendor_id: u16,
+    /// `None` accepts every product of the vendor.
+    pub product_id: Option<u16>,
+}
+
+impl HidFilter {
+    /// Every product of a vendor.
+    pub const fn vendor(vendor_id: u16) -> HidFilter {
+        HidFilter { vendor_id, product_id: None }
+    }
+
+    /// One product.
+    pub const fn product(vendor_id: u16, product_id: u16) -> HidFilter {
+        HidFilter { vendor_id, product_id: Some(product_id) }
+    }
+
+    pub fn matches(&self, vendor_id: u16, product_id: u16) -> bool {
+        self.vendor_id == vendor_id && self.product_id.is_none_or(|p| p == product_id)
+    }
+}
+
 /// What a platform knows about a HID device before opening a driver for it.
 #[derive(Debug, Clone, Copy)]
 pub struct HidDeviceInfo<'a> {
@@ -21,26 +46,44 @@ pub enum Packet {
     /// WebHID: `device.sendReport(report_id, data)`.
     /// hidapi, Linux hidraw, Windows `WriteFile`: write [`Packet::hid_native_bytes`].
     HidOutput { report_id: u8, data: Vec<u8> },
+    /// HID output report that the platform zero-pads to the device's length for this output report when
+    /// `data` is shorter. The length comes from the report descriptor: the sum of report size × report
+    /// count over the report's output items, in bits, rounded up to bytes. Sent unpadded when the
+    /// descriptor gives no length. For devices whose official app pads this way while the length
+    /// differs between models (FiiO).
+    ///
+    /// WebHID: `device.sendReport(report_id, padded data)`. Native APIs pad the same way.
+    HidOutputPadded { report_id: u8, data: Vec<u8> },
 }
 
 impl Packet {
-    /// Report payload, without any report id prefix.
-    pub fn data(&self) -> &[u8] {
+    pub fn report_id(&self) -> u8 {
         match self {
-            Packet::HidOutput { data, .. } => data,
+            Packet::HidOutput { report_id, .. } | Packet::HidOutputPadded { report_id, .. } => *report_id,
         }
     }
 
-    /// Buffer for native HID APIs, which expect the report id (0 for unnumbered) as the first byte.
-    pub fn hid_native_bytes(&self) -> Vec<u8> {
+    /// Report payload, without any report id prefix, and before the platform pads it
+    /// ([`Packet::HidOutputPadded`]).
+    pub fn data(&self) -> &[u8] {
         match self {
-            Packet::HidOutput { report_id, data } => {
-                let mut out = Vec::with_capacity(data.len() + 1);
-                out.push(*report_id);
-                out.extend_from_slice(data);
-                out
-            }
+            Packet::HidOutput { data, .. } | Packet::HidOutputPadded { data, .. } => data,
         }
+    }
+
+    /// Whether the platform pads the data to the device's output report length.
+    pub fn pads_to_report_size(&self) -> bool {
+        matches!(self, Packet::HidOutputPadded { .. })
+    }
+
+    /// Buffer for native HID APIs, which expect the report id (0 for unnumbered) as the first byte.
+    /// [`Packet::HidOutputPadded`] data is not padded here.
+    pub fn hid_native_bytes(&self) -> Vec<u8> {
+        let data = self.data();
+        let mut out = Vec::with_capacity(data.len() + 1);
+        out.push(self.report_id());
+        out.extend_from_slice(data);
+        out
     }
 }
 
@@ -103,6 +146,18 @@ mod tests {
         let p = Packet::HidOutput { report_id: 0, data: vec![1, 2, 3] };
         assert_eq!(p.hid_native_bytes(), vec![0, 1, 2, 3]);
         assert_eq!(p.data(), &[1, 2, 3]);
+        assert!(!p.pads_to_report_size());
+        let p = Packet::HidOutputPadded { report_id: 7, data: vec![1, 2] };
+        assert_eq!((p.report_id(), p.data(), p.hid_native_bytes()), (7, &[1, 2][..], vec![7, 1, 2]));
+        assert!(p.pads_to_report_size());
+    }
+
+    #[test]
+    fn filters_match_a_vendor_or_one_product() {
+        assert!(HidFilter::vendor(0x2972).matches(0x2972, 0x1234));
+        assert!(!HidFilter::vendor(0x2972).matches(0x2973, 0x1234));
+        assert!(HidFilter::product(0x3302, 0x3BC0).matches(0x3302, 0x3BC0));
+        assert!(!HidFilter::product(0x3302, 0x3BC0).matches(0x3302, 0x3BC1));
     }
 
     #[test]

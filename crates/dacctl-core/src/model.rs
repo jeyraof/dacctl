@@ -1,6 +1,6 @@
 use crate::driver::Driver;
 use crate::eq::EqSpec;
-use crate::transport::HidId;
+use crate::transport::{HidFilter, HidId};
 
 /// Vendor-neutral identifier of a user-facing setting.
 ///
@@ -142,8 +142,13 @@ pub struct DeviceModel {
     pub verified: bool,
     /// USB HID ids that select this model.
     pub hid_ids: &'static [HidId],
-    /// USB product strings that select this model when the PID is unknown (case-insensitive).
+    /// USB product strings that select this model when the PID is unknown (trimmed, case-insensitive,
+    /// whole string): for a device of a vendor in `hid_ids`, or one that `name_filters` accepts.
     pub product_names: &'static [&'static str],
+    /// Devices identified by `product_names` alone, for models whose official app identifies them by
+    /// product string and whose PIDs are unknown (FiiO). Also offered in the device picker. `&[]` for
+    /// models identified by `hid_ids`.
+    pub name_filters: &'static [HidFilter],
     pub settings: &'static [SettingSpec],
     /// Parametric EQ, for devices that have one. See [`Driver::eq`].
     pub eq: Option<&'static EqSpec>,

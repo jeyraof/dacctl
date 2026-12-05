@@ -8,7 +8,7 @@ use crate::model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec, Uni
 use crate::transport::HidId;
 
 use super::VENDOR_ID;
-use super::hid::FiioDriver;
+use super::hid::{EqSwitch, FiioDriver, Padding, Profile, REPORT_ID, REPORT_LEN, WriteConfirm};
 
 pub const PRODUCT_ID_BTR25: u16 = 0x0095;
 
@@ -81,8 +81,22 @@ const BTR25_SETTINGS: &[SettingSpec] = &[
     },
 ];
 
+/// The official app's adapter path (frames padded to the 63-byte report), with writes confirmed by the
+/// echo a real BTR25 sends. A BTR25 keeps band writes through a power cycle, so it does not save (`0x19`).
+pub(super) static BTR25_PROFILE: Profile = Profile {
+    report_id: REPORT_ID,
+    padding: Padding::Fixed(REPORT_LEN),
+    write_confirm: WriteConfirm::Echo,
+    frame_gap_ms: 100,
+    eq_switch: EqSwitch::Toggle,
+    reread_on_enable: false,
+    filter_read_as_peaking: false,
+    save_after_apply: false,
+    preset_settle_ms: 1000,
+};
+
 fn open_btr25() -> Box<dyn Driver> {
-    Box::new(FiioDriver::new(&BTR25))
+    Box::new(FiioDriver::new(&BTR25, &BTR25_PROFILE))
 }
 
 /// FiiO BTR25 (`docs/protocols/fiio/btr25.md`).
@@ -93,6 +107,7 @@ pub static BTR25: DeviceModel = DeviceModel {
     verified: true,
     hid_ids: &[HidId { vendor_id: VENDOR_ID, product_id: PRODUCT_ID_BTR25 }],
     product_names: &["FIIO BTR25"],
+    name_filters: &[],
     settings: BTR25_SETTINGS,
     eq: Some(&BTR25_EQ),
     open: open_btr25,

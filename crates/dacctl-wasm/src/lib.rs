@@ -7,7 +7,7 @@
 
 use dacctl_core::eq::{self, Limits};
 use dacctl_core::{
-    self as core, DeviceModel, EqBand, EqSpec, FilterType, HidDeviceInfo, SettingId, SettingKind, Update,
+    self as core, DeviceModel, EqBand, EqSpec, FilterType, HidDeviceInfo, HidFilter, SettingId, SettingKind, Update,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -17,6 +17,13 @@ const TS_TYPES: &str = r#"
 export interface HidId {
   vendorId: number;
   productId: number;
+}
+
+/** A device filter, shaped like a WebHID `requestDevice` filter. */
+export interface HidFilter {
+  vendorId: number;
+  /** Left out: every product of the vendor. */
+  productId?: number;
 }
 
 export interface Choice {
@@ -53,7 +60,10 @@ export interface ModelInfo {
    */
   verified: boolean;
   hidIds: HidId[];
+  /** USB product strings that identify the model when its PID is unknown. */
   productNames: string[];
+  /** Devices identified by `productNames` alone (FiiO models whose PIDs are unknown). */
+  nameFilters: HidFilter[];
   settings: SettingSpec[];
   /** Parametric EQ, or null when the device has none. */
   eq: EqSpec | null;
@@ -118,7 +128,9 @@ export type Update =
   | { type: "setting"; key: string; value: number }
   | { type: "firmware"; version: string }
   /** The EQ changed or became known; read it with `Driver.eq()`. */
-  | { type: "eq" };
+  | { type: "eq" }
+  /** The device reported something the driver will not work with. Show it to the user. */
+  | { type: "warning"; text: string };
 "#;
 
 #[derive(Serialize)]
@@ -126,6 +138,20 @@ export type Update =
 struct HidIdJs {
     vendor_id: u16,
     product_id: u16,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HidFilterJs {
+    vendor_id: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    product_id: Option<u16>,
+}
+
+impl From<&HidFilter> for HidFilterJs {
+    fn from(f: &HidFilter) -> Self {
+        HidFilterJs { vendor_id: f.vendor_id, product_id: f.product_id }
+    }
 }
 
 #[derive(Serialize)]
@@ -166,6 +192,7 @@ struct ModelInfoJs {
     verified: bool,
     hid_ids: Vec<HidIdJs>,
     product_names: &'static [&'static str],
+    name_filters: Vec<HidFilterJs>,
     settings: Vec<SettingSpecJs>,
     eq: Option<EqSpecJs>,
 }
@@ -299,6 +326,7 @@ enum UpdateJs {
     Setting { key: &'static str, value: i32 },
     Firmware { version: String },
     Eq,
+    Warning { text: String },
 }
 
 fn model_info(model: &DeviceModel) -> ModelInfoJs {
@@ -309,6 +337,7 @@ fn model_info(model: &DeviceModel) -> ModelInfoJs {
         verified: model.verified,
         hid_ids: model.hid_ids.iter().map(|h| HidIdJs { vendor_id: h.vendor_id, product_id: h.product_id }).collect(),
         product_names: model.product_names,
+        name_filters: model.name_filters.iter().map(HidFilterJs::from).collect(),
         settings: model
             .settings
             .iter()
@@ -337,6 +366,7 @@ fn update_js(update: Update) -> UpdateJs {
         Update::Setting { id, value } => UpdateJs::Setting { key: id.key(), value },
         Update::Firmware(version) => UpdateJs::Firmware { version },
         Update::Eq => UpdateJs::Eq,
+        Update::Warning(text) => UpdateJs::Warning { text },
     }
 }
 
@@ -358,10 +388,10 @@ pub fn models() -> Result<JsValue, JsError> {
     to_js(&core::models().map(model_info).collect::<Vec<_>>())
 }
 
-/// Vendor ids for `navigator.hid.requestDevice` filters.
-#[wasm_bindgen(js_name = hidVendorIds, unchecked_return_type = "number[]")]
-pub fn hid_vendor_ids() -> Result<JsValue, JsError> {
-    to_js(&core::hid_vendor_ids())
+/// Filters for `navigator.hid.requestDevice` that show every supported device.
+#[wasm_bindgen(js_name = hidFilters, unchecked_return_type = "HidFilter[]")]
+pub fn hid_filters() -> Result<JsValue, JsError> {
+    to_js(&core::hid_filters().iter().map(HidFilterJs::from).collect::<Vec<_>>())
 }
 
 /// Total EQ response in dB (preamp plus every band) at each frequency, for drawing the curve.
@@ -476,15 +506,20 @@ impl DeviceRequest {
     /// HID report id for `HIDDevice.sendReport`. 0 means unnumbered reports.
     #[wasm_bindgen(getter, js_name = reportId)]
     pub fn report_id(&self) -> u8 {
-        match self.inner.packet {
-            core::Packet::HidOutput { report_id, .. } => report_id,
-        }
+        self.inner.packet.report_id()
     }
 
     /// Report payload, without the report id.
     #[wasm_bindgen(getter)]
     pub fn data(&self) -> Vec<u8> {
         self.inner.packet.data().to_vec()
+    }
+
+    /// Whether to zero-pad `data` to the device's output report length for `reportId` (from its report
+    /// descriptor) before sending, when it is shorter.
+    #[wasm_bindgen(getter, js_name = padToReportSize)]
+    pub fn pad_to_report_size(&self) -> bool {
+        self.inner.packet.pads_to_report_size()
     }
 
     /// Whether to wait for a reply before sending the next request.
