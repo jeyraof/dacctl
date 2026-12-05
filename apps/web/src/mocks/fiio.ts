@@ -6,7 +6,15 @@ export const SIMULATORS: Simulators = {
   "fiio.btr25": { alias: "btr25", create: () => new MockFiioLink() },
   // fiio-legacy-dongles
   // snowsky-jade-legacy
-  // fiio-dsp-cables
+  // fiio-dsp-cables: the official app's legacy path (unpadded frames), 8 bands at its flat Q 1.00, its preset
+  // table, USER1 selected. Assumed, as no device has been seen: replies with sequence and CRC 00 (as a BTR25),
+  // no write echo, EQ off at start. All but the FX25 answer only the switch while the EQ is off (the official
+  // changelog says so of the OAK NANO; the official app checks the switch first on all four).
+  "fiio.fx17": { create: () => new MockFiioLink({ padded: false, replyStyle: "zero", echoWrites: false, bands: 8, bandQ: 100, preset: 0xa0, presetValues: [0, 1, 2, 3, 4, 5, 6, 0xa0], hasSwitch: true, eqOn: 0, readsNeedOn: true }) },
+  "fiio.fp3": { create: () => new MockFiioLink({ padded: false, replyStyle: "zero", echoWrites: false, bands: 8, bandQ: 100, preset: 0xa0, presetValues: [0, 1, 2, 3, 4, 5, 6, 0xa0], hasSwitch: true, eqOn: 0, readsNeedOn: true }) },
+  "fiio.ls-tc2": { create: () => new MockFiioLink({ padded: false, replyStyle: "zero", echoWrites: false, bands: 8, bandQ: 100, preset: 0xa0, presetValues: [0, 1, 2, 3, 4, 5, 6, 0xa0], hasSwitch: true, eqOn: 0, readsNeedOn: true }) },
+  "fiio.oak-nano": { create: () => new MockFiioLink({ padded: false, replyStyle: "zero", echoWrites: false, bands: 8, bandQ: 100, preset: 0xa0, presetValues: [0, 1, 2, 3, 4, 5, 6, 0xa0], hasSwitch: true, eqOn: 0, readsNeedOn: true }) },
+  "fiio.fx25": { create: () => new MockFiioLink({ padded: false, replyStyle: "zero", echoWrites: false, bands: 8, bandQ: 100, preset: 0xa0, presetValues: [0, 1, 2, 3, 4, 5, 6, 0xa0], hasSwitch: true, eqOn: 0, readsNeedOn: false }) },
   // fiio-desktop-legacy
   // fiio-adapter-hid
 };

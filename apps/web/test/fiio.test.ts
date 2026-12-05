@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { Driver } from "../wasm/dacctl_wasm.js";
 import { MockFiioLink } from "../src/mocks/fiio.ts";
+import { findSimulator } from "../src/mocks/index.ts";
+import type { Update } from "../wasm/dacctl_wasm.js";
 import { hex, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
 
@@ -156,3 +158,102 @@ function crc(bytes: number[]): number {
   }
   return c;
 }
+
+describe("Session with FiiO IEMs and DSP cables (FX17, FP3, LS-TC2, OAK NANO, FX25)", () => {
+  // Expected writes are the official app's frames (FiiO Control web app 4.5.2), unpadded as on its legacy
+  // path. The simulators' replies are assumed (no device of these models has been seen).
+  const READS_NEED_ON = ["fiio.fx17", "fiio.fp3", "fiio.ls-tc2", "fiio.oak-nano"];
+  const ALL = [...READS_NEED_ON, "fiio.fx25"];
+
+  /** The registered simulator of the model (`?demo=<model id>`), with a session. */
+  function connectModel(id: string, link = findSimulator(id)!.create() as MockFiioLink) {
+    const updates: Update[] = [];
+    const session = new Session(link, new Driver(id), { onUpdates: (u) => updates.push(...u) });
+    return { link, session, updates };
+  }
+
+  const frames = (sent: Uint8Array[]) => sent.map((f) => hex(f));
+  const commands = (sent: Uint8Array[]) => sent.map((f) => `${f[0] === 0xaa ? "W" : "R"}${f[4].toString(16)}`);
+  const unpadded = (sent: Uint8Array[]) => sent.every((f) => f.length === 8 + f[5]);
+  const eqReads = ["R18", ...Array<string>(8).fill("R15"), "R16", "R17"];
+
+  it.each(READS_NEED_ON)("%s: reads only the switch while the EQ is off, then the rest once the user turns it on", async (id) => {
+    const { link, session } = connectModel(id);
+    expect(await session.init()).toBe(0);
+    expect(frames(link.sent)).toEqual(["BB 0B 00 00 1A 00 84 EE"]);
+    expect([session.driver.value("eq_enabled"), session.driver.eq()]).toEqual([0, undefined]);
+    await expect(session.set("eq_preset", 0)).rejects.toThrow("turn the EQ on");
+    expect(link.eqOn).toBe(0);
+
+    await session.set("eq_enabled", 1);
+    const sent = link.sent.slice(1);
+    expect(frames(sent).slice(0, 2)).toEqual(["AA 0A 00 01 1A 01 01 09 EE", "BB 0B 00 02 1A 00 CB EE"]);
+    expect(commands(sent)).toEqual(["W1a", "R1a", ...eqReads]);
+    expect(unpadded(link.sent)).toBe(true);
+    expect(link.eqOn).toBe(1);
+    const eq = session.driver.eq()!;
+    expect([eq.bands.length, eq.preset, session.driver.value("eq_preset")]).toEqual([8, 0xa0, 0xa0]);
+  }, 15_000);
+
+  it("fiio.fx25: reads the whole EQ with the EQ off too, as the official app does", async () => {
+    const { link, session } = connectModel("fiio.fx25");
+    expect(await session.init()).toBe(0);
+    expect(commands(link.sent)).toEqual(["R1a", ...eqReads]);
+    expect(session.driver.value("eq_enabled")).toBe(0);
+    await expect(session.setEq(session.driver.eq()!)).rejects.toThrow("turn the EQ on");
+    await session.set("eq_enabled", 1);
+    expect(commands(link.sent.slice(12))).toEqual(["W1a", "R1a", ...eqReads]);
+  }, 15_000);
+
+  it.each(ALL)("%s: applies an EQ to USER1, reads it back and saves USER1 as the last frame", async (id) => {
+    const { link, session } = connectModel(id);
+    link.eqOn = 1;
+    await session.init();
+    const eq = session.driver.eq()!;
+    eq.bands[2] = { freqHz: 1000, q: 1.41, gainDb: -3.5, filter: "low_shelf" };
+    eq.preampDb = 3;
+    const before = link.sent.length;
+    await session.setEq(eq);
+    const sent = link.sent.slice(before);
+    expect(commands(sent)).toEqual([...Array<string>(8).fill("W15"), "W17", ...Array<string>(8).fill("R15"), "R17", "W19"]);
+    expect(frames(sent)[2]).toBe("AA 0A 00 0E 15 08 02 FF DD 03 E8 00 8D 01 02 EE");
+    expect(frames(sent)[8]).toBe("AA 0A 00 14 17 02 00 1E 0D EE");
+    expect(frames(sent).at(-1)).toBe("AA 0A 00 1E 19 01 A0 BE EE");
+    expect(unpadded(link.sent)).toBe(true);
+    expect([link.bands[2], link.globalGain, link.saved]).toEqual([{ gain: -35, freq: 1000, q: 141, type: 1 }, 30, [0xa0]]);
+    expect(session.driver.eq()!.bands[2]).toEqual({ freqHz: 1000, q: 1.41, gainDb: -3.5, filter: "low_shelf" });
+  }, 15_000);
+
+  it("refuses built-in presets and filter types the official app does not offer", async () => {
+    const { link, session } = connectModel("fiio.fx17");
+    link.eqOn = 1;
+    await session.init();
+    const eq = session.driver.eq()!;
+    eq.bands[0] = { ...eq.bands[0], filter: "band_pass" };
+    await expect(session.setEq(eq)).rejects.toThrow("no band pass filter");
+    await session.set("eq_preset", 0x02);
+    await expect(session.setEq(session.driver.eq()!)).rejects.toThrow("built-in");
+    expect(link.sent.filter((f) => f[0] === 0xaa).map((f) => f[4])).toEqual([0x16]);
+  }, 15_000);
+
+  it("leaves the EQ alone on a device that reports another band count", async () => {
+    const link = new MockFiioLink({ padded: false, echoWrites: false, bands: 10, eqOn: 1, preset: 0xa0, readsNeedOn: true });
+    const { session, updates } = connectModel("fiio.oak-nano", link);
+    expect(await session.init()).toBe(0);
+    expect(commands(link.sent)).toEqual(["R1a", "R18", "R16", "R17"]);
+    expect(updates).toContainEqual({ type: "warning", text: expect.stringContaining("reports 10 EQ bands, but dacctl expects 8 for the OAK NANO") });
+    expect(session.driver.eq()).toBeUndefined();
+  });
+
+  it("also reads replies that carry a sequence number and CRC, and ignores write echoes", async () => {
+    // KA15-style replies (devicePEQ capture): in case these models answer that way.
+    const link = new MockFiioLink({ padded: false, replyStyle: "echoSeq", echoWrites: true, bands: 8, bandQ: 100, eqOn: 1, preset: 0xa0, readsNeedOn: true });
+    const { session } = connectModel("fiio.ls-tc2", link);
+    expect(await session.init()).toBe(0);
+    const eq = session.driver.eq()!;
+    eq.bands[7] = { freqHz: 8000, q: 0.7, gainDb: -12, filter: "high_shelf" };
+    await session.setEq(eq);
+    expect(link.bands[7]).toEqual({ gain: -120, freq: 8000, q: 70, type: 2 });
+    expect(session.driver.eq()!.bands[7]).toEqual({ freqHz: 8000, q: 0.7, gainDb: -12, filter: "high_shelf" });
+  }, 15_000);
+});

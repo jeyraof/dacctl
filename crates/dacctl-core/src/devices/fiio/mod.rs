@@ -9,6 +9,12 @@ pub(crate) mod testing;
 // fiio-legacy-dongles
 // snowsky-jade-legacy
 // fiio-dsp-cables
+mod dsp_cables;
+pub mod fp3;
+pub mod fx17;
+pub mod fx25;
+pub mod ls_tc2;
+pub mod oak_nano;
 // fiio-desktop-legacy
 // fiio-adapter-hid
 
@@ -45,6 +51,11 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     // fiio-legacy-dongles
     // snowsky-jade-legacy
     // fiio-dsp-cables
+    &fx17::FX17,
+    &fp3::FP3,
+    &ls_tc2::LS_TC2,
+    &oak_nano::OAK_NANO,
+    &fx25::FX25,
     // fiio-desktop-legacy
     // fiio-adapter-hid
 ];

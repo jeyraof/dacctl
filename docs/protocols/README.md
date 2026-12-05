@@ -36,6 +36,11 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | 모델 | 전송 | 문서 | 단계 | 검증 |
 | --- | --- | --- | --- | --- |
 | BTR25 | USB HID | [fiio/btr25.md](fiio/btr25.md) | L3 실기기 검증 (EQ 켬/끔, 프리셋, 10밴드 PEQ와 필터 종류, 전체 게인) | Verified |
+| FX17 | USB HID | [fiio/fx17.md](fiio/fx17.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ와 피킹·셸프 필터, 전체 게인) | Unverified |
+| FP3 | USB HID | [fiio/fp3.md](fiio/fp3.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ, 전체 게인) | Unverified |
+| LS-TC2 | USB HID | [fiio/ls-tc2.md](fiio/ls-tc2.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ, 전체 게인) | Unverified |
+| OAK NANO | USB HID | [fiio/oak-nano.md](fiio/oak-nano.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ, 전체 게인) | Unverified |
+| FX25 | USB HID | [fiio/fx25.md](fiio/fx25.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ(밴드 수 추정), 전체 게인) | Unverified |
 
 ## 공통 프로토콜 문서
 
