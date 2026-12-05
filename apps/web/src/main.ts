@@ -164,7 +164,7 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
   const model = driver.model;
   const controls = new Map<string, Control>();
   const session = new Session(link, driver, { onUpdates: applyUpdates, onLog: appendLog });
-  const eq = model.eq ? createEqPanel(model.eq, { apply: (value) => session.setEq(value) }) : null;
+  const eq = model.eq ? createEqPanel(model.eq, model.id, { apply: (value) => session.setEq(value) }) : null;
   const current: Active = { session, hid, controls, eq };
   active = current;
 

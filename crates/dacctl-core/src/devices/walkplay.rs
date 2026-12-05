@@ -40,6 +40,9 @@ const DAC_SETTLE_MS: u32 = 700;
 const EQ_BAND_LEN: usize = 36;
 /// Filter type byte for a peaking band, the only type the official tool writes.
 const PEAKING: u8 = 2;
+/// Preset number for an EQ that is not one of the official presets. The official tool numbers the
+/// presets a user saves from 32 up.
+const CUSTOM_PRESET: u8 = 32;
 /// Biquad coefficients are sent as signed Q2.30 fixed point.
 const Q30: f64 = (1u64 << 30) as f64;
 
@@ -135,9 +138,10 @@ impl RawBand {
     }
 }
 
-/// The 36-byte frame that writes one band, as the official tool builds it. `band` must already be
-/// quantized to the device's resolution. Fails when a coefficient does not fit in Q2.30: such a
-/// filter would wrap around on the device.
+/// The 36-byte frame that writes one band, as the official tool builds it: coefficients from the
+/// band as given, frequency, Q and gain rounded to what the device stores. (A preset Q of 0.6 is
+/// stored as 154/256, but its coefficients use 0.6; checked against a real device.) Fails when a
+/// coefficient does not fit in Q2.30: such a filter would wrap around on the device.
 fn band_frame(
     index: u8,
     band: &EqBand,
@@ -193,7 +197,8 @@ pub struct WalkplayDriver {
     eq_bands: Vec<Option<RawBand>>,
     /// EQ global gain from the `DAC` reply, in dB × 256.
     preamp: Option<i16>,
-    /// Preset number the device reports in every band reply. Written back unchanged.
+    /// Preset number the device reports in every band reply. Its presence means the bands have been
+    /// read; writes use the official preset's number or [`CUSTOM_PRESET`].
     preset: Option<u8>,
 }
 
@@ -344,18 +349,23 @@ impl Driver for WalkplayDriver {
 
     /// Writes every band, then commits them the way the official tool does: `EQ_DONE`,
     /// `SET_EQ_TO_FLASH`, the global gain, `DAC_DONE`. This writes the device's flash every time.
+    ///
+    /// An EQ equal to an official preset is stored with that preset's number, anything else with
+    /// [`CUSTOM_PRESET`], so the official app labels it correctly.
     fn set_eq(&mut self, eq: &Eq) -> Result<Vec<Request>, Error> {
         let spec = self.eq_spec().ok_or(Error::NoEq)?;
         spec.validate(eq).map_err(Error::InvalidEq)?;
-        let preset = self.preset.ok_or(Error::EqNotReady)?;
-        let eq = spec.quantize(eq);
-        let preamp = eq.preamp_db as i32;
+        self.preset.ok_or(Error::EqNotReady)?;
+        let preset = spec.matching_preset(eq).map_or(CUSTOM_PRESET, |p| p.device_index);
+        let preamp = js_round(eq.preamp_db) as i32;
 
         let mut requests = Vec::new();
         let mut raw = Vec::new();
         for (i, band) in eq.bands.iter().enumerate() {
+            // The device stores whole hertz; Q and gain keep their full value for the coefficients.
+            let band = EqBand { freq_hz: js_round(band.freq_hz), ..*band };
             let (frame, stored) =
-                band_frame(i as u8, band, preset, preamp as i8, spec.sample_rate_hz).map_err(Error::InvalidEq)?;
+                band_frame(i as u8, &band, preset, preamp as i8, spec.sample_rate_hz).map_err(Error::InvalidEq)?;
             requests.push(write(frame, FRAME_GAP_MS));
             raw.push(Some(stored));
         }
@@ -368,6 +378,7 @@ impl Driver for WalkplayDriver {
         ]);
         self.eq_bands = raw;
         self.preamp = Some((preamp * 256) as i16);
+        self.preset = Some(preset);
         Ok(requests)
     }
 }
@@ -564,7 +575,79 @@ mod tests {
             assert_eq!(&frame[..7], &[0x01, 0x09, 0x21, 0x00, i as u8, 0x00, 0x00]);
             // Coefficients, frequency, Q, gain and filter type as the device stores them.
             assert_eq!(&frame[7..34], &real[7..34], "band {i}");
+            // The flat EQ is the official "Balanced" preset, number 1.
             assert_eq!((frame[34], frame[35]), (0x00, 0x01), "preamp and preset");
+        }
+    }
+
+    /// Band replies after choosing each official preset in the official tool (dacctl log,
+    /// 2026-12-06). The official tool computed these coefficients.
+    const REAL_PRESETS: [(&str, [&str; 10]); 3] = [
+        (
+            "rock",
+            [
+                "80 09 00 00 00 36 FF 2A 69 07 40 47 4E 39 80 B4 58 BF 3F B9 B1 C6 7F 22 3E 39 C0 1E 00 80 00 00 02 02 00 02",
+                "80 09 00 00 01 36 FF 44 6E 12 40 2F 3F C4 80 26 05 2A 3F D1 C0 3B 7F 96 8C C3 C0 64 00 80 00 80 01 02 00 02",
+                "80 09 00 00 02 36 FF 5A A4 24 40 44 8B 87 81 87 96 56 3E BC 74 78 7E 1F C5 84 C1 C8 00 80 00 80 01 02 00 02",
+                "80 09 00 00 03 36 FF F4 25 14 40 44 3F B9 82 EF C8 43 3D BC C0 46 7D 1D 11 A8 C2 F4 01 C0 00 80 00 02 00 02",
+                "80 09 00 00 04 36 FF 6B E2 B8 3F 91 72 52 85 6D 3B 2B 3B 6F 8D AD 7A 28 E2 1B C5 84 03 C0 00 00 FF 02 00 02",
+                "80 09 00 00 05 36 FF AB 86 92 40 90 8A B3 87 D9 D6 5A 39 70 75 4C 78 7C A2 12 C6 C4 09 80 01 80 01 02 00 02",
+                "80 09 00 00 06 36 FF 60 49 1D 42 6B 9E C4 93 98 B0 8D 2D 95 61 3B 6C 08 06 55 D0 D8 0E C0 00 00 02 02 00 02",
+                "80 09 00 00 07 36 FF 8F F1 06 3E 46 92 08 A0 48 C5 C9 2E BA 6D F7 5F 29 49 2F D3 4C 1D 80 01 00 FE 02 00 02",
+                "80 09 00 00 08 36 FF B3 8D 12 41 AE 70 2B B7 5B 66 BA 1A 52 8F D4 48 F1 0B 33 E4 10 27 C0 00 80 00 02 00 02",
+                "80 09 00 00 09 36 FF 56 26 67 44 7F AD 67 CA CF D7 E1 0C 81 52 98 35 DB 01 B7 EE C8 32 9A 00 80 01 02 00 02",
+            ],
+        ),
+        (
+            "instrumental",
+            [
+                "80 09 00 00 00 36 FF 83 F1 04 40 4C 36 26 80 5E DF D4 3F B4 C9 D9 7F 1E 2F 26 C0 14 00 80 00 00 02 02 00 03",
+                "80 09 00 00 01 36 FF 42 56 0C 40 E8 77 5F 80 9F 5E 94 3F 18 88 A0 7F 1E 4B 5F C0 32 00 80 00 00 02 02 00 03",
+                "80 09 00 00 02 36 FF BE 55 10 40 94 87 0E 81 7B EB E3 3E 6C 78 F1 7E C7 BE 0B C1 C8 00 C0 00 00 01 02 00 03",
+                "80 09 00 00 03 36 FF 62 E0 EB 3F 43 A3 E0 82 1A A5 44 3D BD 5C 1F 7D 83 7A CF C2 F4 01 C0 00 80 FF 02 00 03",
+                "80 09 00 00 04 36 FF 8D EC B7 3F 5A 89 B8 83 86 33 BB 3C A6 76 47 7C ED DF 8C C3 20 03 00 01 80 FE 02 00 03",
+                "80 09 00 00 05 36 FF 5C 01 A2 3F B3 72 D6 8D 6C 63 3D 33 4D 8D 29 72 38 9B 20 CD A4 06 80 00 80 FF 02 00 03",
+                "80 09 00 00 06 36 FF 4D 3F 63 40 88 0C E0 8E 2C D8 86 32 78 F3 1F 71 86 E8 15 CD 8C 0A C0 00 80 00 02 00 03",
+                "80 09 00 00 07 36 FF A4 4F 10 43 44 AC 17 97 EF 79 90 2A BC 53 E8 68 6C 36 5F D2 94 11 C0 00 80 02 02 00 03",
+                "80 09 00 00 08 36 FF 70 6F 1B 44 12 DC D7 A1 C7 82 43 23 EE 23 28 5E C9 0D A1 D8 64 19 C0 00 80 02 02 00 03",
+                "80 09 00 00 09 36 FF F7 A6 DF 3C B6 02 05 E5 50 2E A1 09 4A FD FA 1A B9 2A 7F F9 50 46 9A 00 00 FF 02 00 03",
+            ],
+        ),
+        (
+            "vocal",
+            [
+                "80 09 00 00 00 36 FF 30 B4 03 40 65 53 27 80 99 FF D4 3F 9B AC D8 7F 37 4C 27 C0 14 00 80 00 80 01 02 00 04",
+                "80 09 00 00 01 36 FF 3F 28 06 40 F3 18 65 80 96 EB 94 3F 0D E7 9A 7F 2B EC 64 C0 32 00 80 00 00 01 02 00 04",
+                "80 09 00 00 02 36 FF 82 29 08 40 11 48 16 81 0F 57 E4 3E EF B7 E9 7E 6F 7F 13 C1 C8 00 C0 00 80 00 02 00 04",
+                "80 09 00 00 03 36 FF 62 E0 EB 3F 43 A3 E0 82 1A A5 44 3D BD 5C 1F 7D 83 7A CF C2 F4 01 C0 00 80 FF 02 00 04",
+                "80 09 00 00 04 36 FF 8D EC B7 3F 5A 89 B8 83 86 33 BB 3C A6 76 47 7C ED DF 8C C3 20 03 00 01 80 FE 02 00 04",
+                "80 09 00 00 05 36 FF 62 96 FD 3E 97 F2 8B 8A 7A 8C 31 37 69 0D 74 75 24 DD D0 C9 A4 06 C0 00 00 FE 02 00 04",
+                "80 09 00 00 06 36 FF 01 C9 2B 41 8D 7B 39 8E 06 82 67 32 73 84 C6 71 F9 B4 6C CC 8C 0A C0 00 80 01 02 00 04",
+                "80 09 00 00 07 36 FF 17 0E 70 42 39 C3 87 97 57 99 BB 2A C7 3C 78 68 92 58 D4 D2 94 11 C0 00 00 02 02 00 04",
+                "80 09 00 00 08 36 FF D2 95 5F 3D 99 17 CB 9B 6B B0 A3 30 67 E8 34 64 C3 B9 FC D1 64 19 80 01 00 FD 02 00 04",
+                "80 09 00 00 09 36 FF 09 34 5E 3B 37 6F 5E E5 40 F4 38 0A C9 90 A1 1A B7 D7 68 FA 50 46 9A 00 80 FE 02 00 04",
+            ],
+        ),
+    ];
+
+    #[test]
+    fn official_presets_reproduce_the_official_tools_frames() {
+        let spec = OCTAVE.eq.unwrap();
+        for (key, bands) in REAL_PRESETS {
+            let preset = spec.presets.iter().find(|p| p.key == key).unwrap();
+            let mut d = octave_with_real_eq();
+            let requests = d.set_eq(&preset.eq()).unwrap();
+            for (i, band) in bands.iter().enumerate() {
+                // Coefficients, frequency, Q, gain, type, global gain and preset number.
+                assert_eq!(&requests[i].packet.data()[7..36], &hex(band)[7..36], "{key} band {i}");
+            }
+            // Reading those replies back recognises the preset.
+            let mut d = OCTAVE.open();
+            for band in bands {
+                d.handle_input(REPORT_ID, &report(&hex(band)));
+            }
+            d.handle_input(REPORT_ID, &report(&hex("80 03 02 00 00")));
+            assert_eq!(spec.matching_preset(&d.eq().unwrap()).map(|p| p.key), Some(key));
         }
     }
 
@@ -577,7 +660,8 @@ mod tests {
         let requests = d.set_eq(&eq).unwrap();
         assert_eq!(requests.len(), 14);
         assert!(requests.iter().all(|r| r.reply.is_none() && r.settle_ms == 20));
-        assert_eq!(requests[4].packet.data()[31..36], [0x80, 0x02, 0x02, 0xFD, 0x01]);
+        // Not an official preset: stored as a custom one (32).
+        assert_eq!(requests[4].packet.data()[31..36], [0x80, 0x02, 0x02, 0xFD, 0x20]);
         assert_eq!(
             data(&requests[10..]),
             vec![

@@ -171,7 +171,8 @@ describe("Session with a WalkPlay device (Octave)", () => {
     await session.setEq(eq);
     const frames = sent().slice(-14);
     expect(frames[4]).toMatch(/^01 09 21 00 04 00 00 /);
-    expect(frames[4]).toMatch(/ 94 11 C0 00 80 02 02 FD 01$/);
+    // Not an official preset, so stored as a custom one (number 32).
+    expect(frames[4]).toMatch(/ 94 11 C0 00 80 02 02 FD 20$/);
     expect(frames.slice(10)).toEqual(["01 0A 04 00 00 FF FF", "01 01", "01 03 02 00 FD", "01 04"]);
     expect(link.commits).toHaveLength(3);
     await session.init();

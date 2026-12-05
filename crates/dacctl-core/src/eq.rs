@@ -34,6 +34,25 @@ impl Limits {
     }
 }
 
+/// A named EQ setting that ships with the device's official app.
+#[derive(Debug)]
+pub struct EqPreset {
+    /// Stable key for i18n lookups.
+    pub key: &'static str,
+    /// Name as the official app shows it.
+    pub name: &'static str,
+    /// Number the device stores with the bands, so the official app recognises the preset.
+    pub device_index: u8,
+    pub preamp_db: f64,
+    pub bands: &'static [EqBand],
+}
+
+impl EqPreset {
+    pub fn eq(&self) -> Eq {
+        Eq { preamp_db: self.preamp_db, bands: self.bands.to_vec() }
+    }
+}
+
 /// What a device's EQ accepts.
 #[derive(Debug)]
 pub struct EqSpec {
@@ -46,6 +65,8 @@ pub struct EqSpec {
     pub sample_rate_hz: f64,
     /// The device's flat setting.
     pub default_bands: &'static [EqBand],
+    /// Official presets, in the order the official app lists them.
+    pub presets: &'static [EqPreset],
 }
 
 impl EqSpec {
@@ -91,6 +112,12 @@ impl EqSpec {
 
     pub fn default_eq(&self) -> Eq {
         Eq { preamp_db: 0.0, bands: self.default_bands.to_vec() }
+    }
+
+    /// The official preset whose values equal `eq` after rounding to the device's resolution.
+    pub fn matching_preset(&self, eq: &Eq) -> Option<&'static EqPreset> {
+        let eq = self.quantize(eq);
+        self.presets.iter().find(|p| self.quantize(&p.eq()) == eq)
     }
 }
 
@@ -172,6 +199,7 @@ mod tests {
             preamp_db: Limits { min: -12.0, max: 0.0, step: 1.0 },
             sample_rate_hz: FS,
             default_bands: &[],
+            presets: &[],
         };
         let ok = Eq { preamp_db: 0.0, bands: vec![band(100.0, 1.0, 0.0), band(1000.0, 1.0, 3.0)] };
         assert_eq!(spec.validate(&ok), Ok(()));

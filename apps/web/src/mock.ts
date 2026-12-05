@@ -135,6 +135,8 @@ export class MockWalkplayLink implements HidLink {
   }));
   /** EQ global gain, dB × 256 as int16 LE bytes. */
   preamp: [number, number] = [0, 0];
+  /** Preset number stored with the bands (1 is the official "Balanced"). */
+  preset = 1;
   /** Every EQ commit frame received (`01 0A`, `01 01`, `01 04`). */
   readonly commits: number[][] = [];
   /** Channel gain bytes (left, right), dB × 256 as int16 LE. */
@@ -173,6 +175,7 @@ export class MockWalkplayLink implements HidLink {
       if (cmd === 0x09 && this.bands[b4]) {
         const u16 = (i: number) => frame[i] | (frame[i + 1] << 8);
         this.bands[b4] = { freq: u16(27), q: u16(29), gain: (u16(31) << 16) >> 16, coefficients: frame.slice(7, 27) };
+        this.preset = frame[35];
       }
       if (cmd === 0x03) this.preamp = [b3, b4];
       if (cmd === 0x0a || cmd === 0x01 || cmd === 0x04) this.commits.push(frame);
@@ -187,7 +190,7 @@ export class MockWalkplayLink implements HidLink {
         const r = Array<number>(36).fill(0);
         r.splice(0, 7, 0x80, 0x09, 0, 0, b4, 0, 0xff);
         r.splice(7, 20, ...band.coefficients);
-        r.splice(27, 9, ...le16(band.freq), ...le16(band.q), ...le16(band.gain), 0x02, this.preamp[1], 0x01);
+        r.splice(27, 9, ...le16(band.freq), ...le16(band.q), ...le16(band.gain), 0x02, this.preamp[1], this.preset);
         return this.reply(r);
       }
       case 0x03:

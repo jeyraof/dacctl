@@ -78,6 +78,16 @@ export interface EqSpec {
   sampleRateHz: number;
   /** The device's flat setting. */
   defaultBands: EqBand[];
+  /** Official presets, in the order the official app lists them. */
+  presets: EqPreset[];
+}
+
+export interface EqPreset {
+  /** Stable key for i18n lookups. */
+  key: string;
+  /** Name as the official app shows it. */
+  name: string;
+  eq: Eq;
 }
 
 export type Update =
@@ -187,6 +197,14 @@ struct EqSpecJs {
     preamp_db: LimitsJs,
     sample_rate_hz: f64,
     default_bands: Vec<EqBandJs>,
+    presets: Vec<EqPresetJs>,
+}
+
+#[derive(Serialize)]
+struct EqPresetJs {
+    key: &'static str,
+    name: &'static str,
+    eq: EqJs,
 }
 
 impl From<&EqSpec> for EqSpecJs {
@@ -199,6 +217,11 @@ impl From<&EqSpec> for EqSpecJs {
             preamp_db: s.preamp_db.into(),
             sample_rate_hz: s.sample_rate_hz,
             default_bands: s.default_bands.iter().map(EqBandJs::from).collect(),
+            presets: s
+                .presets
+                .iter()
+                .map(|p| EqPresetJs { key: p.key, name: p.name, eq: EqJs::from(&p.eq()) })
+                .collect(),
         }
     }
 }
