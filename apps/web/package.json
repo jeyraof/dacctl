@@ -1,0 +1,20 @@
+{
+  "name": "dacctl-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "wasm": "cargo build -p dacctl-wasm --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir wasm ../../target/wasm32-unknown-unknown/release/dacctl_wasm.wasm",
+    "dev": "pnpm wasm && vite",
+    "build": "pnpm wasm && tsc && vite build",
+    "preview": "vite preview",
+    "check": "tsc",
+    "test": "pnpm wasm && vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/w3c-web-hid": "^1.0.7",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

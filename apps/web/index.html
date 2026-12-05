@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>dacctl</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <header class="bar">
+      <h1>dacctl</h1>
+      <span id="status" class="status" role="status">Not connected</span>
+      <button id="connect" class="primary" type="button">Connect device</button>
+      <button id="disconnect" type="button" hidden>Disconnect</button>
+    </header>
+
+    <main>
+      <p id="notice" class="notice" role="alert" hidden></p>
+
+      <section id="intro" class="card intro">
+        <p>
+          Plug in your DAC over USB and press <strong>Connect device</strong>. dacctl reads the current settings
+          first and writes nothing until you change something.
+        </p>
+        <h2>Supported devices</h2>
+        <ul id="supported"></ul>
+        <p id="demo-links" class="muted"></p>
+      </section>
+
+      <section id="device" class="card" hidden>
+        <div class="device-head">
+          <h2 id="device-name"></h2>
+          <span id="firmware" class="muted"></span>
+        </div>
+        <div id="settings" class="settings"></div>
+      </section>
+
+      <details id="log-panel" class="card log-panel">
+        <summary>Protocol log <span id="log-count" class="muted"></span></summary>
+        <div class="log-actions">
+          <button id="log-copy" type="button">Copy</button>
+          <button id="log-clear" type="button">Clear</button>
+        </div>
+        <div id="log" class="log"></div>
+      </details>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

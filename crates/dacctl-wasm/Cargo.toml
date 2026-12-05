@@ -1,0 +1,16 @@
+[package]
+name = "dacctl-wasm"
+description = "wasm-bindgen bindings that expose dacctl-core to JavaScript"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+dacctl-core = { path = "../dacctl-core" }
+serde = { version = "1", features = ["derive"] }
+serde-wasm-bindgen = "0.6.5"
+# Must match the wasm-bindgen CLI version exactly.
+wasm-bindgen = "=0.2.130"

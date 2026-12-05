@@ -11,8 +11,8 @@
 
 | 제조사 | 모델 | 전송 | 단계 |
 | --- | --- | --- | --- |
-| iBasso | DC-Tonfa | USB HID | L2 구현 |
-| iBasso | DC-Elite | USB HID | L2 구현 |
+| iBasso | DC-Tonfa | USB HID | L3 실기기 검증 |
+| iBasso | DC-Elite | USB HID | L3 실기기 검증 |
 | NiceHCK | Octave | 미조사 | 예정 |
 | FiiO | BTR25 | 미조사 | 예정 |
 
@@ -26,6 +26,9 @@ docs/
   protocols/             장비별 프로토콜 문서 (기준 문서)
 crates/
   dacctl-core/           sans-IO 프로토콜 코어 (Rust)
+  dacctl-wasm/           코어의 wasm-bindgen 바인딩
+apps/
+  web/                   Chrome 웹앱 (WebHID, Vite + TypeScript)
 ```
 
 ## 개발
@@ -35,7 +38,15 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt
 cargo check -p dacctl-core --target wasm32-unknown-unknown   # 웹 빌드 가능 여부
+
+cd apps/web && pnpm install
+pnpm dev    # 개발 서버. 장치 없이 보려면 ?demo=tonfa 또는 ?demo=elite
+pnpm test
+pnpm build
 ```
+
+웹앱 빌드에는 `wasm32-unknown-unknown` 타깃과 버전이 맞는 `wasm-bindgen` CLI가 필요합니다.
+자세한 내용은 [아키텍처 문서](docs/architecture.md#웹앱-appsweb)를 보세요.
 
 ## 주의
 

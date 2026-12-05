@@ -186,10 +186,8 @@ impl Hid8Driver {
             CMD_GET_FILTER => Some(Group::Filter),
             CMD_GET_SCREEN => Some(Group::Screen),
             c if c == self.variant.codec_query_cmd() => Some(Group::Codec),
-            // The vendor app also accepts echoes of set frames.
-            CMD_SET_VOLUME | CMD_SET_FILTER | CMD_SET_GROUP => {
-                Group::from_code(code).filter(|g| op == OP_SET && g.set_cmd() == cmd)
-            }
+            // Echoes of set frames only repeat what was sent. Applying a late echo could roll a group
+            // back past a newer write, so they are ignored.
             _ => None,
         }
     }
@@ -301,8 +299,9 @@ const ELITE_FILTERS: &[Choice] = &[choice(0, "sharp", "Sharp Roll-off (D1)"), ch
 const DSD_FILTERS: &[Choice] =
     &[choice(0, "dsd_low", "DSD Low"), choice(1, "dsd_mid", "DSD Mid"), choice(2, "dsd_high", "DSD High")];
 
-const PCM_TRIM: &[Choice] =
-    &[choice(0, "0db", "0 dB"), choice(1, "-1db", "-1 dB"), choice(2, "-2db", "-2 dB"), choice(3, "-3db", "-3 dB")];
+// The vendor app also offers 3 (-3 dB). The device echoes that write but does not keep it: later queries
+// report the previous value (dc-elite.md), so it is left out.
+const PCM_TRIM: &[Choice] = &[choice(0, "0db", "0 dB"), choice(1, "-1db", "-1 dB"), choice(2, "-2db", "-2 dB")];
 
 const fn spec(id: SettingId, label: &'static str, kind: SettingKind) -> SettingSpec {
     SettingSpec { id, label, kind }
@@ -507,12 +506,71 @@ mod tests {
     }
 
     #[test]
-    fn set_echoes_update_state() {
+    fn set_echoes_are_ignored() {
+        // Echoes captured from real devices: Tonfa repeats the frame, Elite replaces CODE with 00 FF.
         let mut d = DC_TONFA.open();
-        assert_eq!(d.handle_input(&[1, 0x10, 0xEF, 20, 20, 0, 0, 0]), vec![setting(Volume, 20)]);
-        assert_eq!(d.handle_input(&[0x19, 0x40, 0xBF, 0, 0, 0, 1, 0]).len(), 3);
-        // A codec code under the filter set command is not a valid echo.
-        assert!(d.handle_input(&[0x11, 0x30, 0xCF, 0, 0, 0, 0, 0]).is_empty());
+        d.handle_input(&[0x60, 0x31, 0xCE, 0, 0, 10, 0, 0]);
+        assert_eq!(only(d.set(Gain, 1)), vec![0x19, 0x30, 0xCF, 0, 0, 10, 1, 0]);
+        assert_eq!(only(d.set(Balance, 3)), vec![0x19, 0x30, 0xCF, 0, 0, 13, 1, 0]);
+        // A late echo of the gain write must not roll the balance back.
+        assert!(d.handle_input(&[0x19, 0x30, 0xCF, 0, 0, 10, 1, 0]).is_empty());
+        assert!(d.handle_input(&[0x01, 0x10, 0xEF, 0x29, 0x29, 0, 0, 0]).is_empty());
+        assert_eq!((d.value(Balance), d.value(Gain), d.value(Volume)), (Some(3), Some(1), None));
+
+        let mut d = DC_ELITE.open();
+        d.handle_input(&[0x62, 0x00, 0xFF, 0, 0, 0, 1, 0]);
+        assert!(d.handle_input(&[0x19, 0x00, 0xFF, 0, 0, 3, 1, 0]).is_empty());
+        assert_eq!(d.value(PcmTrim), Some(0));
+    }
+
+    // Input reports below were captured from real devices with the dacctl web app (2026-12-06).
+
+    #[test]
+    fn real_tonfa_session() {
+        let mut d = DC_TONFA.open();
+        assert_eq!(
+            d.handle_input(&[0x58, 0x00, 0xFF, 0, 0x03, 0x0E, 0x39, 0]),
+            vec![Update::Firmware("3.14.39".into())]
+        );
+        d.handle_input(&[0x59, 0x21, 0xDE, 0, 0, 0, 0, 0]);
+        assert_eq!(d.handle_input(&[0x42, 0x11, 0xEE, 0, 0x28, 0x28, 0, 0]), vec![setting(Volume, 40)]);
+        d.handle_input(&[0x60, 0x31, 0xCE, 0, 0, 0x0A, 0, 0]);
+        d.handle_input(&[0x61, 0x41, 0xBE, 0, 0, 1, 0, 0]);
+        assert_eq!(d.value(VolumeKeyControl), Some(1));
+        // Pressing the volume buttons on the device.
+        assert_eq!(d.handle_input(&[0x00, 0x12, 0xED, 0, 0x27, 0x27, 0, 0]), vec![setting(Volume, 39)]);
+        // Writes the device accepted.
+        assert_eq!(only(d.set(Volume, 41)), vec![0x01, 0x10, 0xEF, 0x29, 0x29, 0, 0, 0]);
+        assert_eq!(only(d.set(Balance, -10)), vec![0x19, 0x30, 0xCF, 0, 0, 0x00, 0, 0]);
+        assert_eq!(only(d.set(Balance, 10)), vec![0x19, 0x30, 0xCF, 0, 0, 0x14, 0, 0]);
+        assert_eq!(only(d.set(ScreenRotation, 1)), vec![0x19, 0x40, 0xBF, 0, 1, 1, 0, 0]);
+    }
+
+    #[test]
+    fn real_elite_session() {
+        let mut d = DC_ELITE.open();
+        // Elite replies carry 00 FF instead of the query's CODE bytes.
+        assert_eq!(
+            d.handle_input(&[0x58, 0x00, 0xFF, 0, 0x10, 0x98, 0x73, 0]),
+            vec![Update::Firmware("16.152.73".into())]
+        );
+        assert_eq!(
+            d.handle_input(&[0x59, 0x00, 0xFF, 0, 0, 0, 0, 0]),
+            vec![setting(DigitalFilter, 0), setting(DsdFilter, 0)]
+        );
+        assert_eq!(
+            d.handle_input(&[0x62, 0x00, 0xFF, 0, 0, 0, 1, 0]),
+            vec![setting(PcmTrim, 0), setting(DsdCompensation, 1), setting(CoaxialOutput, 0)]
+        );
+        // Writes the device accepted.
+        assert_eq!(only(d.set(PcmTrim, 2)), vec![0x19, 0x30, 0xCF, 0, 0, 2, 1, 0]);
+        assert_eq!(only(d.set(PcmTrim, 0)), vec![0x19, 0x30, 0xCF, 0, 0, 0, 1, 0]);
+        // -3 dB is not kept by the device.
+        assert_eq!(d.set(PcmTrim, 3), Err(Error::OutOfRange { id: PcmTrim, value: 3 }));
+        assert_eq!(only(d.set(DsdFilter, 2)), vec![0x11, 0x20, 0xDF, 0, 0, 2, 0, 0]);
+        assert_eq!(only(d.set(DsdFilter, 0)), vec![0x11, 0x20, 0xDF, 0, 0, 0, 0, 0]);
+        assert_eq!(only(d.set(DigitalFilter, 1)), vec![0x11, 0x20, 0xDF, 0, 1, 0, 0, 0]);
+        assert_eq!(only(d.set(DsdCompensation, 0)), vec![0x19, 0x30, 0xCF, 0, 0, 0, 0, 0]);
     }
 
     #[test]

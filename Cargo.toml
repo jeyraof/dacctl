@@ -1,8 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/dacctl-core"]
+members = ["crates/dacctl-core", "crates/dacctl-wasm"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 publish = false
+
+[profile.release]
+lto = true
+opt-level = "s"

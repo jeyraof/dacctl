@@ -1,0 +1,267 @@
+//! wasm-bindgen bindings that expose `dacctl-core` to JavaScript.
+//!
+//! The bindings only convert types. Protocol logic stays in `dacctl-core`, and I/O (WebHID,
+//! timers) stays in the JavaScript runner.
+//!
+//! Settings are addressed by their stable string key (`SettingId::key`), for example `"gain"`.
+
+use dacctl_core::{self as core, DeviceModel, HidDeviceInfo, SettingId, SettingKind, Update};
+use serde::Serialize;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen(typescript_custom_section)]
+const TS_TYPES: &str = r#"
+export interface HidId {
+  vendorId: number;
+  productId: number;
+}
+
+export interface Choice {
+  value: number;
+  /** Stable key for i18n lookups. */
+  key: string;
+  /** Default English label. */
+  label: string;
+}
+
+export type SettingKind =
+  | { type: "range"; min: number; max: number; step: number }
+  | { type: "toggle" }
+  | { type: "choice"; choices: Choice[] };
+
+export interface SettingSpec {
+  /** Vendor-neutral setting key, such as "volume" or "digital_filter". */
+  key: string;
+  /** Default English label. */
+  label: string;
+  kind: SettingKind;
+}
+
+export interface ModelInfo {
+  /** Stable id, `vendor.model`. */
+  id: string;
+  vendor: string;
+  name: string;
+  hidIds: HidId[];
+  productNames: string[];
+  settings: SettingSpec[];
+}
+
+export type Update =
+  | { type: "setting"; key: string; value: number }
+  | { type: "firmware"; version: string };
+"#;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HidIdJs {
+    vendor_id: u16,
+    product_id: u16,
+}
+
+#[derive(Serialize)]
+struct ChoiceJs {
+    value: i32,
+    key: &'static str,
+    label: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum SettingKindJs {
+    Range { min: i32, max: i32, step: i32 },
+    Toggle,
+    Choice { choices: Vec<ChoiceJs> },
+}
+
+#[derive(Serialize)]
+struct SettingSpecJs {
+    key: &'static str,
+    label: &'static str,
+    kind: SettingKindJs,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelInfoJs {
+    id: &'static str,
+    vendor: &'static str,
+    name: &'static str,
+    hid_ids: Vec<HidIdJs>,
+    product_names: &'static [&'static str],
+    settings: Vec<SettingSpecJs>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum UpdateJs {
+    Setting { key: &'static str, value: i32 },
+    Firmware { version: String },
+}
+
+fn model_info(model: &DeviceModel) -> ModelInfoJs {
+    ModelInfoJs {
+        id: model.id,
+        vendor: model.vendor,
+        name: model.name,
+        hid_ids: model.hid_ids.iter().map(|h| HidIdJs { vendor_id: h.vendor_id, product_id: h.product_id }).collect(),
+        product_names: model.product_names,
+        settings: model
+            .settings
+            .iter()
+            .map(|s| SettingSpecJs {
+                key: s.id.key(),
+                label: s.label,
+                kind: match s.kind {
+                    SettingKind::Range { min, max, step } => SettingKindJs::Range { min, max, step },
+                    SettingKind::Toggle => SettingKindJs::Toggle,
+                    SettingKind::Choice(choices) => SettingKindJs::Choice {
+                        choices: choices
+                            .iter()
+                            .map(|c| ChoiceJs { value: c.value, key: c.key, label: c.label })
+                            .collect(),
+                    },
+                },
+            })
+            .collect(),
+    }
+}
+
+fn update_js(update: Update) -> UpdateJs {
+    match update {
+        Update::Setting { id, value } => UpdateJs::Setting { key: id.key(), value },
+        Update::Firmware(version) => UpdateJs::Firmware { version },
+    }
+}
+
+fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsError> {
+    serde_wasm_bindgen::to_value(value).map_err(|e| JsError::new(&e.to_string()))
+}
+
+fn setting_id(key: &str) -> Result<SettingId, JsError> {
+    SettingId::from_key(key).ok_or_else(|| JsError::new(&format!("unknown setting `{key}`")))
+}
+
+fn find_model(id: &str) -> Option<&'static DeviceModel> {
+    core::models().iter().copied().find(|m| m.id == id)
+}
+
+/// Every supported device model.
+#[wasm_bindgen(unchecked_return_type = "ModelInfo[]")]
+pub fn models() -> Result<JsValue, JsError> {
+    to_js(&core::models().iter().map(|m| model_info(m)).collect::<Vec<_>>())
+}
+
+/// Vendor ids for `navigator.hid.requestDevice` filters.
+#[wasm_bindgen(js_name = hidVendorIds, unchecked_return_type = "number[]")]
+pub fn hid_vendor_ids() -> Result<JsValue, JsError> {
+    to_js(&core::hid_vendor_ids())
+}
+
+/// Model id for a HID device, or `undefined` when it is not supported.
+#[wasm_bindgen]
+pub fn identify(vendor_id: u16, product_id: u16, product_name: &str) -> Option<String> {
+    core::identify(&HidDeviceInfo { vendor_id, product_id, product_name }).map(|m| m.id.to_owned())
+}
+
+/// Protocol state machine for one connected device. Performs no I/O.
+#[wasm_bindgen(js_name = Driver)]
+pub struct JsDriver {
+    inner: Box<dyn core::Driver>,
+}
+
+#[wasm_bindgen(js_class = Driver)]
+impl JsDriver {
+    /// Creates a driver with no known device state for a model id from `models()` or `identify()`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(model_id: &str) -> Result<JsDriver, JsError> {
+        let model = find_model(model_id).ok_or_else(|| JsError::new(&format!("unknown model `{model_id}`")))?;
+        Ok(JsDriver { inner: model.open() })
+    }
+
+    #[wasm_bindgen(getter, unchecked_return_type = "ModelInfo")]
+    pub fn model(&self) -> Result<JsValue, JsError> {
+        to_js(&model_info(self.inner.model()))
+    }
+
+    /// Queries to send right after connecting, in order.
+    #[wasm_bindgen(js_name = initRequests)]
+    pub fn init_requests(&self) -> Vec<DeviceRequest> {
+        self.inner.init_requests().into_iter().map(DeviceRequest::from).collect()
+    }
+
+    /// Applies one input report (without report id prefix) and returns what changed.
+    #[wasm_bindgen(js_name = handleInput, unchecked_return_type = "Update[]")]
+    pub fn handle_input(&mut self, report: &[u8]) -> Result<JsValue, JsError> {
+        to_js(&self.inner.handle_input(report).into_iter().map(update_js).collect::<Vec<_>>())
+    }
+
+    /// Builds the requests that change one setting. Throws when the value is invalid or the
+    /// device state the write depends on is not known yet.
+    pub fn set(&mut self, key: &str, value: i32) -> Result<Vec<DeviceRequest>, JsError> {
+        let requests = self.inner.set(setting_id(key)?, value)?;
+        Ok(requests.into_iter().map(DeviceRequest::from).collect())
+    }
+
+    /// Last known value, or `undefined` before the device reported it.
+    pub fn value(&self, key: &str) -> Result<Option<i32>, JsError> {
+        Ok(self.inner.value(setting_id(key)?))
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn firmware(&self) -> Option<String> {
+        self.inner.firmware().map(str::to_owned)
+    }
+}
+
+/// One packet to send, and how to recognise its reply.
+#[wasm_bindgen]
+pub struct DeviceRequest {
+    inner: core::Request,
+}
+
+impl From<core::Request> for DeviceRequest {
+    fn from(inner: core::Request) -> Self {
+        DeviceRequest { inner }
+    }
+}
+
+#[wasm_bindgen]
+impl DeviceRequest {
+    /// HID report id for `HIDDevice.sendReport`. 0 means unnumbered reports.
+    #[wasm_bindgen(getter, js_name = reportId)]
+    pub fn report_id(&self) -> u8 {
+        match self.inner.packet {
+            core::Packet::HidOutput { report_id, .. } => report_id,
+        }
+    }
+
+    /// Report payload, without the report id.
+    #[wasm_bindgen(getter)]
+    pub fn data(&self) -> Vec<u8> {
+        self.inner.packet.data().to_vec()
+    }
+
+    /// Whether to wait for a reply before sending the next request.
+    #[wasm_bindgen(getter, js_name = expectsReply)]
+    pub fn expects_reply(&self) -> bool {
+        self.inner.reply.is_some()
+    }
+
+    #[wasm_bindgen(getter, js_name = timeoutMs)]
+    pub fn timeout_ms(&self) -> u32 {
+        self.inner.timeout_ms
+    }
+
+    /// How many times to resend when no reply arrives in time.
+    #[wasm_bindgen(getter)]
+    pub fn retries(&self) -> u8 {
+        self.inner.retries
+    }
+
+    /// Whether an input report (without report id prefix) is the reply to this request.
+    #[wasm_bindgen(js_name = isReply)]
+    pub fn is_reply(&self, report: &[u8]) -> bool {
+        self.inner.is_reply(report)
+    }
+}

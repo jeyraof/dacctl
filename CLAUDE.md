@@ -30,6 +30,10 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt
 cargo check -p dacctl-core --target wasm32-unknown-unknown
+
+# apps/web (pnpm). test와 build는 wasm 바인딩을 먼저 다시 만든다.
+pnpm --dir apps/web test
+pnpm --dir apps/web build
 ```
 
 ## 컨벤션

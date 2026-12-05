@@ -52,38 +52,49 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
    오지 않으면 `retries`만큼 다시 보낸다.
 3. 돌아온 `Update`를 UI 상태에 반영한다.
 
-WebHID 러너의 예 (TypeScript 의사 코드):
+WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있습니다. 위 세 가지에 더해 다음 규칙을 따릅니다.
 
-```ts
-const driver = dacctl.open({ vendorId, productId, productName });
-device.addEventListener("inputreport", (e) => {
-  const bytes = new Uint8Array(e.data.buffer);
-  pending?.resolveIfReply(bytes);
-  applyUpdates(driver.handleInput(bytes));
-});
-for (const req of driver.initRequests()) await run(req);
-
-async function run(req) {
-  for (let attempt = 0; attempt <= req.retries; attempt++) {
-    await device.sendReport(req.reportId, req.data);
-    if (!req.expectsReply) return;
-    if (await waitForReply(req, req.timeoutMs)) return;
-  }
-  throw new Error("no reply");
-}
-```
+- **응답 대기는 보내기 전에 등록합니다.** 장치가 빨리 답해도 놓치지 않습니다.
+- **초기 조회가 응답 없이 끝나도 다음 조회로 넘어갑니다.** 그 그룹의 설정은 값을 모르므로 UI에서 비활성으로 남고,
+  코어가 쓰기를 거부합니다 (`NotReady`).
+- **쓰기는 초기 조회 뒤에 줄을 섭니다.** 같은 설정의 쓰기가 아직 시작되지 않았으면 마지막 값 하나로 합칩니다.
+  프레임은 차례가 왔을 때 만들므로, 그룹 쓰기는 그 시점의 최신 상태를 씁니다.
+- **슬라이더는 드래그 중 100ms에 한 번만 쓰고**, 놓을 때 마지막 값을 씁니다 ([`controls.ts`](../apps/web/src/controls.ts)).
 
 ## 크레이트와 앱 구성 (계획)
 
 | 경로 | 역할 | 상태 |
 | --- | --- | --- |
 | `crates/dacctl-core` | 프로토콜 코어 | **구현됨** (iBasso HID8: DC-Tonfa, DC-Elite) |
-| `crates/dacctl-wasm` | `wasm-bindgen` 바인딩. JS에 코어 API 노출 | 다음 단계 |
-| `apps/web` | Chrome 웹앱 (WebHID/Web Bluetooth 러너 + UI) | 다음 단계 |
+| `crates/dacctl-wasm` | `wasm-bindgen` 바인딩. JS에 코어 API 노출 | **구현됨** |
+| `apps/web` | Chrome 웹앱 (WebHID 러너 + UI) | **구현됨** (DC-Tonfa, DC-Elite 실기기 확인) |
 | `crates/dacctl-native` | 데스크톱 러너 (hidapi, btleplug) + 테스트용 CLI | 필요 시 |
 | `crates/dacctl-ffi` | UniFFI 바인딩 (Kotlin/Swift) | 필요 시 |
 | `apps/desktop` | 데스크톱 앱 (Tauri 등) | 필요 시 |
 | `apps/android`, `apps/ios` | 모바일 앱 | 필요 시 |
+
+## 웹앱 (`apps/web`)
+
+Vite + TypeScript, UI 프레임워크 없음. 패키지 관리자는 pnpm입니다.
+
+```sh
+cd apps/web
+pnpm install
+pnpm dev     # wasm 빌드 후 개발 서버 (http://localhost:5173)
+pnpm test    # wasm 빌드 후 러너 테스트 (실제 wasm + 시뮬레이터)
+pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
+```
+
+- **wasm 빌드:** `pnpm wasm`이 `dacctl-wasm`을 `wasm32-unknown-unknown`으로 빌드하고 `wasm-bindgen --target web`으로
+  `apps/web/wasm/`에 JS 바인딩을 만듭니다 (커밋하지 않음). `wasm-bindgen` CLI 버전은 `crates/dacctl-wasm/Cargo.toml`의
+  `wasm-bindgen` 버전과 정확히 같아야 합니다: `cargo install wasm-bindgen-cli --version <버전> --locked`.
+- **JS API:** `models()`, `hidVendorIds()`, `identify(vid, pid, name)`, `new Driver(modelId)`.
+  설정은 `SettingId::key()` 문자열(`"gain"` 등)로 다룹니다. 타입은 생성된 `wasm/dacctl_wasm.d.ts`에 있습니다.
+- **장치 선택:** `requestDevice` 필터에는 VID만 넣습니다 (공식 웹앱과 같음). 고른 장치들 중 코어가 식별하는 첫 장치를 열되,
+  출력 리포트가 있는 인터페이스를 우선합니다. 한 번 허용한 장치는 페이지를 다시 열거나 다시 꽂으면 자동으로 연결합니다.
+- **시뮬레이터:** `?demo=tonfa`, `?demo=elite`로 열면 장치 없이 UI를 볼 수 있습니다 ([`mock.ts`](../apps/web/src/mock.ts)).
+  시뮬레이터는 프로토콜 문서에 적힌 응답(실기기에서 잡은 응답 바이트 포함)대로만 답하므로, 실기기 동작의 근거가 되지 않습니다.
+- **프로토콜 로그:** 화면 아래 "Protocol log"에 보내고 받은 모든 프레임이 남습니다. 실기기 검증(L3) 기록에 씁니다.
 
 ## 전송 방식별 플랫폼 지원
 
