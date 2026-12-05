@@ -30,6 +30,9 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 
 | 모델 | 전송 | 문서 | 단계 | 검증 |
 | --- | --- | --- | --- | --- |
+| DC04 Ultra | USB HID | [ibasso/dc04-ultra.md](ibasso/dc04-ultra.md) | L2 구현 (공식 웹앱 기준, 10밴드 PEQ Custom 1–3) | Unverified |
+| Macchiato | USB HID | [ibasso/macchiato.md](ibasso/macchiato.md) | L2 구현 (공식 웹앱 기준, 10밴드 PEQ Custom 1–3) | Unverified |
+| D18 | USB HID | [ibasso/d18.md](ibasso/d18.md) | L2 구현 (공식 웹앱 기준, 10밴드 PEQ Custom 1–3) | Unverified |
 
 ### NiceHCK
 
