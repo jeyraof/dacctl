@@ -190,10 +190,11 @@ impl JsDriver {
         self.inner.init_requests().into_iter().map(DeviceRequest::from).collect()
     }
 
-    /// Applies one input report (without report id prefix) and returns what changed.
+    /// Applies one input report and returns what changed. `report_id` is 0 for unnumbered reports;
+    /// `report` excludes it, as WebHID delivers it.
     #[wasm_bindgen(js_name = handleInput, unchecked_return_type = "Update[]")]
-    pub fn handle_input(&mut self, report: &[u8]) -> Result<JsValue, JsError> {
-        to_js(&self.inner.handle_input(report).into_iter().map(update_js).collect::<Vec<_>>())
+    pub fn handle_input(&mut self, report_id: u8, report: &[u8]) -> Result<JsValue, JsError> {
+        to_js(&self.inner.handle_input(report_id, report).into_iter().map(update_js).collect::<Vec<_>>())
     }
 
     /// Builds the requests that change one setting. Throws when the value is invalid or the
@@ -259,9 +260,15 @@ impl DeviceRequest {
         self.inner.retries
     }
 
-    /// Whether an input report (without report id prefix) is the reply to this request.
+    /// How long to wait after this request (once sent, or once its reply arrived) before the next.
+    #[wasm_bindgen(getter, js_name = settleMs)]
+    pub fn settle_ms(&self) -> u32 {
+        self.inner.settle_ms
+    }
+
+    /// Whether an input report is the reply to this request. `report_id` is 0 for unnumbered reports.
     #[wasm_bindgen(js_name = isReply)]
-    pub fn is_reply(&self, report: &[u8]) -> bool {
-        self.inner.is_reply(report)
+    pub fn is_reply(&self, report_id: u8, report: &[u8]) -> bool {
+        self.inner.is_reply(report_id, report)
     }
 }

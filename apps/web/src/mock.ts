@@ -1,12 +1,17 @@
-import type { HidLink } from "./link.ts";
+import type { HidLink, InputListener } from "./link.ts";
 
-export type MockModel = "tonfa" | "elite";
+export type MockModel = "tonfa" | "elite" | "octave";
 
 /** Model ids from dacctl-core, for opening a driver on a simulated device. */
 export const MOCK_MODEL_IDS: Record<MockModel, string> = {
   tonfa: "ibasso.dc-tonfa",
   elite: "ibasso.dc-elite",
+  octave: "nicehck.octave",
 };
+
+export function createMock(model: MockModel): HidLink {
+  return model === "octave" ? new MockWalkplayLink() : new MockHid8Link(model);
+}
 
 /**
  * Simulated iBasso HID8 device, for UI work without hardware and for tests.
@@ -28,9 +33,9 @@ export class MockHid8Link implements HidLink {
   volume = 40;
   /** Field groups by group code (high nibble of CODE): Filter, Codec, Screen. */
   readonly groups: Record<number, number[]>;
-  private listeners = new Set<(data: Uint8Array) => void>();
+  private listeners = new Set<InputListener>();
 
-  constructor(readonly model: MockModel) {
+  constructor(readonly model: "tonfa" | "elite") {
     this.groups =
       model === "tonfa"
         ? { 0x20: [0, 0, 0, 0], 0x30: [0, 10, 0, 0], 0x40: [0, 0, 2, 0] }
@@ -44,7 +49,7 @@ export class MockHid8Link implements HidLink {
     setTimeout(() => this.handle(frame), this.latencyMs);
   }
 
-  onInput(listener: (data: Uint8Array) => void): () => void {
+  onInput(listener: InputListener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
@@ -104,6 +109,90 @@ export class MockHid8Link implements HidLink {
 
   private emit(frame: number[]): void {
     const data = Uint8Array.from(frame);
-    for (const listener of this.listeners) listener(data);
+    for (const listener of this.listeners) listener(0, data);
   }
+}
+
+const WALKPLAY_REPORT_ID = 0x4b;
+
+/**
+ * Simulated NiceHCK Octave (WalkPlay HID), for UI work without hardware and for tests.
+ *
+ * It answers the queries in docs/protocols/walkplay/hid.md with the reply layouts captured from a real
+ * Octave, and applies digital filter and balance writes. It is not a reference for the real device's
+ * behaviour.
+ */
+export class MockWalkplayLink implements HidLink {
+  readonly sent: Uint8Array[] = [];
+  latencyMs = 2;
+  digitalFilter = 2;
+  /** Channel gain bytes (left, right), dB × 256 as int16 LE. */
+  readonly channelGain: [number, number][] = [
+    [0, 0],
+    [0, 0],
+  ];
+  private listeners = new Set<InputListener>();
+
+  async sendReport(reportId: number, data: Uint8Array<ArrayBuffer>): Promise<void> {
+    if (reportId !== WALKPLAY_REPORT_ID) throw new Error("WalkPlay uses report 0x4B");
+    this.sent.push(data.slice());
+    const frame = Array.from(data);
+    setTimeout(() => this.handle(frame), this.latencyMs);
+  }
+
+  onInput(listener: InputListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  async close(): Promise<void> {
+    this.listeners.clear();
+  }
+
+  /** Simulates the volume buttons, which send a one-byte media key report (id 3). */
+  pressVolumeUp(): void {
+    this.emit(3, [0x01]);
+  }
+
+  private handle([dir, cmd, , b3, b4, b5]: number[]): void {
+    if (dir === 0x01) {
+      if (cmd === 0x11) this.digitalFilter = b3;
+      if (cmd === 0x16 && (b3 === 0 || b3 === 1)) this.channelGain[b3] = [b4, b5];
+      return;
+    }
+    switch (cmd) {
+      case 0x0c:
+        return this.reply([0x80, 0x0c, 0x04, 0x31, 0x2e, 0x36, 0x00]);
+      case 0x09: {
+        const freqs = [20, 50, 100, 200, 4500, 7000, 8000, 12500, 15000, 18000];
+        const r = Array<number>(36).fill(0);
+        r.splice(0, 7, 0x80, 0x09, 0, 0, b4, 0, 0xff);
+        r.splice(27, 9, ...le16(freqs[b4] ?? 1000), ...le16(0.75 * 256), 0, 0, 0x02, 0x00, 0x01);
+        return this.reply(r);
+      }
+      case 0x03:
+        return this.reply([0x80, 0x03, 0x02, 0x00, 0x00]);
+      case 0x11:
+        return this.reply([0x80, 0x11, 0x02, this.digitalFilter, 0x00]);
+      case 0x02:
+        return this.reply([0x80, 0x02, 0x02, 0x00, 0x00]);
+      case 0x16:
+        return this.reply([0x80, 0x16, 0x04, b3, ...(this.channelGain[b3] ?? [0, 0]), 0x00]);
+    }
+  }
+
+  private reply(head: number[]): void {
+    const report = Array<number>(63).fill(0);
+    report.splice(0, head.length, ...head);
+    this.emit(WALKPLAY_REPORT_ID, report);
+  }
+
+  private emit(reportId: number, frame: number[]): void {
+    const data = Uint8Array.from(frame);
+    for (const listener of this.listeners) listener(reportId, data);
+  }
+}
+
+function le16(value: number): [number, number] {
+  return [value & 0xff, (value >> 8) & 0xff];
 }

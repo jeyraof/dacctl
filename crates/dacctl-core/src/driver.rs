@@ -46,9 +46,9 @@ pub trait Driver: Send {
     /// Queries to send right after connecting, in order.
     fn init_requests(&self) -> Vec<Request>;
 
-    /// Applies one input report (without report id prefix) and returns what changed.
-    /// Unknown or malformed reports are ignored.
-    fn handle_input(&mut self, report: &[u8]) -> Vec<Update>;
+    /// Applies one input report and returns what changed. `report_id` is 0 for unnumbered reports;
+    /// `report` excludes the report id. Unknown or malformed reports are ignored.
+    fn handle_input(&mut self, report_id: u8, report: &[u8]) -> Vec<Update>;
 
     /// Builds the requests that change one setting. The new value is assumed to apply.
     fn set(&mut self, id: SettingId, value: i32) -> Result<Vec<Request>, Error>;

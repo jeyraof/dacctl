@@ -9,8 +9,9 @@
 //! 1. Identify the connected device with [`identify`] and open a [`Driver`] for it.
 //! 2. Send every [`Request`] the driver returns, one at a time. When a request expects a reply,
 //!    wait up to [`Request::timeout_ms`] for an input report that [`Request::is_reply`] accepts,
-//!    and resend it up to [`Request::retries`] times.
-//! 3. Pass **every** input report to [`Driver::handle_input`], whether or not a request is waiting.
+//!    and resend it up to [`Request::retries`] times. Then wait [`Request::settle_ms`] before the next one.
+//! 3. Pass **every** input report, with its report id, to [`Driver::handle_input`], whether or not a
+//!    request is waiting.
 //!
 //! ```
 //! use dacctl_core::{identify, HidDeviceInfo, SettingId, Update};
@@ -25,7 +26,7 @@
 //! }
 //!
 //! // A reply to the codec-group query arrives (S/PDIF off, balance centre, gain low).
-//! let updates = driver.handle_input(&[0x60, 0, 0, 0, 0, 10, 0, 0]);
+//! let updates = driver.handle_input(0, &[0x60, 0, 0, 0, 0, 10, 0, 0]);
 //! assert!(updates.contains(&Update::Setting { id: SettingId::Gain, value: 0 }));
 //!
 //! // Switching the gain rewrites the whole group with the other fields preserved.

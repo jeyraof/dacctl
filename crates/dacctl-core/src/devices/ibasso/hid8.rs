@@ -86,11 +86,12 @@ fn query(cmd: u8, code: u8) -> Request {
         reply: Some(ReplyMatch::FirstByte(cmd)),
         timeout_ms: REPLY_TIMEOUT_MS,
         retries: QUERY_RETRIES,
+        settle_ms: 0,
     }
 }
 
 fn command(data: Vec<u8>) -> Request {
-    Request { packet: Packet::HidOutput { report_id: 0, data }, reply: None, timeout_ms: 0, retries: 0 }
+    Request { packet: Packet::HidOutput { report_id: 0, data }, reply: None, timeout_ms: 0, retries: 0, settle_ms: 0 }
 }
 
 /// Where a setting lives on the wire.
@@ -215,8 +216,8 @@ impl Driver for Hid8Driver {
         self.variant.init_requests()
     }
 
-    fn handle_input(&mut self, r: &[u8]) -> Vec<Update> {
-        if r.len() < FRAME_LEN {
+    fn handle_input(&mut self, report_id: u8, r: &[u8]) -> Vec<Update> {
+        if report_id != 0 || r.len() < FRAME_LEN {
             return Vec::new();
         }
         if r[0] == CMD_GET_FPGA_VERSION || (r[0] == CMD_NOTIFY && r[1] == CODE_FPGA_VERSION) {
@@ -404,8 +405,8 @@ mod tests {
     fn queries_wait_for_the_echoed_command_id() {
         for req in DC_TONFA.open().init_requests() {
             let cmd = req.packet.data()[0];
-            assert!(req.is_reply(&[cmd, 0, 0, 0, 0, 0, 0, 0]));
-            assert!(!req.is_reply(&[cmd.wrapping_add(1), 0, 0, 0, 0, 0, 0, 0]));
+            assert!(req.is_reply(0, &[cmd, 0, 0, 0, 0, 0, 0, 0]));
+            assert!(!req.is_reply(0, &[cmd.wrapping_add(1), 0, 0, 0, 0, 0, 0, 0]));
             assert_eq!((req.timeout_ms, req.retries), (500, 1));
         }
     }
@@ -427,7 +428,7 @@ mod tests {
     #[test]
     fn tonfa_codec_group_preserves_other_fields() {
         let mut d = DC_TONFA.open();
-        let updates = d.handle_input(&[96, 0, 0, 0, 1, 12, 0, 0]);
+        let updates = d.handle_input(0, &[96, 0, 0, 0, 1, 12, 0, 0]);
         assert_eq!(updates, vec![setting(Balance, 2), setting(Gain, 0), setting(CoaxialOutput, 1)]);
         assert_eq!(only(d.set(Gain, 1)), vec![25, 48, 207, 0, 1, 12, 1, 0]);
         assert_eq!(only(d.set(CoaxialOutput, 0)), vec![25, 48, 207, 0, 0, 12, 1, 0]);
@@ -436,7 +437,7 @@ mod tests {
     #[test]
     fn tonfa_balance_is_signed_around_centre() {
         let mut d = DC_TONFA.open();
-        d.handle_input(&[96, 0, 0, 0, 0, 10, 0, 0]);
+        d.handle_input(0, &[96, 0, 0, 0, 0, 10, 0, 0]);
         assert_eq!(d.value(Balance), Some(0));
         assert_eq!(only(d.set(Balance, -3)), vec![25, 48, 207, 0, 0, 7, 0, 0]);
         assert_eq!(only(d.set(Balance, 10)), vec![25, 48, 207, 0, 0, 20, 0, 0]);
@@ -446,7 +447,7 @@ mod tests {
     #[test]
     fn tonfa_screen_group() {
         let mut d = DC_TONFA.open();
-        d.handle_input(&[97, 0, 0, 0, 0, 0, 2, 0]);
+        d.handle_input(0, &[97, 0, 0, 0, 0, 0, 2, 0]);
         assert_eq!(only(d.set(ScreenTimeout, 3)), vec![25, 64, 191, 0, 0, 0, 3, 0]);
         assert_eq!(only(d.set(ScreenRotation, 1)), vec![25, 64, 191, 0, 1, 0, 3, 0]);
         assert_eq!(only(d.set(ScreenOffKeyLock, 1)), vec![25, 64, 191, 0, 1, 1, 3, 0]);
@@ -455,7 +456,7 @@ mod tests {
     #[test]
     fn tonfa_filter_preserves_reserved_field() {
         let mut d = DC_TONFA.open();
-        d.handle_input(&[89, 0, 0, 0, 0, 7, 0, 0]);
+        d.handle_input(0, &[89, 0, 0, 0, 0, 7, 0, 0]);
         assert_eq!(only(d.set(DigitalFilter, 4)), vec![17, 32, 223, 0, 4, 7, 0, 0]);
         assert_eq!(d.set(DigitalFilter, 5), Err(Error::OutOfRange { id: DigitalFilter, value: 5 }));
     }
@@ -463,7 +464,7 @@ mod tests {
     #[test]
     fn elite_codec_layout_and_hidden_field() {
         let mut d = DC_ELITE.open();
-        let updates = d.handle_input(&[98, 0, 0, 0, 0, 0, 1, 1]);
+        let updates = d.handle_input(0, &[98, 0, 0, 0, 0, 0, 1, 1]);
         assert_eq!(updates, vec![setting(PcmTrim, 0), setting(PcmDsdVolumeMatch, 1), setting(CoaxialOutput, 0)]);
         // Field 3 (key control) is kept as reported.
         assert_eq!(only(d.set(PcmTrim, 2)), vec![25, 48, 207, 0, 0, 2, 1, 1]);
@@ -472,7 +473,7 @@ mod tests {
     #[test]
     fn elite_filter_group() {
         let mut d = DC_ELITE.open();
-        d.handle_input(&[89, 0, 0, 0, 0, 1, 0, 0]);
+        d.handle_input(0, &[89, 0, 0, 0, 0, 1, 0, 0]);
         assert_eq!(d.value(DsdFilter), Some(1));
         assert_eq!(only(d.set(DigitalFilter, 1)), vec![17, 32, 223, 0, 1, 1, 0, 0]);
         assert_eq!(only(d.set(DsdFilter, 2)), vec![17, 32, 223, 0, 1, 2, 0, 0]);
@@ -481,7 +482,7 @@ mod tests {
     #[test]
     fn elite_ignores_the_tonfa_codec_reply() {
         let mut d = DC_ELITE.open();
-        assert!(d.handle_input(&[96, 0, 0, 0, 1, 2, 1, 0]).is_empty());
+        assert!(d.handle_input(0, &[96, 0, 0, 0, 1, 2, 1, 0]).is_empty());
         assert_eq!(d.set(PcmTrim, 1), Err(Error::NotReady(PcmTrim)));
     }
 
@@ -489,37 +490,37 @@ mod tests {
     fn elite_has_no_software_volume() {
         let mut d = DC_ELITE.open();
         assert_eq!(d.set(Volume, 10), Err(Error::Unsupported(Volume)));
-        assert!(d.handle_input(&[66, 0, 0, 0, 50, 0, 0, 0]).is_empty());
+        assert!(d.handle_input(0, &[66, 0, 0, 0, 50, 0, 0, 0]).is_empty());
         assert_eq!(d.value(Volume), None);
     }
 
     #[test]
     fn notify_reports_update_state() {
         let mut d = DC_TONFA.open();
-        assert_eq!(d.handle_input(&[0, 0x12, 0, 0, 55, 0, 0, 0]), vec![setting(Volume, 55)]);
+        assert_eq!(d.handle_input(0, &[0, 0x12, 0, 0, 55, 0, 0, 0]), vec![setting(Volume, 55)]);
         assert_eq!(
-            d.handle_input(&[0, 0x32, 0, 0, 1, 10, 1, 0]),
+            d.handle_input(0, &[0, 0x32, 0, 0, 1, 10, 1, 0]),
             vec![setting(Balance, 0), setting(Gain, 1), setting(CoaxialOutput, 1)]
         );
         // Low nibble must be the notify operation.
-        assert!(d.handle_input(&[0, 0x31, 0, 0, 0, 0, 0, 0]).is_empty());
+        assert!(d.handle_input(0, &[0, 0x31, 0, 0, 0, 0, 0, 0]).is_empty());
     }
 
     #[test]
     fn set_echoes_are_ignored() {
         // Echoes captured from real devices: Tonfa repeats the frame, Elite replaces CODE with 00 FF.
         let mut d = DC_TONFA.open();
-        d.handle_input(&[0x60, 0x31, 0xCE, 0, 0, 10, 0, 0]);
+        d.handle_input(0, &[0x60, 0x31, 0xCE, 0, 0, 10, 0, 0]);
         assert_eq!(only(d.set(Gain, 1)), vec![0x19, 0x30, 0xCF, 0, 0, 10, 1, 0]);
         assert_eq!(only(d.set(Balance, 3)), vec![0x19, 0x30, 0xCF, 0, 0, 13, 1, 0]);
         // A late echo of the gain write must not roll the balance back.
-        assert!(d.handle_input(&[0x19, 0x30, 0xCF, 0, 0, 10, 1, 0]).is_empty());
-        assert!(d.handle_input(&[0x01, 0x10, 0xEF, 0x29, 0x29, 0, 0, 0]).is_empty());
+        assert!(d.handle_input(0, &[0x19, 0x30, 0xCF, 0, 0, 10, 1, 0]).is_empty());
+        assert!(d.handle_input(0, &[0x01, 0x10, 0xEF, 0x29, 0x29, 0, 0, 0]).is_empty());
         assert_eq!((d.value(Balance), d.value(Gain), d.value(Volume)), (Some(3), Some(1), None));
 
         let mut d = DC_ELITE.open();
-        d.handle_input(&[0x62, 0x00, 0xFF, 0, 0, 0, 1, 0]);
-        assert!(d.handle_input(&[0x19, 0x00, 0xFF, 0, 0, 3, 1, 0]).is_empty());
+        d.handle_input(0, &[0x62, 0x00, 0xFF, 0, 0, 0, 1, 0]);
+        assert!(d.handle_input(0, &[0x19, 0x00, 0xFF, 0, 0, 3, 1, 0]).is_empty());
         assert_eq!(d.value(PcmTrim), Some(0));
     }
 
@@ -529,16 +530,16 @@ mod tests {
     fn real_tonfa_session() {
         let mut d = DC_TONFA.open();
         assert_eq!(
-            d.handle_input(&[0x58, 0x00, 0xFF, 0, 0x03, 0x0E, 0x39, 0]),
+            d.handle_input(0, &[0x58, 0x00, 0xFF, 0, 0x03, 0x0E, 0x39, 0]),
             vec![Update::Firmware("3.14.39".into())]
         );
-        d.handle_input(&[0x59, 0x21, 0xDE, 0, 0, 0, 0, 0]);
-        assert_eq!(d.handle_input(&[0x42, 0x11, 0xEE, 0, 0x28, 0x28, 0, 0]), vec![setting(Volume, 40)]);
-        d.handle_input(&[0x60, 0x31, 0xCE, 0, 0, 0x0A, 0, 0]);
-        d.handle_input(&[0x61, 0x41, 0xBE, 0, 0, 1, 0, 0]);
+        d.handle_input(0, &[0x59, 0x21, 0xDE, 0, 0, 0, 0, 0]);
+        assert_eq!(d.handle_input(0, &[0x42, 0x11, 0xEE, 0, 0x28, 0x28, 0, 0]), vec![setting(Volume, 40)]);
+        d.handle_input(0, &[0x60, 0x31, 0xCE, 0, 0, 0x0A, 0, 0]);
+        d.handle_input(0, &[0x61, 0x41, 0xBE, 0, 0, 1, 0, 0]);
         assert_eq!(d.value(ScreenOffKeyLock), Some(1));
         // Pressing the volume buttons on the device.
-        assert_eq!(d.handle_input(&[0x00, 0x12, 0xED, 0, 0x27, 0x27, 0, 0]), vec![setting(Volume, 39)]);
+        assert_eq!(d.handle_input(0, &[0x00, 0x12, 0xED, 0, 0x27, 0x27, 0, 0]), vec![setting(Volume, 39)]);
         // Writes the device accepted.
         assert_eq!(only(d.set(Volume, 41)), vec![0x01, 0x10, 0xEF, 0x29, 0x29, 0, 0, 0]);
         assert_eq!(only(d.set(Balance, -10)), vec![0x19, 0x30, 0xCF, 0, 0, 0x00, 0, 0]);
@@ -552,7 +553,7 @@ mod tests {
         assert_eq!(only(d.set(CoaxialOutput, 0)), vec![0x19, 0x30, 0xCF, 0, 0, 0x0A, 0, 0]);
         // Switching the gain on the device.
         assert_eq!(
-            d.handle_input(&[0x00, 0x32, 0xCD, 0, 0, 0x0A, 1, 0]),
+            d.handle_input(0, &[0x00, 0x32, 0xCD, 0, 0, 0x0A, 1, 0]),
             vec![setting(Balance, 0), setting(Gain, 1), setting(CoaxialOutput, 0)]
         );
     }
@@ -562,15 +563,15 @@ mod tests {
         let mut d = DC_ELITE.open();
         // Elite replies carry 00 FF instead of the query's CODE bytes.
         assert_eq!(
-            d.handle_input(&[0x58, 0x00, 0xFF, 0, 0x10, 0x98, 0x73, 0]),
+            d.handle_input(0, &[0x58, 0x00, 0xFF, 0, 0x10, 0x98, 0x73, 0]),
             vec![Update::Firmware("16.152.73".into())]
         );
         assert_eq!(
-            d.handle_input(&[0x59, 0x00, 0xFF, 0, 0, 0, 0, 0]),
+            d.handle_input(0, &[0x59, 0x00, 0xFF, 0, 0, 0, 0, 0]),
             vec![setting(DigitalFilter, 0), setting(DsdFilter, 0)]
         );
         assert_eq!(
-            d.handle_input(&[0x62, 0x00, 0xFF, 0, 0, 0, 1, 0]),
+            d.handle_input(0, &[0x62, 0x00, 0xFF, 0, 0, 0, 1, 0]),
             vec![setting(PcmTrim, 0), setting(PcmDsdVolumeMatch, 1), setting(CoaxialOutput, 0)]
         );
         // Writes the device accepted.
@@ -587,15 +588,17 @@ mod tests {
     #[test]
     fn firmware_version_format() {
         let mut d = DC_ELITE.open();
-        assert_eq!(d.handle_input(&[88, 0, 0, 0, 1, 3, 0x0A, 0]), vec![Update::Firmware("1.3.0A".into())]);
+        assert_eq!(d.handle_input(0, &[88, 0, 0, 0, 1, 3, 0x0A, 0]), vec![Update::Firmware("1.3.0A".into())]);
         assert_eq!(d.firmware(), Some("1.3.0A"));
     }
 
     #[test]
     fn short_reports_are_ignored() {
         let mut d = DC_TONFA.open();
-        assert!(d.handle_input(&[96, 0, 0, 0, 1]).is_empty());
-        assert!(d.handle_input(&[]).is_empty());
+        assert!(d.handle_input(0, &[96, 0, 0, 0, 1]).is_empty());
+        assert!(d.handle_input(0, &[]).is_empty());
+        // Numbered reports are not HID8 frames.
+        assert!(d.handle_input(3, &[96, 0, 0, 0, 1, 2, 0, 0]).is_empty());
     }
 
     #[test]
@@ -604,7 +607,7 @@ mod tests {
             let mut d = model.open();
             let mut requests = d.init_requests();
             for g in [96, 97, 98, 89] {
-                d.handle_input(&[g, 0, 0, 0, 0, 10, 0, 0]);
+                d.handle_input(0, &[g, 0, 0, 0, 0, 10, 0, 0]);
             }
             for spec in model.settings {
                 let value = match spec.kind {

@@ -37,8 +37,8 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | `DeviceModel.settings` | 장비가 가진 설정과 값 범위·선택지·기본 라벨 (UI 자동 생성용) |
 | `Driver::init_requests()` | 연결 직후 보낼 조회 목록 |
 | `Driver::set(id, value)` | 설정 변경에 필요한 요청 목록 |
-| `Driver::handle_input(bytes)` | 입력 리포트를 해석해 상태 갱신 목록을 돌려줌 |
-| `Request` | 보낼 바이트, 응답 판별 규칙, 타임아웃, 재시도 횟수 |
+| `Driver::handle_input(report_id, bytes)` | 입력 리포트를 해석해 상태 갱신 목록을 돌려줌. 번호 없는 리포트의 `report_id`는 0 |
+| `Request` | 보낼 바이트, 응답 판별 규칙, 타임아웃, 재시도 횟수, 다음 요청까지 기다릴 시간(`settle_ms`) |
 
 설정은 제조사와 상관없이 같은 `SettingId`(예: `volume`, `digital_filter`, `balance`)로 표현합니다.
 그래서 UI 컴포넌트와 프리셋을 장비 사이에서 공유할 수 있습니다.
@@ -47,9 +47,9 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 
 각 플랫폼은 아래 일만 하는 작은 러너를 구현합니다 (수십 줄 수준).
 
-1. 장치를 열고 입력 리포트 수신을 시작한다. **모든 입력**을 `handle_input`에 넘긴다.
+1. 장치를 열고 입력 리포트 수신을 시작한다. **모든 입력**을 리포트 ID와 함께 `handle_input`에 넘긴다.
 2. `Request`를 **하나씩** 보낸다. `reply`가 있으면 `is_reply`를 만족하는 입력을 `timeout_ms`만큼 기다리고,
-   오지 않으면 `retries`만큼 다시 보낸다.
+   오지 않으면 `retries`만큼 다시 보낸다. 그다음 `settle_ms`만큼 기다린 뒤 다음 요청을 보낸다.
 3. 돌아온 `Update`를 UI 상태에 반영한다.
 
 WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있습니다. 위 세 가지에 더해 다음 규칙을 따릅니다.
@@ -65,7 +65,7 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
 
 | 경로 | 역할 | 상태 |
 | --- | --- | --- |
-| `crates/dacctl-core` | 프로토콜 코어 | **구현됨** (iBasso HID8: DC-Tonfa, DC-Elite) |
+| `crates/dacctl-core` | 프로토콜 코어 | **구현됨** (iBasso HID8: DC-Tonfa, DC-Elite. WalkPlay HID: NiceHCK Octave 일부) |
 | `crates/dacctl-wasm` | `wasm-bindgen` 바인딩. JS에 코어 API 노출 | **구현됨** |
 | `apps/web` | Chrome 웹앱 (WebHID 러너 + UI) | **구현됨** (DC-Tonfa, DC-Elite 실기기 확인) |
 | `crates/dacctl-native` | 데스크톱 러너 (hidapi, btleplug) + 테스트용 CLI | 필요 시 |
@@ -92,7 +92,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   설정은 `SettingId::key()` 문자열(`"gain"` 등)로 다룹니다. 타입은 생성된 `wasm/dacctl_wasm.d.ts`에 있습니다.
 - **장치 선택:** `requestDevice` 필터에는 VID만 넣습니다 (공식 웹앱과 같음). 고른 장치들 중 코어가 식별하는 첫 장치를 열되,
   출력 리포트가 있는 인터페이스를 우선합니다. 한 번 허용한 장치는 페이지를 다시 열거나 다시 꽂으면 자동으로 연결합니다.
-- **시뮬레이터:** `?demo=tonfa`, `?demo=elite`로 열면 장치 없이 UI를 볼 수 있습니다 ([`mock.ts`](../apps/web/src/mock.ts)).
+- **시뮬레이터:** `?demo=tonfa`, `?demo=elite`, `?demo=octave`로 열면 장치 없이 UI를 볼 수 있습니다 ([`mock.ts`](../apps/web/src/mock.ts)).
   시뮬레이터는 프로토콜 문서에 적힌 응답(실기기에서 잡은 응답 바이트 포함)대로만 답하므로, 실기기 동작의 근거가 되지 않습니다.
 - **프로토콜 로그:** 화면 아래 "Protocol log"에 보내고 받은 모든 프레임이 남습니다. 실기기 검증(L3) 기록에 씁니다.
   로그는 탭의 `sessionStorage`에 저장되므로 새로고침하거나 다시 연결해도 남습니다 (최근 1000줄).
@@ -141,5 +141,5 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 
 | 장비 | 전송 | 상태 |
 | --- | --- | --- |
-| NiceHCK Octave | 미조사 | L0 예정 |
+| NiceHCK Octave | USB HID, 리포트 ID `0x4B` ([WalkPlay HID](protocols/walkplay/hid.md)) | L2 일부 구현 (디지털 필터, 채널 밸런스, 펌웨어 버전). PEQ는 다음 단계 |
 | FiiO BTR25 | 미조사 (Bluetooth 수신기라 BLE 제어 가능성이 있으나 미확인) | L0 예정 |

@@ -18,6 +18,13 @@ export function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).toUpperCase().padStart(2, "0")).join(" ");
 }
 
+/** Report bytes for the log, prefixed with the report id when the device uses numbered reports. */
+function frame(reportId: number, bytes: Uint8Array): string {
+  return reportId === 0 ? hex(bytes) : `${hex(Uint8Array.of(reportId))}: ${hex(bytes)}`;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 interface ReplyWait {
   request: DeviceRequest;
   resolve(received: boolean): void;
@@ -31,9 +38,10 @@ interface WaitingSet {
 /**
  * Platform runner for one connected device (see docs/architecture.md, "플랫폼 러너").
  *
- * - Every input report goes to `driver.handleInput`.
+ * - Every input report goes to `driver.handleInput` with its report id.
  * - Requests go out one at a time. A request that expects a reply waits up to `timeoutMs`
  *   for a report that `isReply` accepts and is resent up to `retries` times.
+ * - After each request the session waits `settleMs` before sending the next one.
  */
 export class Session {
   private queue: Promise<unknown> = Promise.resolve();
@@ -47,7 +55,7 @@ export class Session {
     readonly driver: Driver,
     private readonly events: SessionEvents = {},
   ) {
-    this.stopInput = link.onInput((data) => this.receive(data));
+    this.stopInput = link.onInput((reportId, data) => this.receive(reportId, data));
   }
 
   /** Sends the driver's init queries in order. Resolves to the number of queries that got no reply. */
@@ -109,14 +117,17 @@ export class Session {
     for (let attempt = 0; attempt <= request.retries; attempt++) {
       if (this.closed) throw new Error("device is disconnected");
       const reply = request.expectsReply ? this.waitForReply(request) : null;
-      this.log("tx", hex(data));
+      this.log("tx", frame(request.reportId, data));
       try {
         await this.link.sendReport(request.reportId, data);
       } catch (error) {
         this.reply?.resolve(false);
         throw error;
       }
-      if (!reply || (await reply)) return true;
+      if (!reply || (await reply)) {
+        if (request.settleMs > 0) await sleep(request.settleMs);
+        return true;
+      }
       this.log("warn", `no reply within ${request.timeoutMs} ms`);
     }
     return false;
@@ -138,11 +149,11 @@ export class Session {
     });
   }
 
-  private receive(data: Uint8Array): void {
-    this.log("rx", hex(data));
-    const updates = this.driver.handleInput(data);
+  private receive(reportId: number, data: Uint8Array): void {
+    this.log("rx", frame(reportId, data));
+    const updates = this.driver.handleInput(reportId, data);
     if (updates.length > 0) this.events.onUpdates?.(updates);
-    if (this.reply?.request.isReply(data)) this.reply.resolve(true);
+    if (this.reply?.request.isReply(reportId, data)) this.reply.resolve(true);
   }
 
   private log(kind: LogKind, text: string): void {

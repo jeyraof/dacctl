@@ -1,9 +1,14 @@
+export type InputListener = (reportId: number, data: Uint8Array) => void;
+
 /** Byte-level connection to one HID device. The session never touches WebHID directly. */
 export interface HidLink {
   /** Sends one output report. `data` excludes the report id. */
   sendReport(reportId: number, data: Uint8Array<ArrayBuffer>): Promise<void>;
-  /** Starts delivering input reports (without report id). Returns a function that stops it. */
-  onInput(listener: (data: Uint8Array) => void): () => void;
+  /**
+   * Starts delivering input reports with their report id (0 for unnumbered reports); `data` excludes
+   * the id. Returns a function that stops it.
+   */
+  onInput(listener: InputListener): () => void;
   close(): Promise<void>;
 }
 
@@ -19,9 +24,9 @@ export class WebHidLink implements HidLink {
     return this.device.sendReport(reportId, data);
   }
 
-  onInput(listener: (data: Uint8Array) => void): () => void {
+  onInput(listener: InputListener): () => void {
     const handler = (e: HIDInputReportEvent) =>
-      listener(new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength));
+      listener(e.reportId, new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength));
     this.device.addEventListener("inputreport", handler);
     return () => this.device.removeEventListener("inputreport", handler);
   }

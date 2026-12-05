@@ -1,8 +1,9 @@
 use crate::devices::ibasso::hid8;
+use crate::devices::nicehck;
 use crate::model::DeviceModel;
 use crate::transport::{HidDeviceInfo, HidId};
 
-static MODELS: &[&DeviceModel] = &[&hid8::DC_TONFA, &hid8::DC_ELITE];
+static MODELS: &[&DeviceModel] = &[&hid8::DC_TONFA, &hid8::DC_ELITE, &nicehck::OCTAVE];
 
 /// Every supported device model.
 pub fn models() -> &'static [&'static DeviceModel] {
@@ -43,6 +44,7 @@ mod tests {
     fn identifies_by_pid() {
         assert_eq!(identify(&info(0x2FC6, 0x6011, "")).unwrap().id, "ibasso.dc-tonfa");
         assert_eq!(identify(&info(0x2FC6, 0xF0B5, "")).unwrap().id, "ibasso.dc-elite");
+        assert_eq!(identify(&info(0x3302, 0x39C3, "")).unwrap().id, "nicehck.octave");
     }
 
     #[test]
@@ -62,6 +64,6 @@ mod tests {
 
     #[test]
     fn vendor_ids_cover_all_models() {
-        assert_eq!(hid_vendor_ids(), vec![0x2FC6]);
+        assert_eq!(hid_vendor_ids(), vec![0x2FC6, 0x3302]);
     }
 }

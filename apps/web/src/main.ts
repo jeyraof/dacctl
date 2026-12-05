@@ -2,7 +2,7 @@ import "./style.css";
 import init, { Driver, hidVendorIds, identify, models, type Update } from "../wasm/dacctl_wasm.js";
 import { type Control, createControl } from "./controls.ts";
 import { type HidLink, WebHidLink } from "./link.ts";
-import { MOCK_MODEL_IDS, MockHid8Link, type MockModel } from "./mock.ts";
+import { createMock, MOCK_MODEL_IDS, type MockModel } from "./mock.ts";
 import { type LogEntry, Session } from "./session.ts";
 
 await init();
@@ -282,8 +282,8 @@ ui.supported.replaceChildren(
 const modelNames = new Map(models().map((m) => [m.id, m.name]));
 ui.demoLinks.append(
   "No device at hand? Try a simulated ",
-  ...Object.entries(MOCK_MODEL_IDS).flatMap(([mock, id], i) => [
-    i > 0 ? " or " : "",
+  ...Object.entries(MOCK_MODEL_IDS).flatMap(([mock, id], i, all) => [
+    i === 0 ? "" : i === all.length - 1 ? " or " : ", ",
     Object.assign(document.createElement("a"), { href: `?demo=${mock}`, textContent: modelNames.get(id) ?? id }),
   ]),
   ".",
@@ -318,7 +318,7 @@ if (hasHid) {
 
 if (demo && demo in MOCK_MODEL_IDS) {
   const mock = demo as MockModel;
-  void start(new MockHid8Link(mock), MOCK_MODEL_IDS[mock], null);
+  void start(createMock(mock), MOCK_MODEL_IDS[mock], null);
 } else if (hasHid) {
   // Reconnect to a device the user already granted access to.
   const picked = pickDevice(await navigator.hid.getDevices());

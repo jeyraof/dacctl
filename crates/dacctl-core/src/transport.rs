@@ -46,16 +46,23 @@ impl Packet {
 
 /// How to recognise the reply to a request among incoming input reports.
 ///
-/// Input reports are passed without a report id prefix, the way WebHID and hidapi deliver them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Input reports are passed with their report id (0 for unnumbered reports) and without a report id
+/// prefix in the data, the way WebHID and hidapi deliver them.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplyMatch {
+    /// An unnumbered report whose first byte is this value.
     FirstByte(u8),
+    /// A report with this id that has every listed `(offset, value)` byte.
+    Bytes { report_id: u8, bytes: Vec<(usize, u8)> },
 }
 
 impl ReplyMatch {
-    pub fn matches(&self, report: &[u8]) -> bool {
+    pub fn matches(&self, report_id: u8, report: &[u8]) -> bool {
         match self {
-            ReplyMatch::FirstByte(b) => report.first() == Some(b),
+            ReplyMatch::FirstByte(b) => report_id == 0 && report.first() == Some(b),
+            ReplyMatch::Bytes { report_id: id, bytes } => {
+                *id == report_id && bytes.iter().all(|&(offset, value)| report.get(offset) == Some(&value))
+            }
         }
     }
 }
@@ -70,11 +77,14 @@ pub struct Request {
     pub timeout_ms: u32,
     /// How many times to resend when no reply arrives in time.
     pub retries: u8,
+    /// How long to wait after this request (once sent, or once its reply arrived) before sending the
+    /// next one. Some devices drop frames that arrive too close together.
+    pub settle_ms: u32,
 }
 
 impl Request {
-    pub fn is_reply(&self, report: &[u8]) -> bool {
-        self.reply.is_some_and(|m| m.matches(report))
+    pub fn is_reply(&self, report_id: u8, report: &[u8]) -> bool {
+        self.reply.as_ref().is_some_and(|m| m.matches(report_id, report))
     }
 }
 
@@ -96,7 +106,25 @@ mod tests {
             reply: None,
             timeout_ms: 0,
             retries: 0,
+            settle_ms: 0,
         };
-        assert!(!r.is_reply(&[1]));
+        assert!(!r.is_reply(0, &[1]));
+    }
+
+    #[test]
+    fn first_byte_matches_unnumbered_reports_only() {
+        let m = ReplyMatch::FirstByte(0x58);
+        assert!(m.matches(0, &[0x58, 0]));
+        assert!(!m.matches(0x4B, &[0x58, 0]));
+        assert!(!m.matches(0, &[]));
+    }
+
+    #[test]
+    fn byte_match_checks_report_id_and_offsets() {
+        let m = ReplyMatch::Bytes { report_id: 0x4B, bytes: vec![(0, 0x80), (1, 0x09), (4, 3)] };
+        assert!(m.matches(0x4B, &[0x80, 0x09, 0, 0, 3, 0]));
+        assert!(!m.matches(0x4B, &[0x80, 0x09, 0, 0, 2, 0]));
+        assert!(!m.matches(0x01, &[0x80, 0x09, 0, 0, 3, 0]));
+        assert!(!m.matches(0x4B, &[0x80, 0x09]));
     }
 }

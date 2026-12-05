@@ -9,12 +9,13 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | --- | --- | --- | --- | --- |
 | iBasso | DC-Tonfa | USB HID | [ibasso/dc-tonfa.md](ibasso/dc-tonfa.md) | L3 실기기 검증 |
 | iBasso | DC-Elite | USB HID | [ibasso/dc-elite.md](ibasso/dc-elite.md) | L3 실기기 검증 (동축 출력 쓰기 미시험) |
-| NiceHCK | Octave | 미조사 | — | L0 예정 |
+| NiceHCK | Octave | USB HID | [nicehck/octave.md](nicehck/octave.md) | L2 일부 구현 (디지털 필터, 채널 밸런스, 펌웨어 버전) |
 | FiiO | BTR25 | 미조사 | — | L0 예정 |
 
 공통 프로토콜 문서:
 
 - [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite가 쓰는 8바이트 HID 프로토콜
+- [WalkPlay HID](walkplay/hid.md): NiceHCK Octave 등 여러 브랜드의 DSP 동글이 쓰는 리포트 `0x4B` 프로토콜
 
 단계 정의는 [아키텍처 문서](../architecture.md#장비-지원-단계)에 있습니다.
 

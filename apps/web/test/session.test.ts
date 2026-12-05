@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { Driver, initSync, type Update } from "../wasm/dacctl_wasm.js";
-import { MOCK_MODEL_IDS, MockHid8Link, type MockModel } from "../src/mock.ts";
+import { MOCK_MODEL_IDS, MockHid8Link, MockWalkplayLink } from "../src/mock.ts";
 import { hex, Session } from "../src/session.ts";
 
 beforeAll(() => {
   initSync({ module: readFileSync(new URL("../wasm/dacctl_wasm_bg.wasm", import.meta.url)) });
 });
 
-function connect(model: MockModel) {
+function connect(model: "tonfa" | "elite") {
   const link = new MockHid8Link(model);
   const updates: Update[] = [];
   const session = new Session(link, new Driver(MOCK_MODEL_IDS[model]), {
@@ -102,5 +102,70 @@ describe("Session", () => {
     await session.init();
     await session.close();
     await expect(session.set("volume", 10)).rejects.toThrow(/disconnected/);
+  });
+});
+
+describe("Session with a WalkPlay device (Octave)", () => {
+  function connectOctave() {
+    const link = new MockWalkplayLink();
+    const updates: Update[] = [];
+    const logs: string[] = [];
+    const session = new Session(link, new Driver(MOCK_MODEL_IDS.octave), {
+      onUpdates: (u) => updates.push(...u),
+      onLog: (e) => logs.push(`${e.kind} ${e.text}`),
+    });
+    return { link, session, updates, logs, sent: () => link.sent.map(hex) };
+  }
+
+  it("sends the official init queries on report 0x4B and matches each reply", async () => {
+    const { session, sent, logs } = connectOctave();
+    expect(await session.init()).toBe(0);
+    expect(sent()).toEqual([
+      "80 0C",
+      ...Array.from({ length: 10 }, (_, i) => `80 09 00 00 0${i}`),
+      "80 03",
+      "80 11",
+      "80 02",
+      "80 16 04 00",
+      "80 16 04 01",
+    ]);
+    expect(logs[0]).toBe("tx 4B: 80 0C");
+    expect(logs[1]).toMatch(/^rx 4B: 80 0C 04 31 2E 36 00/);
+    expect(session.driver.firmware).toBe("1.6");
+    expect(session.driver.value("digital_filter")).toBe(2);
+  });
+
+  it("writes the digital filter and waits out the settle time", async () => {
+    const { link, session, sent } = connectOctave();
+    await session.init();
+    const started = Date.now();
+    await session.set("digital_filter", 5);
+    await session.set("digital_filter", 1);
+    expect(sent().slice(-2)).toEqual(["01 11 01 05", "01 11 01 01"]);
+    // The second write waited for the first one's 700 ms settle time.
+    expect(Date.now() - started).toBeGreaterThanOrEqual(700);
+    expect(link.digitalFilter).toBe(1);
+  });
+
+  it("writes the balance as two channel gains and reads it back", async () => {
+    const { link, session, sent } = connectOctave();
+    await session.init();
+    expect(session.driver.value("balance")).toBe(0);
+    await session.set("balance", 25);
+    expect(sent().slice(-2)).toEqual(["01 16 04 00 00 E7", "01 16 04 01 00 00"]);
+    expect(link.channelGain).toEqual([
+      [0x00, 0xe7],
+      [0x00, 0x00],
+    ]);
+    await session.init();
+    expect(session.driver.value("balance")).toBe(25);
+  });
+
+  it("ignores the media key report", async () => {
+    const { link, session, updates } = connectOctave();
+    await session.init();
+    updates.length = 0;
+    link.pressVolumeUp();
+    expect(updates).toEqual([]);
   });
 });
