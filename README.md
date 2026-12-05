@@ -23,6 +23,7 @@
 ```
 docs/
   architecture.md        계층 구조, 플랫폼별 제약, 새 장비 추가 절차
+  adding-a-device.md     새 장비 추가 안내서 (조사부터 실기기 검증까지, 만난 함정 목록)
   protocols/             장비별 프로토콜 문서 (기준 문서)
 crates/
   dacctl-core/           sans-IO 프로토콜 코어 (Rust)
