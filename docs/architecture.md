@@ -85,8 +85,9 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
 ```
 devices/
   walkplay.rs          여러 제조사가 쓰는 프로토콜 (드라이버)
-  ibasso/  mod.rs      MODELS, VENDOR_ID
-           hid8.rs     iBasso 전용 프로토콜과 그 모델 (DC-Tonfa, DC-Elite)
+  ibasso/  mod.rs      MODELS, VENDOR_ID (HID8), VENDOR_ID_HID64
+           hid8.rs     iBasso HID8 프로토콜과 그 모델 (DC-Tonfa, DC-Elite, DC07 Pro, DC07 Ultra, DC-Nunchaku)
+           hid64.rs    iBasso 리포트 0x4B 프로토콜과 그 모델 (DC04 Ultra, Macchiato, D18)
   nicehck/ mod.rs      MODELS, VENDOR_ID
            octave.rs   모델 정의 (WalkPlay `Profile`)
   fiio/    mod.rs      MODELS, VENDOR_ID
@@ -128,7 +129,8 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   한 번 허용한 장치는 페이지를 다시 열거나 다시 꽂으면 자동으로 연결합니다.
 - **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 예전 줄임 이름
   `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`도 됩니다. 시뮬레이터 중에 사이드바에서 다른 모델을 누르면 그 모델의 시뮬레이터로 바뀝니다.
-  시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`)가 모델 id별로 등록하고,
+  시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`)가 모델 id별로 등록하고
+  (iBasso의 리포트 `0x4B` 모델은 `ibasso-hid64.ts`에 두고 `ibasso.ts`가 합침),
   여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`). `index.ts`는 모으기만 합니다. 첫 화면의 시뮬레이터 링크에는 Verified 모델만 나옵니다.
   시뮬레이터는 프로토콜 문서에 적힌 응답(실기기에서 잡은 응답 바이트 포함)대로만 답하므로, 실기기 동작의 근거가 되지 않습니다.
 - **EQ 편집기:** 응답 곡선, 세로 슬라이더(게인과 Q, Q는 로그 눈금) 또는 표 보기, 전체 게인(Global Gain).
@@ -139,6 +141,9 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   브라우저 프리셋 목록은 없습니다. 편집은 EQ가 켜져 있고 `devicePresets.editable`의 프리셋(USER1~10)일 때만 되고,
   "Apply to device"는 선택된 프리셋에 씁니다 (BTR25는 이것만으로 장치에 남아 별도 저장 버튼이 없음). 밴드마다 필터 종류(`EqSpec.filterTypes`)를 고를 수 있습니다.
   Apply 뒤 장치에서 다시 읽은 값이 보낸 값(장치 해상도로 반올림)과 다르면 패널이 알립니다.
+  내장 프리셋의 값을 읽을 수 없는 장비는 그 프리셋이 선택됐거나 EQ가 꺼져 있으면 드라이버의 `eq()`가 비어 있고, 바뀔 때마다 `Update::Eq`로 알립니다.
+  그때 패널은 "Reading…" 대신 "On the device: <프리셋>"(꺼져 있으면 "EQ off")과 읽기 전용 안내를 보여 줍니다.
+  안내에 나오는 편집할 수 있는 프리셋 이름("USER1–USER10")은 `editable` 선택지의 라벨에서 만듭니다.
 - **프로토콜 로그:** 본문 왼쪽 아래 "Protocol log (줄 수)"를 누르면 보내고 받은 모든 프레임이 위로 펼쳐집니다. Copy·Clear는 펼쳤을 때만 보입니다.
   실기기 검증(L3) 기록에 씁니다.
   로그는 탭의 `sessionStorage`에 저장되므로 새로고침하거나 다시 연결해도 남습니다 (최근 1000줄).

@@ -8,7 +8,10 @@ import { exportPresets, loadPresets, mergePresets, readPresetFile, savePresets, 
  */
 export interface EqPanel {
   readonly root: HTMLElement;
-  /** Shows the device's EQ. `undefined` while it is not known yet. */
+  /**
+   * Shows the device's EQ. `undefined` means the driver has none to show: it is not known yet or, on
+   * devices that keep their own presets, the EQ is off or the selected preset's values cannot be read.
+   */
   show(eq: Eq | undefined): void;
   /** Shows an EQ setting the panel hosts (`eq_enabled`, `eq_preset`); others are ignored. */
   showSetting(key: string, value: number | undefined): void;
@@ -163,6 +166,8 @@ export function createEqPanel(
   };
 
   let device: Eq | undefined;
+  /** Set when the driver last reported that it has no EQ to show (`show(undefined)`). */
+  let noEq = false;
   let draft = flat();
   let busy = false;
   /** Set when the device reported its EQ while an apply was under way (drivers that read back). */
@@ -288,6 +293,9 @@ export function createEqPanel(
     el("optgroup", { label: "Built-in" }, ...presetChoices.filter((c) => !editable(c.value)).map((c) => el("option", { value: String(c.value), textContent: c.label }))),
     el("optgroup", { label: "User" }, ...presetChoices.filter((c) => editable(c.value)).map((c) => el("option", { value: String(c.value), textContent: c.label }))),
   );
+  const userLabels = presetChoices.filter((c) => editable(c.value)).map((c) => c.label);
+  /** The presets that can be edited, for the hint: "USER1–USER10". */
+  const userPresetNames = userLabels.length > 1 ? `${userLabels[0]}–${userLabels.at(-1)}` : (userLabels[0] ?? "a user preset");
   const hint = el("p", { className: "eq-hint muted" });
   const setSetting = async (key: string, value: number) => {
     busy = true;
@@ -562,6 +570,8 @@ export function createEqPanel(
     if (!devicePresets) renderPresets();
     // On devices that keep their own presets only a user preset with the EQ on can be edited.
     const canEdit = !devicePresets || (eqOn === 1 && editable(devicePreset));
+    // Nothing to read, rather than not read yet: the EQ is off or a preset without readable values is on.
+    const unreadable = !known && noEq && eqOn !== undefined && !canEdit;
 
     for (const input of root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")) {
       input.disabled = !known || busy || !canEdit;
@@ -573,9 +583,11 @@ export function createEqPanel(
     unknownPreset.hidden = devicePreset !== undefined;
     // As the official app, presets are chosen only with the EQ on.
     deviceSelect.disabled = devicePreset === undefined || eqOn !== 1 || busy;
-    hint.hidden = !devicePresets || !known || canEdit;
+    hint.hidden = !devicePresets || (!known && !unreadable) || canEdit;
     hint.textContent =
-      eqOn !== 1 ? "The EQ is off. Turn it on to choose a preset or edit one." : "Built-in presets are read-only. Choose USER1–USER10 to edit.";
+      eqOn !== 1
+        ? "The EQ is off. Turn it on to choose a preset or edit one."
+        : `Built-in presets are read-only. Choose ${userPresetNames} to edit.`;
     const currentPreset = currentUser();
     saveButton.disabled = !known || busy || !currentPreset || sameEq(currentPreset.eq, draft) || invalid !== null;
     saveAsButton.disabled = !known || busy || invalid !== null;
@@ -585,7 +597,9 @@ export function createEqPanel(
     revertButton.disabled = !edited || busy;
     flatButton.disabled = !known || busy || !canEdit;
     status.textContent = !known
-      ? "Reading…"
+      ? unreadable
+        ? `On the device: ${eqOn === 1 ? presetLabel(devicePreset) : "EQ off"}`
+        : "Reading…"
       : edited
         ? "Edited, not applied"
         : `On the device: ${devicePresets ? presetLabel(devicePreset) : eqName(device!)}`;
@@ -605,7 +619,11 @@ export function createEqPanel(
       const editing = device !== undefined && !sameEq(draft, device) && !switched;
       if (busy) readBack = true;
       device = eq ? clone(eq) : undefined;
+      noEq = eq === undefined;
       if (eq && !editing) draft = clone(eq);
+      // A device preset without values to show: the editor goes back to flat rather than keep the values
+      // of the preset before it.
+      else if (!eq && devicePresets) draft = flat();
       render(true);
     },
     showSetting(key, value) {

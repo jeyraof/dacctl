@@ -12,7 +12,8 @@ pub enum Update {
         value: i32,
     },
     Firmware(String),
-    /// The EQ changed or became known. Read it with [`Driver::eq`].
+    /// The EQ changed, became known, or has nothing to show any more ([`crate::eq::DevicePresets`]).
+    /// Read it with [`Driver::eq`].
     Eq,
 }
 

@@ -10,18 +10,40 @@ pub enum SettingId {
     Volume,
     /// Signed channel balance. Negative values lean left, `0` is centre.
     Balance,
+    /// Output (amplifier) gain.
     Gain,
+    /// DAC output gain, on devices that set it apart from the amplifier's [`SettingId::Gain`].
+    DacGain,
     DigitalFilter,
     DsdFilter,
+    /// iBasso "HP Filter". `1` turns it on; the vendor does not say which filter it is.
+    HpFilter,
     PcmTrim,
     /// Matches PCM loudness to DSD. `1` lowers PCM to the DSD reference level.
     PcmDsdVolumeMatch,
+    /// DAC operating mode. Choices are per model.
+    DacMode,
+    /// Dynamic range enhancement of the DAC. Choices are per model.
+    Dre,
+    /// Operating mode of the amplifier or analog stage, such as tube or solid state, or the class of
+    /// its supply. Choices are per model.
+    AmpMode,
+    /// Supply voltage of the headphone amplifier, in tenths of a volt.
+    OpVoltage,
     /// Coaxial S/PDIF output.
     CoaxialOutput,
     /// `1` ignores the device's volume keys or knob while its screen is off.
     ScreenOffKeyLock,
     ScreenRotation,
     ScreenTimeout,
+    /// Language of the device's own screen. Choice values are per model.
+    DeviceLanguage,
+    /// Accent colour of the device's screen. Choices are per model.
+    ThemeColor,
+    /// Theme of the device's screen, such as static or animated. Choices are per model.
+    ThemeMode,
+    /// `1` turns on the device's microphone input (a USB recording device).
+    MicInput,
     /// Microphone input gain in dB.
     MicGain,
     /// `1` turns the device's EQ on.
@@ -31,18 +53,28 @@ pub enum SettingId {
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 14] = [
+    pub const ALL: [SettingId; 24] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
+        SettingId::DacGain,
         SettingId::DigitalFilter,
         SettingId::DsdFilter,
+        SettingId::HpFilter,
         SettingId::PcmTrim,
         SettingId::PcmDsdVolumeMatch,
+        SettingId::DacMode,
+        SettingId::Dre,
+        SettingId::AmpMode,
+        SettingId::OpVoltage,
         SettingId::CoaxialOutput,
         SettingId::ScreenOffKeyLock,
         SettingId::ScreenRotation,
         SettingId::ScreenTimeout,
+        SettingId::DeviceLanguage,
+        SettingId::ThemeColor,
+        SettingId::ThemeMode,
+        SettingId::MicInput,
         SettingId::MicGain,
         SettingId::EqEnabled,
         SettingId::EqPreset,
@@ -54,14 +86,24 @@ impl SettingId {
             SettingId::Volume => "volume",
             SettingId::Balance => "balance",
             SettingId::Gain => "gain",
+            SettingId::DacGain => "dac_gain",
             SettingId::DigitalFilter => "digital_filter",
             SettingId::DsdFilter => "dsd_filter",
+            SettingId::HpFilter => "hp_filter",
             SettingId::PcmTrim => "pcm_trim",
             SettingId::PcmDsdVolumeMatch => "pcm_dsd_volume_match",
+            SettingId::DacMode => "dac_mode",
+            SettingId::Dre => "dre",
+            SettingId::AmpMode => "amp_mode",
+            SettingId::OpVoltage => "op_voltage",
             SettingId::CoaxialOutput => "coaxial_output",
             SettingId::ScreenOffKeyLock => "screen_off_key_lock",
             SettingId::ScreenRotation => "screen_rotation",
             SettingId::ScreenTimeout => "screen_timeout",
+            SettingId::DeviceLanguage => "device_language",
+            SettingId::ThemeColor => "theme_color",
+            SettingId::ThemeMode => "theme_mode",
+            SettingId::MicInput => "mic_input",
             SettingId::MicGain => "mic_gain",
             SettingId::EqEnabled => "eq_enabled",
             SettingId::EqPreset => "eq_preset",

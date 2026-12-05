@@ -437,7 +437,9 @@ impl JsDriver {
         self.inner.firmware().map(str::to_owned)
     }
 
-    /// Last known EQ, or `undefined` before the device reported all of it (or has no EQ).
+    /// Last known EQ, or `undefined` before the device reported all of it (or has no EQ). Devices that
+    /// cannot report their built-in presets' values also return `undefined` while one of those is
+    /// selected or the EQ is off; an `eq` update follows every such change.
     #[wasm_bindgen(unchecked_return_type = "Eq | undefined")]
     pub fn eq(&self) -> Result<JsValue, JsError> {
         match self.inner.eq() {

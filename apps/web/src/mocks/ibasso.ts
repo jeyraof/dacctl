@@ -1,11 +1,15 @@
 import type { HidLink, InputListener } from "../link.ts";
+import { SIMULATORS as HID64 } from "./ibasso-hid64.ts";
 import type { Simulators } from "./index.ts";
 
-/** iBasso simulators, by model id. */
-export const SIMULATORS: Simulators = {
+/** Simulators of iBasso HID8 models, by model id. */
+const HID8: Simulators = {
   "ibasso.dc-tonfa": { alias: "tonfa", create: () => new MockHid8Link("tonfa") },
   "ibasso.dc-elite": { alias: "elite", create: () => new MockHid8Link("elite") },
 };
+
+/** iBasso simulators, by model id. Models of the report-0x4B protocol are in `ibasso-hid64.ts`. */
+export const SIMULATORS: Simulators = { ...HID8, ...HID64 };
 
 /**
  * Simulated iBasso HID8 device, for UI work without hardware and for tests.

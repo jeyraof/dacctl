@@ -13,4 +13,5 @@ pub const VENDOR_ID: u16 = 0x2FC6;
 pub(crate) static MODELS: &[&DeviceModel] = &[
     &hid8::DC_TONFA,
     &hid8::DC_ELITE,
+    // HID8 models above this line, report-0x4B protocol (hid64.rs) models below it.
 ];
