@@ -54,15 +54,21 @@ pub enum ReplyMatch {
     FirstByte(u8),
     /// A report with this id that has every listed `(offset, value)` byte.
     Bytes { report_id: u8, bytes: Vec<(usize, u8)> },
+    /// A report with any id that has every listed `(offset, value)` byte. For protocols whose replies
+    /// are recognised by content alone (FiiO HID).
+    Content { bytes: Vec<(usize, u8)> },
+}
+
+fn has_bytes(report: &[u8], bytes: &[(usize, u8)]) -> bool {
+    bytes.iter().all(|&(offset, value)| report.get(offset) == Some(&value))
 }
 
 impl ReplyMatch {
     pub fn matches(&self, report_id: u8, report: &[u8]) -> bool {
         match self {
             ReplyMatch::FirstByte(b) => report_id == 0 && report.first() == Some(b),
-            ReplyMatch::Bytes { report_id: id, bytes } => {
-                *id == report_id && bytes.iter().all(|&(offset, value)| report.get(offset) == Some(&value))
-            }
+            ReplyMatch::Bytes { report_id: id, bytes } => *id == report_id && has_bytes(report, bytes),
+            ReplyMatch::Content { bytes } => has_bytes(report, bytes),
         }
     }
 }
@@ -126,5 +132,14 @@ mod tests {
         assert!(!m.matches(0x4B, &[0x80, 0x09, 0, 0, 2, 0]));
         assert!(!m.matches(0x01, &[0x80, 0x09, 0, 0, 3, 0]));
         assert!(!m.matches(0x4B, &[0x80, 0x09]));
+    }
+
+    #[test]
+    fn content_match_ignores_the_report_id() {
+        let m = ReplyMatch::Content { bytes: vec![(0, 0xBB), (1, 0x0B), (4, 0x18)] };
+        assert!(m.matches(0x07, &[0xBB, 0x0B, 0, 0, 0x18, 1, 10]));
+        assert!(m.matches(0x4B, &[0xBB, 0x0B, 0, 0, 0x18, 1, 10]));
+        assert!(!m.matches(0x07, &[0xBB, 0x0B, 0, 0, 0x16, 1, 10]));
+        assert!(!m.matches(0x07, &[0xBB, 0x0B, 0]));
     }
 }

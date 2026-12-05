@@ -360,6 +360,13 @@ impl JsDriver {
         self.inner.init_requests().into_iter().map(DeviceRequest::from).collect()
     }
 
+    /// Queries the driver needs because of what it just learned (for example one per EQ band once the
+    /// band count is known). Call after each init request and send these next.
+    #[wasm_bindgen(js_name = takeRequests)]
+    pub fn take_requests(&mut self) -> Vec<DeviceRequest> {
+        self.inner.take_requests().into_iter().map(DeviceRequest::from).collect()
+    }
+
     /// Applies one input report and returns what changed. `report_id` is 0 for unnumbered reports;
     /// `report` excludes it, as WebHID delivers it.
     #[wasm_bindgen(js_name = handleInput, unchecked_return_type = "Update[]")]

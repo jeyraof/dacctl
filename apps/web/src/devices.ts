@@ -1,5 +1,6 @@
 import type { ModelInfo } from "../wasm/dacctl_wasm.js";
 import dcElite from "./assets/devices/dc-elite.webp";
+import btr25 from "./assets/devices/btr25.webp";
 import dcTonfa from "./assets/devices/dc-tonfa.webp";
 import octave from "./assets/devices/octave.webp";
 
@@ -8,6 +9,7 @@ const IMAGES: Record<string, string> = {
   "ibasso.dc-tonfa": dcTonfa,
   "ibasso.dc-elite": dcElite,
   "nicehck.octave": octave,
+  "fiio.btr25": btr25,
 };
 
 export function deviceImage(modelId: string): string | undefined {

@@ -24,10 +24,14 @@ pub enum SettingId {
     ScreenTimeout,
     /// Microphone input gain in dB.
     MicGain,
+    /// `1` turns the device's EQ on.
+    EqEnabled,
+    /// The device's selected EQ preset, for devices that keep presets in numbered slots.
+    EqPreset,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 12] = [
+    pub const ALL: [SettingId; 14] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -40,6 +44,8 @@ impl SettingId {
         SettingId::ScreenRotation,
         SettingId::ScreenTimeout,
         SettingId::MicGain,
+        SettingId::EqEnabled,
+        SettingId::EqPreset,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -57,6 +63,8 @@ impl SettingId {
             SettingId::ScreenRotation => "screen_rotation",
             SettingId::ScreenTimeout => "screen_timeout",
             SettingId::MicGain => "mic_gain",
+            SettingId::EqEnabled => "eq_enabled",
+            SettingId::EqPreset => "eq_preset",
         }
     }
 

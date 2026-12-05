@@ -58,12 +58,18 @@ export class Session {
     this.stopInput = link.onInput((reportId, data) => this.receive(reportId, data));
   }
 
-  /** Sends the driver's init queries in order. Resolves to the number of queries that got no reply. */
+  /**
+   * Sends the driver's init queries in order, each followed by any queries the driver asks for after
+   * it (such as one per EQ band once the band count is known). Resolves to the number of queries that
+   * got no reply.
+   */
   init(): Promise<number> {
     return this.enqueue(async () => {
       let unanswered = 0;
-      for (const request of this.driver.initRequests()) {
+      const queue = this.driver.initRequests();
+      for (let request = queue.shift(); request; request = queue.shift()) {
         if (!(await this.run(request))) unanswered++;
+        queue.unshift(...this.driver.takeRequests());
       }
       return unanswered;
     });

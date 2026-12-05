@@ -16,7 +16,7 @@
 | iBasso | DC-Tonfa | USB HID | L3 실기기 검증 |
 | iBasso | DC-Elite | USB HID | L3 실기기 검증 |
 | NiceHCK | Octave | USB HID | L3 실기기 검증 |
-| FiiO | BTR25 | USB HID | L1 문서화 |
+| FiiO | BTR25 | USB HID | L2 진행 중 (EQ 켬/끔, 프리셋 선택) |
 
 단계: L0 조사 → L1 문서화 → L2 코어 구현 → L3 실기기 검증. 자세한 정의는 [아키텍처](docs/architecture.md#장비-지원-단계)를 보세요.
 
@@ -43,7 +43,7 @@ cargo fmt
 cargo check -p dacctl-core --target wasm32-unknown-unknown   # 웹 빌드 가능 여부
 
 cd apps/web && pnpm install
-pnpm dev    # 개발 서버. 장치 없이 보려면 ?demo=tonfa, ?demo=elite, ?demo=octave
+pnpm dev    # 개발 서버. 장치 없이 보려면 ?demo=tonfa, ?demo=elite, ?demo=octave, ?demo=btr25
 pnpm test
 pnpm build
 ```

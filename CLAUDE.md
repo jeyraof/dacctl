@@ -48,7 +48,7 @@ cargo check -p dacctl-core --target wasm32-unknown-unknown
 # apps/web (pnpm). test와 build는 wasm 바인딩을 먼저 다시 만든다.
 pnpm --dir apps/web test
 pnpm --dir apps/web build
-pnpm --dir apps/web dev   # 개발 서버. 장치 없이 보려면 ?demo=tonfa, ?demo=elite, ?demo=octave
+pnpm --dir apps/web dev   # 개발 서버. 장치 없이 보려면 ?demo=tonfa, ?demo=elite, ?demo=octave, ?demo=btr25
 ```
 
 `wasm-bindgen` CLI 버전은 `crates/dacctl-wasm/Cargo.toml`의 `wasm-bindgen`과 같아야 한다.

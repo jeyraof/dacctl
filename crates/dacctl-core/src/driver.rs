@@ -33,6 +33,11 @@ pub enum Error {
     EqNotReady,
     /// The EQ is outside what the device accepts.
     InvalidEq(String),
+    /// The device would not take this change in its current state.
+    NotAllowed {
+        id: SettingId,
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -48,6 +53,7 @@ impl fmt::Display for Error {
             Error::NoEq => write!(f, "device has no EQ"),
             Error::EqNotReady => write!(f, "current EQ state is not known yet"),
             Error::InvalidEq(reason) => write!(f, "invalid EQ: {reason}"),
+            Error::NotAllowed { reason, .. } => f.write_str(reason),
         }
     }
 }
@@ -64,6 +70,14 @@ pub trait Driver: Send {
     /// Applies one input report and returns what changed. `report_id` is 0 for unnumbered reports;
     /// `report` excludes the report id. Unknown or malformed reports are ignored.
     fn handle_input(&mut self, report_id: u8, report: &[u8]) -> Vec<Update>;
+
+    /// Queries the driver needs because of what it just learned, such as one per EQ band once the
+    /// device has reported how many it has. Platform runners call this after each init request and
+    /// send what it returns next, before the remaining init requests. A driver may also hand out its
+    /// init queries this way, one at a time, so that each frame is built just before it is sent.
+    fn take_requests(&mut self) -> Vec<Request> {
+        Vec::new()
+    }
 
     /// Builds the requests that change one setting. The new value is assumed to apply.
     fn set(&mut self, id: SettingId, value: i32) -> Result<Vec<Request>, Error>;

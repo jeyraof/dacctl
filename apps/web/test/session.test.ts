@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { Driver, initSync, type Update } from "../wasm/dacctl_wasm.js";
-import { MOCK_MODEL_IDS, MockHid8Link, MockWalkplayLink } from "../src/mock.ts";
+import { MOCK_MODEL_IDS, MockFiioLink, MockHid8Link, MockWalkplayLink } from "../src/mock.ts";
 import { hex, Session } from "../src/session.ts";
 
 beforeAll(() => {
@@ -219,3 +219,53 @@ describe("Session with a WalkPlay device (Octave)", () => {
     expect(updates).toEqual([]);
   });
 });
+
+describe("Session with a FiiO device (BTR25)", () => {
+  function connectFiio() {
+    const link = new MockFiioLink();
+    const session = new Session(link, new Driver(MOCK_MODEL_IDS.btr25));
+    return { link, session };
+  }
+
+  it("reads each EQ band right after the band count, numbering frames in send order", async () => {
+    const { link, session } = connectFiio();
+    expect(await session.init()).toBe(0);
+    const sent = link.sent.map((frame) => [frame[4], frame[5] === 1 ? frame[6] : undefined]);
+    expect(sent).toEqual([[0x1a, undefined], [0x18, undefined], ...link.bands.map((_, i) => [0x15, i]), [0x16, undefined], [0x17, undefined]]);
+    expect(link.sent.map((frame) => (frame[2] << 8) | frame[3])).toEqual(link.sent.map((_, i) => i));
+    expect([session.driver.value("eq_enabled"), session.driver.value("eq_preset")]).toEqual([0, 0xa9]);
+  });
+
+  it("turns the EQ on and reads it back", async () => {
+    const { link, session } = connectFiio();
+    await session.init();
+    const before = link.sent.length;
+    await session.set("eq_enabled", 1);
+    expect(link.sent.slice(before).map((f) => hex(f.slice(0, 8)))).toEqual([
+      `AA 0A 00 0E 1A 01 01 ${hex(Uint8Array.of(crc([0xaa, 0x0a, 0x00, 0x0e, 0x1a, 0x01, 0x01])))}`,
+      `BB 0B 00 0F 1A 00 ${hex(Uint8Array.of(crc([0xbb, 0x0b, 0x00, 0x0f, 0x1a, 0x00])))} EE`,
+    ]);
+    expect(link.eqOn).toBe(1);
+    expect(session.driver.value("eq_enabled")).toBe(1);
+  });
+
+  it("refuses a preset change while the EQ is off, and changes it once on", async () => {
+    const { link, session } = connectFiio();
+    await session.init();
+    await expect(session.set("eq_preset", 0xa0)).rejects.toThrow("turn the EQ on");
+    await session.set("eq_enabled", 1);
+    await session.set("eq_preset", 0xa0);
+    expect(link.preset).toBe(0xa0);
+    expect(session.driver.value("eq_preset")).toBe(0xa0);
+  });
+});
+
+/** CRC-8/MAXIM, to spell out expected frames. */
+function crc(bytes: number[]): number {
+  let c = 0;
+  for (const byte of bytes) {
+    c ^= byte;
+    for (let i = 0; i < 8; i++) c = c & 1 ? (c >> 1) ^ 0x8c : c >> 1;
+  }
+  return c;
+}

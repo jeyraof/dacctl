@@ -99,7 +99,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   이미 허용한 그 모델의 장치를 바로 열고, 없으면 그 모델의 VID·PID로 거른 선택 창을 띄웁니다.
   고른 장치들 중 코어가 식별하는 첫 장치를 열되, 출력 리포트가 있는 인터페이스를 우선합니다.
   한 번 허용한 장치는 페이지를 다시 열거나 다시 꽂으면 자동으로 연결합니다.
-- **시뮬레이터:** `?demo=tonfa`, `?demo=elite`, `?demo=octave`로 열면 장치 없이 UI를 볼 수 있습니다 ([`mock.ts`](../apps/web/src/mock.ts)).
+- **시뮬레이터:** `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`로 열면 장치 없이 UI를 볼 수 있습니다 ([`mock.ts`](../apps/web/src/mock.ts)).
   시뮬레이터는 프로토콜 문서에 적힌 응답(실기기에서 잡은 응답 바이트 포함)대로만 답하므로, 실기기 동작의 근거가 되지 않습니다.
 - **EQ 편집기:** 응답 곡선, 세로 슬라이더(게인과 Q, Q는 로그 눈금) 또는 표 보기, 전체 게인(Global Gain).
   편집은 "Apply to device"를 누를 때만 장치에 씁니다 (EQ 적용은 장치 플래시에 저장되기 때문).
@@ -156,4 +156,4 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 
 | 장비 | 전송 | 상태 |
 | --- | --- | --- |
-| FiiO BTR25 | USB HID 리포트 `0x07` ([FiiO HID](protocols/fiio/hid.md)) | L1 문서화, L2 예정 |
+| FiiO BTR25 | USB HID 리포트 `0x07` ([FiiO HID](protocols/fiio/hid.md)) | L2 2단계 (EQ 켬/끔, 프리셋 선택) |
