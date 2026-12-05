@@ -134,7 +134,7 @@ impl RawBand {
     }
 
     fn band(self) -> EqBand {
-        EqBand { freq_hz: f64::from(self.freq_hz), q: f64::from(self.q) / 256.0, gain_db: f64::from(self.gain) / 256.0 }
+        EqBand::peaking(f64::from(self.freq_hz), f64::from(self.q) / 256.0, f64::from(self.gain) / 256.0)
     }
 }
 
@@ -743,7 +743,7 @@ mod tests {
         assert!(matches!(d.set_eq(&eq), Err(Error::InvalidEq(_))));
         // In range, but the coefficients would not fit in Q2.30 and wrap around on the device.
         let mut eq = flat.clone();
-        eq.bands[9] = EqBand { freq_hz: 20_000.0, q: 0.2, gain_db: 12.0 };
+        eq.bands[9] = EqBand::peaking(20_000.0, 0.2, 12.0);
         let err = d.set_eq(&eq).unwrap_err();
         assert_eq!(
             err,

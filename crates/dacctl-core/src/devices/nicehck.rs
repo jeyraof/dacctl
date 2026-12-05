@@ -4,7 +4,7 @@
 
 use crate::devices::walkplay::{Profile, Query, WalkplayDriver};
 use crate::driver::Driver;
-use crate::eq::{EqBand, EqPreset, EqSpec, Limits};
+use crate::eq::{EqBand, EqPreset, EqSpec, FilterType, Limits};
 use crate::model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec, Unit};
 use crate::transport::HidId;
 
@@ -50,7 +50,7 @@ const OCTAVE_SETTINGS: &[SettingSpec] = &[
 ];
 
 const fn band(freq_hz: f64) -> EqBand {
-    EqBand { freq_hz, q: 0.75, gain_db: 0.0 }
+    EqBand::peaking(freq_hz, 0.75, 0.0)
 }
 
 const FLAT: &[EqBand] = &[
@@ -84,10 +84,12 @@ static OCTAVE_EQ: EqSpec = EqSpec {
         EqPreset { key: "instrumental", name: "Instrumental", device_index: 3, preamp_db: 0.0, bands: INSTRUMENTAL },
         EqPreset { key: "vocal", name: "Vocal", device_index: 4, preamp_db: 0.0, bands: VOCAL },
     ],
+    filter_types: &[FilterType::Peaking],
+    device_presets: None,
 };
 
 const fn pk(freq_hz: f64, q: f64, gain_db: f64) -> EqBand {
-    EqBand { freq_hz, q, gain_db }
+    EqBand::peaking(freq_hz, q, gain_db)
 }
 
 const ROCK: &[EqBand] = &[

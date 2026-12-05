@@ -2,7 +2,7 @@ import "./style.css";
 import init, { Driver, hidVendorIds, identify, type ModelInfo, models, type Update } from "../wasm/dacctl_wasm.js";
 import { type Control, createControl } from "./controls.ts";
 import { createDeviceList, deviceImage } from "./devices.ts";
-import { createEqPanel, type EqPanel } from "./eq.ts";
+import { createEqPanel, EQ_PANEL_SETTINGS, type EqPanel } from "./eq.ts";
 import { type HidLink, WebHidLink } from "./link.ts";
 import { createMock, MOCK_MODEL_IDS, type MockModel } from "./mock.ts";
 import { type LogEntry, Session } from "./session.ts";
@@ -157,7 +157,10 @@ ui.logToggle.addEventListener("click", () => showLog(!logOpen));
 function applyUpdates(updates: Update[]): void {
   if (!active) return;
   for (const update of updates) {
-    if (update.type === "setting") active.controls.get(update.key)?.show(update.value);
+    if (update.type === "setting") {
+      active.controls.get(update.key)?.show(update.value);
+      active.eq?.showSetting(update.key, update.value);
+    }
     else if (update.type === "firmware") ui.firmware.textContent = `Firmware ${update.version}`;
     else active.eq?.show(active.session.driver.eq());
   }
@@ -172,7 +175,11 @@ async function change(key: string, value: number): Promise<void> {
     logInfo("error", `set ${key} = ${value}: ${message(error)}`);
     showNotice(`Could not change this setting: ${message(error)}`);
   } finally {
-    if (active === current) current.controls.get(key)?.show(current.session.driver.value(key));
+    if (active === current) {
+      const value = current.session.driver.value(key);
+      current.controls.get(key)?.show(value);
+      current.eq?.showSetting(key, value);
+    }
   }
 }
 
@@ -181,7 +188,20 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
   const model = driver.model;
   const controls = new Map<string, Control>();
   const session = new Session(link, driver, { onUpdates: applyUpdates, onLog: appendLog });
-  const eq = model.eq ? createEqPanel(model.eq, model.id, { apply: (value) => session.setEq(value) }) : null;
+  // Devices that keep their own EQ presets get the EQ switch and preset choice in the EQ panel.
+  const inEqPanel = new Set(model.eq?.devicePresets ? EQ_PANEL_SETTINGS : []);
+  const setting = (key: string) => model.settings.find((s) => s.key === key);
+  const eq = model.eq
+    ? createEqPanel(
+        model.eq,
+        model.id,
+        {
+          apply: (value) => session.setEq(value),
+          setSetting: (key, value) => change(key, value),
+        },
+        { enabled: setting("eq_enabled"), preset: setting("eq_preset") },
+      )
+    : null;
   const current: Active = { modelId: model.id, session, hid, controls, eq };
   active = current;
 
@@ -193,7 +213,7 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
   ui.firmware.textContent = "";
   deviceList.setActive(model.id, hid ? "Connected" : "Simulated");
   ui.settings.replaceChildren(
-    ...model.settings.map((spec) => {
+    ...model.settings.filter((spec) => !inEqPanel.has(spec.key)).map((spec) => {
       const control = createControl(spec, (value) => void change(spec.key, value));
       control.show(undefined);
       controls.set(spec.key, control);

@@ -786,6 +786,33 @@ a {
   flex: 1;
 }
 
+.eq-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.eq-hint {
+  margin: 0;
+  font-size: 13px;
+}
+
+.eq-column select.filter,
+.eq-bands select {
+  max-width: none;
+  padding: 2px 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  font-size: 12px;
+}
+
+.eq-column select.filter {
+  width: 100%;
+  max-width: 64px;
+}
+
 .eq-preset {
   min-width: 180px;
   padding: 6px 8px;

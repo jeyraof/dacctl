@@ -68,7 +68,7 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
 | --- | --- | --- |
 | `crates/dacctl-core` | 프로토콜 코어 | **구현됨** (iBasso HID8: DC-Tonfa, DC-Elite. WalkPlay HID: NiceHCK Octave) |
 | `crates/dacctl-wasm` | `wasm-bindgen` 바인딩. JS에 코어 API 노출 | **구현됨** |
-| `apps/web` | Chrome 웹앱 (WebHID 러너 + UI, PEQ 편집기) | **구현됨** (DC-Tonfa, DC-Elite, NiceHCK Octave 실기기 확인) |
+| `apps/web` | Chrome 웹앱 (WebHID 러너 + UI, PEQ 편집기) | **구현됨** (DC-Tonfa, DC-Elite, NiceHCK Octave, FiiO BTR25 실기기 확인) |
 | `crates/dacctl-native` | 데스크톱 러너 (hidapi, btleplug) + 테스트용 CLI | 필요 시 |
 | `crates/dacctl-ffi` | UniFFI 바인딩 (Kotlin/Swift) | 필요 시 |
 | `apps/desktop` | 데스크톱 앱 (Tauri 등) | 필요 시 |
@@ -105,6 +105,10 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   편집은 "Apply to device"를 누를 때만 장치에 씁니다 (EQ 적용은 장치 플래시에 저장되기 때문).
   공식 프리셋은 코어(`EqSpec.presets`)에서 오고, 사용자 프리셋은 브라우저 localStorage(`dacctl.eqPresets.<model id>`)에 저장하며 JSON 파일로 내보내고 가져올 수 있습니다.
   장치에 저장된 프리셋 번호(`Eq.preset`)로 지금 어떤 프리셋인지 판단합니다. 사용자 프리셋은 공식 도구처럼 32부터 번호를 받습니다.
+- **장치가 프리셋을 갖는 EQ (FiiO):** `EqSpec.devicePresets`가 있으면 EQ 패널 머리에 EQ 스위치(`eq_enabled`)와 장치 프리셋 선택(`eq_preset`)이 오고,
+  브라우저 프리셋 목록은 없습니다. 편집은 EQ가 켜져 있고 `devicePresets.editable`의 프리셋(USER1~10)일 때만 되고,
+  "Apply to device"는 선택된 프리셋에 씁니다 (BTR25는 이것만으로 장치에 남아 별도 저장 버튼이 없음). 밴드마다 필터 종류(`EqSpec.filterTypes`)를 고를 수 있습니다.
+  Apply 뒤 장치에서 다시 읽은 값이 보낸 값(장치 해상도로 반올림)과 다르면 패널이 알립니다.
 - **프로토콜 로그:** 본문 왼쪽 아래 "Protocol log (줄 수)"를 누르면 보내고 받은 모든 프레임이 위로 펼쳐집니다. Copy·Clear는 펼쳤을 때만 보입니다.
   실기기 검증(L3) 기록에 씁니다.
   로그는 탭의 `sessionStorage`에 저장되므로 새로고침하거나 다시 연결해도 남습니다 (최근 1000줄).
@@ -154,6 +158,4 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 
 ## 다음 대상
 
-| 장비 | 전송 | 상태 |
-| --- | --- | --- |
-| FiiO BTR25 | USB HID 리포트 `0x07` ([FiiO HID](protocols/fiio/hid.md)) | L2 2단계 (EQ 켬/끔, 프리셋 선택) |
+지금 예정된 장비는 없습니다. 새 장비는 [새 장비 추가 안내서](adding-a-device.md)를 따라 L0 조사부터 시작합니다.

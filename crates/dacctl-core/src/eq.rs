@@ -1,15 +1,68 @@
 //! Parametric EQ shared by every device that has one: types, limits and filter maths.
-//!
-//! Only peaking filters exist so far. Add filter types when a device needs them.
 
 use std::f64::consts::PI;
 
-/// One EQ band (a peaking filter).
+/// Shape of one EQ band. Devices list the ones they accept in [`EqSpec::filter_types`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FilterType {
+    #[default]
+    Peaking,
+    LowShelf,
+    HighShelf,
+    BandPass,
+    LowPass,
+    HighPass,
+    AllPass,
+}
+
+impl FilterType {
+    pub const ALL: [FilterType; 7] = [
+        FilterType::Peaking,
+        FilterType::LowShelf,
+        FilterType::HighShelf,
+        FilterType::BandPass,
+        FilterType::LowPass,
+        FilterType::HighPass,
+        FilterType::AllPass,
+    ];
+
+    /// Stable string key for serialization.
+    pub const fn key(self) -> &'static str {
+        match self {
+            FilterType::Peaking => "peaking",
+            FilterType::LowShelf => "low_shelf",
+            FilterType::HighShelf => "high_shelf",
+            FilterType::BandPass => "band_pass",
+            FilterType::LowPass => "low_pass",
+            FilterType::HighPass => "high_pass",
+            FilterType::AllPass => "all_pass",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<FilterType> {
+        FilterType::ALL.into_iter().find(|t| t.key() == key)
+    }
+
+    /// Whether the band's gain shapes this filter. Pass filters ignore it.
+    pub const fn uses_gain(self) -> bool {
+        matches!(self, FilterType::Peaking | FilterType::LowShelf | FilterType::HighShelf)
+    }
+}
+
+/// One EQ band.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EqBand {
     pub freq_hz: f64,
     pub q: f64,
     pub gain_db: f64,
+    pub filter: FilterType,
+}
+
+impl EqBand {
+    /// A peaking band.
+    pub const fn peaking(freq_hz: f64, q: f64, gain_db: f64) -> EqBand {
+        EqBand { freq_hz, q, gain_db, filter: FilterType::Peaking }
+    }
 }
 
 /// A whole EQ setting: every band plus the gain applied before them.
@@ -68,6 +121,14 @@ impl EqPreset {
     }
 }
 
+/// For devices that keep numbered EQ presets themselves and switch between them with the
+/// `eq_preset` setting (FiiO). The EQ read from the device is the selected preset's.
+#[derive(Debug)]
+pub struct DevicePresets {
+    /// Preset numbers whose bands and global gain can be changed. The others are read-only.
+    pub editable: &'static [u8],
+}
+
 /// What a device's EQ accepts.
 #[derive(Debug)]
 pub struct EqSpec {
@@ -80,8 +141,14 @@ pub struct EqSpec {
     pub sample_rate_hz: f64,
     /// The device's flat setting.
     pub default_bands: &'static [EqBand],
-    /// Official presets, in the order the official app lists them.
+    /// Official presets, in the order the official app lists them, for devices whose presets live in
+    /// the app. Empty when the device keeps them ([`EqSpec::device_presets`]).
     pub presets: &'static [EqPreset],
+    /// Filter shapes the device accepts.
+    pub filter_types: &'static [FilterType],
+    /// Set when the device keeps its own presets. [`crate::Driver::set_eq`] then writes into the
+    /// selected preset.
+    pub device_presets: Option<DevicePresets>,
 }
 
 impl EqSpec {
@@ -104,6 +171,9 @@ impl EqSpec {
             if !self.q.contains(band.q) {
                 return Err(format!("band {n}: Q must be {} to {}", self.q.min, self.q.max));
             }
+            if !self.filter_types.contains(&band.filter) {
+                return Err(format!("band {n}: this device has no {} filter", band.filter.key().replace('_', " ")));
+            }
         }
         Ok(())
     }
@@ -121,6 +191,7 @@ impl EqSpec {
                     freq_hz: snap(b.freq_hz, self.freq_hz),
                     q: snap(b.q, self.q),
                     gain_db: snap(b.gain_db, self.gain_db),
+                    filter: b.filter,
                 })
                 .collect(),
         }
@@ -164,6 +235,53 @@ impl Biquad {
         }
     }
 
+    /// The band's filter from the Audio EQ Cookbook, with Q as the cookbook's Q for every shape.
+    /// Devices that compute their own coefficients may differ; this is for drawing.
+    pub fn new(band: &EqBand, sample_rate_hz: f64) -> Biquad {
+        let w = 2.0 * PI * band.freq_hz / sample_rate_hz;
+        let (sin, cos) = w.sin_cos();
+        let alpha = sin / (2.0 * band.q);
+        let a = 10f64.powf(band.gain_db / 40.0);
+        let shelf = 2.0 * a.sqrt() * alpha;
+        let (b, a) = match band.filter {
+            FilterType::Peaking => return Biquad::peaking(band, sample_rate_hz),
+            FilterType::LowShelf => (
+                [
+                    a * ((a + 1.0) - (a - 1.0) * cos + shelf),
+                    2.0 * a * ((a - 1.0) - (a + 1.0) * cos),
+                    a * ((a + 1.0) - (a - 1.0) * cos - shelf),
+                ],
+                [
+                    (a + 1.0) + (a - 1.0) * cos + shelf,
+                    -2.0 * ((a - 1.0) + (a + 1.0) * cos),
+                    (a + 1.0) + (a - 1.0) * cos - shelf,
+                ],
+            ),
+            FilterType::HighShelf => (
+                [
+                    a * ((a + 1.0) + (a - 1.0) * cos + shelf),
+                    -2.0 * a * ((a - 1.0) + (a + 1.0) * cos),
+                    a * ((a + 1.0) + (a - 1.0) * cos - shelf),
+                ],
+                [
+                    (a + 1.0) - (a - 1.0) * cos + shelf,
+                    2.0 * ((a - 1.0) - (a + 1.0) * cos),
+                    (a + 1.0) - (a - 1.0) * cos - shelf,
+                ],
+            ),
+            FilterType::LowPass => {
+                ([(1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0], [1.0 + alpha, -2.0 * cos, 1.0 - alpha])
+            }
+            FilterType::HighPass => {
+                ([(1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0], [1.0 + alpha, -2.0 * cos, 1.0 - alpha])
+            }
+            FilterType::BandPass => ([alpha, 0.0, -alpha], [1.0 + alpha, -2.0 * cos, 1.0 - alpha]),
+            FilterType::AllPass => ([1.0 - alpha, -2.0 * cos, 1.0 + alpha], [1.0 + alpha, -2.0 * cos, 1.0 - alpha]),
+        };
+        let a0 = a[0];
+        Biquad { b: [b[0] / a0, b[1] / a0, b[2] / a0], a: [1.0, a[1] / a0, a[2] / a0] }
+    }
+
     /// Gain in dB at `freq_hz`.
     pub fn magnitude_db(&self, freq_hz: f64, sample_rate_hz: f64) -> f64 {
         let w = 2.0 * PI * freq_hz / sample_rate_hz;
@@ -178,7 +296,7 @@ impl Biquad {
 
 /// Total response in dB (preamp plus every band) at each frequency.
 pub fn response_db(eq: &Eq, sample_rate_hz: f64, freqs_hz: &[f64]) -> Vec<f64> {
-    let filters: Vec<Biquad> = eq.bands.iter().map(|b| Biquad::peaking(b, sample_rate_hz)).collect();
+    let filters: Vec<Biquad> = eq.bands.iter().map(|b| Biquad::new(b, sample_rate_hz)).collect();
     freqs_hz
         .iter()
         .map(|&f| eq.preamp_db + filters.iter().map(|q| q.magnitude_db(f, sample_rate_hz)).sum::<f64>())
@@ -192,7 +310,43 @@ mod tests {
     const FS: f64 = 96_000.0;
 
     fn band(freq_hz: f64, q: f64, gain_db: f64) -> EqBand {
-        EqBand { freq_hz, q, gain_db }
+        EqBand::peaking(freq_hz, q, gain_db)
+    }
+
+    fn shaped(filter: FilterType, freq_hz: f64, q: f64, gain_db: f64) -> EqBand {
+        EqBand { filter, ..band(freq_hz, q, gain_db) }
+    }
+
+    fn at(band: EqBand, freq_hz: f64) -> f64 {
+        Biquad::new(&band, FS).magnitude_db(freq_hz, FS)
+    }
+
+    #[test]
+    fn shelves_reach_their_gain_on_their_side() {
+        let low = shaped(FilterType::LowShelf, 200.0, 0.71, 6.0);
+        assert!((at(low, 20.0) - 6.0).abs() < 0.1 && at(low, 10_000.0).abs() < 0.1);
+        let high = shaped(FilterType::HighShelf, 2000.0, 0.71, -6.0);
+        assert!((at(high, 20_000.0) + 6.0).abs() < 0.2 && at(high, 50.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn pass_filters_ignore_gain() {
+        let low_pass = shaped(FilterType::LowPass, 1000.0, 0.71, 6.0);
+        assert!(at(low_pass, 50.0).abs() < 0.1 && at(low_pass, 10_000.0) < -30.0);
+        let high_pass = shaped(FilterType::HighPass, 1000.0, 0.71, 6.0);
+        assert!(at(high_pass, 20_000.0).abs() < 0.1 && at(high_pass, 100.0) < -30.0);
+        let band_pass = shaped(FilterType::BandPass, 1000.0, 2.0, 6.0);
+        assert!(at(band_pass, 1000.0).abs() < 1e-9 && at(band_pass, 100.0) < -20.0);
+        let all_pass = shaped(FilterType::AllPass, 1000.0, 1.0, 6.0);
+        assert!([50.0, 1000.0, 15_000.0].iter().all(|&f| at(all_pass, f).abs() < 1e-9));
+    }
+
+    #[test]
+    fn filter_keys_round_trip() {
+        for t in FilterType::ALL {
+            assert_eq!(FilterType::from_key(t.key()), Some(t));
+        }
+        assert_eq!(FilterType::from_key("notch"), None);
     }
 
     #[test]
@@ -222,6 +376,8 @@ mod tests {
             sample_rate_hz: FS,
             default_bands: &[],
             presets: &[],
+            filter_types: &[FilterType::Peaking],
+            device_presets: None,
         };
         let ok = Eq { preamp_db: 0.0, bands: vec![band(100.0, 1.0, 0.0), band(1000.0, 1.0, 3.0)], preset: None };
         assert_eq!(spec.validate(&ok), Ok(()));
@@ -230,6 +386,9 @@ mod tests {
         assert_eq!(spec.validate(&bad), Err("band 2: gain must be -12 to 12 dB".into()));
         bad.bands[1].gain_db = f64::NAN;
         assert!(spec.validate(&bad).is_err());
+        let mut shelf = ok.clone();
+        shelf.bands[0].filter = FilterType::LowShelf;
+        assert_eq!(spec.validate(&shelf), Err("band 1: this device has no low shelf filter".into()));
         assert!(spec.validate(&Eq { preamp_db: 1.0, ..ok.clone() }).is_err());
         assert!(spec.validate(&Eq { preamp_db: 0.0, bands: vec![], preset: None }).is_err());
 

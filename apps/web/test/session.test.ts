@@ -249,6 +249,46 @@ describe("Session with a FiiO device (BTR25)", () => {
     expect(session.driver.value("eq_enabled")).toBe(1);
   });
 
+  it("applies an EQ to the selected user preset and reads it back", async () => {
+    const { link, session } = connectFiio();
+    await session.init();
+    await session.set("eq_enabled", 1);
+    const eq = session.driver.eq()!;
+    eq.bands[0] = { freqHz: 100, q: 0.7, gainDb: 3.5, filter: "low_shelf" };
+    eq.preampDb = -2.5;
+    await session.setEq(eq);
+    expect(link.bands[0]).toEqual({ gain: 35, freq: 100, q: 70, type: 1 });
+    expect(link.globalGain).toBe(-25);
+    const read = session.driver.eq()!;
+    expect(read.bands[0]).toEqual({ freqHz: 100, q: 0.7, gainDb: 3.5, filter: "low_shelf" });
+    expect(read.preampDb).toBe(-2.5);
+  }, 15_000);
+
+  it("resends a write the device dropped, as a real BTR25 once did", async () => {
+    const { link, session } = connectFiio();
+    await session.init();
+    await session.set("eq_enabled", 1);
+    const eq = session.driver.eq()!;
+    eq.bands[5] = { ...eq.bands[5], gainDb: -6 };
+    const sentBefore = link.sent.length;
+    link.dropWrites = 1;
+    await session.setEq(eq);
+    // The first band write was dropped and went out twice.
+    const writes = link.sent.slice(sentBefore).filter((f) => f[0] === 0xaa && f[4] === 0x15);
+    expect(writes.map((f) => f[6])).toEqual([0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(link.bands[5].gain).toBe(-60);
+    expect(session.driver.eq()!.bands[5].gainDb).toBe(-6);
+  }, 15_000);
+
+  it("refuses to edit a built-in preset", async () => {
+    const { session } = connectFiio();
+    await session.init();
+    await session.set("eq_enabled", 1);
+    await session.set("eq_preset", 0x02);
+    expect(session.driver.eq()!.preampDb).toBe(-6);
+    await expect(session.setEq(session.driver.eq()!)).rejects.toThrow("built-in");
+  }, 15_000);
+
   it("refuses a preset change while the EQ is off, and changes it once on", async () => {
     const { link, session } = connectFiio();
     await session.init();
@@ -257,7 +297,7 @@ describe("Session with a FiiO device (BTR25)", () => {
     await session.set("eq_preset", 0xa0);
     expect(link.preset).toBe(0xa0);
     expect(session.driver.value("eq_preset")).toBe(0xa0);
-  });
+  }, 15_000);
 });
 
 /** CRC-8/MAXIM, to spell out expected frames. */

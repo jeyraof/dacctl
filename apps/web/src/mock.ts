@@ -249,6 +249,8 @@ export class MockFiioLink implements HidLink {
   globalGain = 0;
   /** Bands as the device stores them: gain in tenths of a dB, frequency, Q in hundredths, filter type. */
   bands = fiioBands(Array<number>(10).fill(0));
+  /** Number of upcoming writes to drop without applying or echoing them, as a real BTR25 once did. */
+  dropWrites = 0;
   private listeners = new Set<InputListener>();
 
   async sendReport(reportId: number, data: Uint8Array<ArrayBuffer>): Promise<void> {
@@ -271,6 +273,10 @@ export class MockFiioLink implements HidLink {
     const [h0, h1, , , cmd, len] = frame;
     const payload = frame.slice(6, 6 + len);
     if (h0 === 0xaa && h1 === 0x0a) {
+      if (this.dropWrites > 0) {
+        this.dropWrites--;
+        return;
+      }
       if (cmd === 0x1a) this.eqOn = payload[0];
       if (cmd === 0x16) {
         this.preset = payload[0];
@@ -278,6 +284,11 @@ export class MockFiioLink implements HidLink {
         this.bands = fiioBands(rock ? FIIO_ROCK_GAINS : Array<number>(10).fill(0));
         this.globalGain = rock ? -60 : 0;
       }
+      if (cmd === 0x15 && this.bands[payload[0]]) {
+        const [i, gHi, gLo, fHi, fLo, qHi, qLo, type] = payload;
+        this.bands[i] = { gain: int16((gHi << 8) | gLo), freq: (fHi << 8) | fLo, q: (qHi << 8) | qLo, type };
+      }
+      if (cmd === 0x17) this.globalGain = int16((payload[0] << 8) | payload[1]);
       return this.send([0xaa, 0x0a], cmd, payload);
     }
     if (h0 !== 0xbb || h1 !== 0x0b) return;
@@ -317,6 +328,10 @@ const FIIO_ROCK_GAINS = [34, 26, 20, 12, -24, -12, 2, 23, 33, 42];
 /** A BTR25's 10 bands (as read from a real one) with these gains. */
 function fiioBands(gains: number[]) {
   return [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000].map((freq, i) => ({ gain: gains[i], freq, q: 71, type: 0 }));
+}
+
+function int16(value: number): number {
+  return value >= 0x8000 ? value - 0x10000 : value;
 }
 
 function be16(value: number): [number, number] {

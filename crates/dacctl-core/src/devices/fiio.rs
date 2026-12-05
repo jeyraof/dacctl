@@ -5,15 +5,18 @@
 //! Frames are `[AA 0A | BB 0B, seq_hi, seq_lo, cmd, len, payload…, crc8, EE]`, zero-padded to the
 //! 63-byte output report. `AA 0A` writes and `BB 0B` reads; replies start with `BB 0B` and are told
 //! apart by the command byte. A BTR25 answers on report `0x07` with sequence `00 00` and CRC `00`,
-//! and echoes each write as an `AA 0A` frame, which is ignored here.
+//! and echoes each write as an `AA 0A` frame. Writes wait for that echo and are resent without it: a
+//! BTR25 once dropped a band write.
 //!
-//! Supported so far (L2 step 2): reading the EQ state, turning the EQ on and off, and choosing a
-//! preset. Band and global gain writes and saving come next.
+//! Supported: reading the EQ, turning it on and off, choosing a preset, and writing the bands and
+//! global gain of a user preset. A BTR25 keeps band writes through a power cycle, so the official
+//! app's separate save command (`0x19`) is not used.
 
 use std::cell::Cell;
 use std::collections::VecDeque;
 
 use crate::driver::{Driver, Error, Update};
+use crate::eq::{DevicePresets, Eq, EqBand, EqSpec, FilterType, Limits};
 use crate::model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec, Unit};
 use crate::transport::{HidId, Packet, ReplyMatch, Request};
 
@@ -100,6 +103,47 @@ pub struct RawBand {
     pub filter_type: u8,
 }
 
+/// Filter type codes, in the protocol's order (`00` peaking … `06` all pass).
+const FILTER_CODES: [FilterType; 7] = [
+    FilterType::Peaking,
+    FilterType::LowShelf,
+    FilterType::HighShelf,
+    FilterType::BandPass,
+    FilterType::LowPass,
+    FilterType::HighPass,
+    FilterType::AllPass,
+];
+
+impl RawBand {
+    fn band(self) -> EqBand {
+        EqBand {
+            freq_hz: f64::from(self.freq_hz),
+            q: f64::from(self.q) / 100.0,
+            gain_db: f64::from(self.gain) / 10.0,
+            // The official app reads unknown codes as peaking.
+            filter: FILTER_CODES.get(usize::from(self.filter_type)).copied().unwrap_or_default(),
+        }
+    }
+
+    /// The band at the device's resolution. `band` must have passed [`EqSpec::validate`].
+    fn from_band(band: &EqBand) -> RawBand {
+        RawBand {
+            gain: (band.gain_db * 10.0).round() as i16,
+            freq_hz: band.freq_hz.round() as u16,
+            q: (band.q * 100.0).round() as u16,
+            filter_type: FILTER_CODES.iter().position(|&t| t == band.filter).unwrap_or(0) as u8,
+        }
+    }
+
+    /// Payload of a band write: `[band, gain, freq, Q, type]`, 16-bit values big-endian.
+    fn payload(self, band: u8) -> [u8; 8] {
+        let [g_hi, g_lo] = self.gain.to_be_bytes();
+        let [f_hi, f_lo] = self.freq_hz.to_be_bytes();
+        let [q_hi, q_lo] = self.q.to_be_bytes();
+        [band, g_hi, g_lo, f_hi, f_lo, q_hi, q_lo, self.filter_type]
+    }
+}
+
 /// Driver for FiiO HID devices.
 ///
 /// The official app numbers frames in the order it sends them. To do the same, the init reads are
@@ -158,14 +202,19 @@ impl FiioDriver {
         }
     }
 
-    /// A write. A BTR25 echoes it, but the echo is not waited for; a read afterwards confirms the
-    /// change.
+    /// A write, confirmed by the device's echo: an `AA 0A` frame with the same command, length and first
+    /// payload byte (the band, for band writes). Without an echo the write is resent; writing the same
+    /// value again is harmless.
     fn set_frame(&self, cmd: u8, payload: &[u8], settle_ms: u32) -> Request {
+        let mut echo = vec![(0, SET[0]), (1, SET[1]), (4, cmd), (5, payload.len() as u8)];
+        if let Some(&first) = payload.first() {
+            echo.push((6, first));
+        }
         Request {
             packet: Packet::HidOutput { report_id: REPORT_ID, data: frame(SET, self.next_seq(), cmd, payload) },
-            reply: None,
-            timeout_ms: 0,
-            retries: 0,
+            reply: Some(ReplyMatch::Content { bytes: echo }),
+            timeout_ms: REPLY_TIMEOUT_MS,
+            retries: QUERY_RETRIES,
             settle_ms,
         }
     }
@@ -178,6 +227,37 @@ impl FiioDriver {
     /// The EQ bands, one entry per band the device reported (`None` until read).
     pub fn bands(&self) -> &[Option<RawBand>] {
         &self.bands
+    }
+
+    fn eq_spec(&self) -> Option<&'static EqSpec> {
+        self.model.eq
+    }
+
+    /// `[Update::Eq]` once the whole EQ is known.
+    fn eq_updates(&self) -> Vec<Update> {
+        if self.eq().is_some() { vec![Update::Eq] } else { Vec::new() }
+    }
+
+    /// The selected preset, when its values may be changed: the EQ is on (as in the official app) and
+    /// the preset is one of the model's editable ones.
+    fn editable_preset(&self) -> Result<u8, Error> {
+        let spec = self.eq_spec().ok_or(Error::NoEq)?;
+        let editable = spec.device_presets.as_ref().map_or(&[][..], |p| p.editable);
+        let (Some(on), Some(preset)) = (self.eq_on, self.preset) else { return Err(Error::EqNotReady) };
+        if !on {
+            return Err(Error::InvalidEq("turn the EQ on first".into()));
+        }
+        match u8::try_from(preset) {
+            Ok(preset) if editable.contains(&preset) => Ok(preset),
+            _ => Err(Error::InvalidEq("built-in presets cannot be changed; choose a user preset".into())),
+        }
+    }
+
+    /// Reads of every band and the global gain, to confirm what the device stored.
+    fn eq_reads(&self) -> Vec<Request> {
+        let mut out: Vec<_> = (0..self.bands.len() as u8).map(|band| self.get(CMD_EQ_BAND, &[band])).collect();
+        out.push(self.get(CMD_EQ_GLOBAL_GAIN, &[]));
+        out
     }
 
     fn check(&self, id: SettingId, value: i32) -> Result<(), Error> {
@@ -219,25 +299,25 @@ impl Driver for FiioDriver {
             (CMD_EQ_PRESET, bytes) => {
                 let Some(preset) = be_uint(bytes) else { return Vec::new() };
                 self.preset = Some(preset);
-                match i32::try_from(preset) {
-                    Ok(value) => vec![Update::Setting { id: SettingId::EqPreset, value }],
-                    Err(_) => Vec::new(),
+                let mut out = self.eq_updates();
+                if let Ok(value) = i32::try_from(preset) {
+                    out.insert(0, Update::Setting { id: SettingId::EqPreset, value });
                 }
+                out
             }
             (CMD_EQ_GLOBAL_GAIN, [hi, lo, ..]) => {
                 self.global_gain = Some(i16::from_be_bytes([*hi, *lo]));
-                Vec::new()
+                self.eq_updates()
             }
             (CMD_EQ_BAND, [band, g_hi, g_lo, f_hi, f_lo, q_hi, q_lo, filter_type, ..]) => {
-                if let Some(slot) = self.bands.get_mut(usize::from(*band)) {
-                    *slot = Some(RawBand {
-                        gain: i16::from_be_bytes([*g_hi, *g_lo]),
-                        freq_hz: u16::from_be_bytes([*f_hi, *f_lo]),
-                        q: u16::from_be_bytes([*q_hi, *q_lo]),
-                        filter_type: *filter_type,
-                    });
-                }
-                Vec::new()
+                let Some(slot) = self.bands.get_mut(usize::from(*band)) else { return Vec::new() };
+                *slot = Some(RawBand {
+                    gain: i16::from_be_bytes([*g_hi, *g_lo]),
+                    freq_hz: u16::from_be_bytes([*f_hi, *f_lo]),
+                    q: u16::from_be_bytes([*q_hi, *q_lo]),
+                    filter_type: *filter_type,
+                });
+                self.eq_updates()
             }
             _ => Vec::new(),
         }
@@ -277,8 +357,7 @@ impl Driver for FiioDriver {
                 // band and the global gain.
                 let mut out = vec![self.set_frame(CMD_EQ_PRESET, &[value as u8], PRESET_SETTLE_MS)];
                 out.push(self.get(CMD_EQ_PRESET, &[]));
-                out.extend((0..self.bands.len() as u8).map(|band| self.get(CMD_EQ_BAND, &[band])));
-                out.push(self.get(CMD_EQ_GLOBAL_GAIN, &[]));
+                out.extend(self.eq_reads());
                 Ok(out)
             }
             _ => Err(Error::Unsupported(id)),
@@ -296,6 +375,39 @@ impl Driver for FiioDriver {
     fn firmware(&self) -> Option<&str> {
         // A BTR25 does not answer the firmware version read (docs/protocols/fiio/hid.md).
         None
+    }
+
+    /// The selected preset's values, once the preset, every band and the global gain are known.
+    fn eq(&self) -> Option<Eq> {
+        self.eq_spec()?;
+        let preset = u8::try_from(self.preset?).ok();
+        let bands = self.bands.iter().map(|b| b.map(RawBand::band)).collect::<Option<Vec<_>>>()?;
+        if bands.is_empty() {
+            return None;
+        }
+        Some(Eq { preamp_db: f64::from(self.global_gain?) / 10.0, bands, preset })
+    }
+
+    /// Writes every band and the global gain into the selected user preset, then reads them back. The
+    /// EQ's preset number is ignored: the values go to the selected preset. A BTR25 keeps them through a
+    /// power cycle without a save command.
+    fn set_eq(&mut self, eq: &Eq) -> Result<Vec<Request>, Error> {
+        let spec = self.eq_spec().ok_or(Error::NoEq)?;
+        if self.bands.is_empty() {
+            return Err(Error::EqNotReady);
+        }
+        self.editable_preset()?;
+        spec.validate(eq).map_err(Error::InvalidEq)?;
+        let mut out: Vec<_> = eq
+            .bands
+            .iter()
+            .enumerate()
+            .map(|(i, band)| self.set_frame(CMD_EQ_BAND, &RawBand::from_band(band).payload(i as u8), FRAME_GAP_MS))
+            .collect();
+        let gain = ((eq.preamp_db * 10.0).round() as i16).to_be_bytes();
+        out.push(self.set_frame(CMD_EQ_GLOBAL_GAIN, &gain, FRAME_GAP_MS));
+        out.extend(self.eq_reads());
+        Ok(out)
     }
 }
 
@@ -325,6 +437,39 @@ const BTR25_PRESETS: &[Choice] = &[
     choice(0xF0, "bypass", "Bypass"),
 ];
 
+const fn flat_band(freq_hz: f64) -> EqBand {
+    EqBand::peaking(freq_hz, 0.71, 0.0)
+}
+
+/// A real BTR25's user preset before any change: 10 peaking bands, Q 0.71, 0 dB.
+const BTR25_FLAT: &[EqBand] = &[
+    flat_band(32.0),
+    flat_band(64.0),
+    flat_band(125.0),
+    flat_band(250.0),
+    flat_band(500.0),
+    flat_band(1000.0),
+    flat_band(2000.0),
+    flat_band(4000.0),
+    flat_band(8000.0),
+    flat_band(16_000.0),
+];
+
+/// Ranges as the official app allows them (its defaults; it has no BTR25 values of its own). The device
+/// computes its own coefficients; the sample rate is only for drawing the response.
+static BTR25_EQ: EqSpec = EqSpec {
+    bands: 10,
+    freq_hz: Limits { min: 20.0, max: 20_000.0, step: 1.0 },
+    gain_db: Limits { min: -24.0, max: 12.0, step: 0.1 },
+    q: Limits { min: 0.25, max: 8.0, step: 0.01 },
+    preamp_db: Limits { min: -24.0, max: 12.0, step: 0.1 },
+    sample_rate_hz: 96_000.0,
+    default_bands: BTR25_FLAT,
+    presets: &[],
+    filter_types: &FilterType::ALL,
+    device_presets: Some(DevicePresets { editable: &[0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9] }),
+};
+
 const BTR25_SETTINGS: &[SettingSpec] = &[
     SettingSpec { id: SettingId::EqEnabled, label: "EQ", kind: SettingKind::Toggle, unit: Unit::NONE },
     SettingSpec {
@@ -347,7 +492,7 @@ pub static BTR25: DeviceModel = DeviceModel {
     hid_ids: &[HidId { vendor_id: VENDOR_ID, product_id: PRODUCT_ID_BTR25 }],
     product_names: &["FIIO BTR25"],
     settings: BTR25_SETTINGS,
-    eq: None,
+    eq: Some(&BTR25_EQ),
     open: open_btr25,
 };
 
@@ -563,6 +708,12 @@ mod tests {
             d.handle_input(REPORT_ID, &real(REAL_PRESET_USER10)),
             vec![Update::Setting { id: SettingId::EqPreset, value: 0xA9 }]
         );
+        // Once the bands and global gain are known, a preset reply also reports the EQ.
+        let mut d = connected_with_eq_on();
+        assert_eq!(
+            d.handle_input(REPORT_ID, &real(REAL_PRESET_USER10)),
+            vec![Update::Setting { id: SettingId::EqPreset, value: 0xA9 }, Update::Eq]
+        );
     }
 
     #[test]
@@ -571,7 +722,10 @@ mod tests {
         let requests = d.set(SettingId::EqEnabled, 1).unwrap();
         // The official app's frame for turning the EQ on, at sequence 0.
         assert_eq!(data(&requests[..1]), vec![padded(&[0xAA, 0x0A, 0x00, 0x00, 0x1A, 0x01, 0x01, 0x86, 0xEE])]);
-        assert_eq!((requests[0].reply.is_none(), requests[0].settle_ms), (true, 100));
+        assert_eq!((requests[0].retries, requests[0].settle_ms), (2, 100));
+        // Confirmed by the device's echo (dacctl log, 2026-12-06), not by a read reply.
+        assert!(requests[0].is_reply(REPORT_ID, &real(REAL_ECHO_EQ_ON)));
+        assert!(!requests[0].is_reply(REPORT_ID, &real("BB 0B 00 00 1A 01 01 00 EE")));
         assert_eq!(requests[1].packet.data()[..6], [0xBB, 0x0B, 0x00, 0x01, 0x1A, 0x00]);
         assert!(requests[1].reply.is_some());
         let off = d.set(SettingId::EqEnabled, 0).unwrap();
@@ -587,6 +741,8 @@ mod tests {
         // The official app's frame for choosing USER1, at sequence 0.
         assert_eq!(data(&requests[..1]), vec![padded(&[0xAA, 0x0A, 0x00, 0x00, 0x16, 0x01, 0xA0, 0xCC, 0xEE])]);
         assert_eq!(requests[0].settle_ms, 1000);
+        assert!(requests[0].is_reply(REPORT_ID, &real("AA 0A 00 00 16 01 A0 00 EE")));
+        assert!(!requests[0].is_reply(REPORT_ID, &real(REAL_ECHO_ROCK)));
         let reads: Vec<_> = requests[1..].iter().map(|r| (r.packet.data()[4], r.packet.data()[6])).collect();
         let mut expected = vec![(CMD_EQ_PRESET, crc8(&[0xBB, 0x0B, 0, 1, 0x16, 0]))];
         expected.extend((0..10).map(|band| (CMD_EQ_BAND, band)));
@@ -634,11 +790,15 @@ mod tests {
     }
 
     #[test]
-    fn write_echoes_are_not_replies_and_change_nothing() {
+    fn write_echoes_confirm_writes_but_are_not_read_replies() {
         let mut d = connected_with_eq_on();
         let requests = d.set(SettingId::EqPreset, 0x02).unwrap();
+        // The echo confirms the write and nothing else; the state comes from the reads after it.
+        let echo = real(REAL_ECHO_ROCK);
+        let confirmed: Vec<_> = requests.iter().filter(|r| r.is_reply(REPORT_ID, &echo)).collect();
+        assert_eq!(confirmed.len(), 1);
+        assert_eq!(confirmed[0].packet.data()[..2], [0xAA, 0x0A]);
         for echo in [REAL_ECHO_EQ_ON, REAL_ECHO_ROCK] {
-            assert!(requests.iter().all(|r| !r.is_reply(REPORT_ID, &real(echo))));
             assert!(d.handle_input(REPORT_ID, &real(echo)).is_empty());
         }
         assert_eq!(d.value(SettingId::EqPreset), Some(0xA9));
@@ -664,6 +824,84 @@ mod tests {
         let mut d = connected_with_eq_on();
         assert_eq!(d.set(SettingId::DigitalFilter, 1), Err(Error::Unsupported(SettingId::DigitalFilter)));
         assert_eq!(d.value(SettingId::Balance), None);
-        assert!(d.eq().is_none());
+    }
+
+    #[test]
+    fn eq_is_the_selected_presets_values_once_all_are_read() {
+        let mut d = driver();
+        run_init(&mut d, real_reply);
+        let eq = d.eq().unwrap();
+        assert_eq!(eq.preset, Some(0xA9));
+        assert_eq!(eq.preamp_db, 0.0);
+        assert_eq!(eq.bands, BTR25_FLAT);
+        // The bands alone do not complete it; the global gain read after the preset does.
+        let mut d = driver();
+        d.handle_input(REPORT_ID, &real(REAL_BAND_COUNT));
+        for band in REAL_BANDS {
+            assert!(!d.handle_input(REPORT_ID, &real(band)).contains(&Update::Eq));
+        }
+        d.handle_input(REPORT_ID, &real(REAL_PRESET_USER10));
+        assert_eq!(d.handle_input(REPORT_ID, &real(REAL_GLOBAL_GAIN_0)), vec![Update::Eq]);
+    }
+
+    #[test]
+    fn rock_eq_reads_as_its_values() {
+        let mut d = connected_with_eq_on();
+        for r in [REAL_PRESET_ROCK].iter().chain(&REAL_ROCK_BANDS).chain([&REAL_ROCK_GLOBAL_GAIN]) {
+            d.handle_input(REPORT_ID, &real(r));
+        }
+        let eq = d.eq().unwrap();
+        assert_eq!((eq.preset, eq.preamp_db), (Some(2), -6.0));
+        assert_eq!(eq.bands[4], EqBand::peaking(500.0, 0.71, -2.4));
+    }
+
+    #[test]
+    fn set_eq_writes_each_band_and_the_global_gain_into_the_user_preset() {
+        let mut d = connected_with_eq_on();
+        let mut eq = d.eq().unwrap();
+        eq.bands[0] = EqBand { filter: FilterType::LowShelf, ..EqBand::peaking(100.0, 0.7, 3.5) };
+        eq.bands[5] = EqBand::peaking(1000.0, 1.41, -3.5);
+        eq.preamp_db = -6.0;
+        d.seq.set(0);
+        let requests = d.set_eq(&eq).unwrap();
+        // Writes of 10 bands and the global gain, each confirmed by its echo; then reads of them.
+        assert_eq!(requests.len(), 22);
+        assert!(requests[..11].iter().all(|r| r.packet.data()[..2] == [0xAA, 0x0A] && r.retries == 2));
+        assert!(requests[11..].iter().all(|r| r.packet.data()[..2] == [0xBB, 0x0B]));
+        // A real BTR25's echo of band 5 at −6 dB confirms only the band 5 write.
+        let echo = real("AA 0A 00 00 15 08 05 FF C4 03 E8 00 47 00 00 EE");
+        let confirmed: Vec<_> =
+            requests.iter().filter(|r| r.is_reply(REPORT_ID, &echo)).map(|r| r.packet.data()[6]).collect();
+        assert_eq!(confirmed, [5]);
+        // Band 5 as the official app writes −3.5 dB at 1000 Hz, Q 1.41, peaking (CRC at sequence 5).
+        let band5 = [0xAA, 0x0A, 0x00, 0x05, 0x15, 0x08, 0x05, 0xFF, 0xDD, 0x03, 0xE8, 0x00, 0x8D, 0x00];
+        let mut expected = band5.to_vec();
+        expected.extend([crc8(&band5), 0xEE]);
+        assert_eq!(requests[5].packet.data(), padded(&expected));
+        // Band 0: +3.5 dB at 100 Hz, Q 0.70, low shelf.
+        assert_eq!(requests[0].packet.data()[4..14], [0x15, 0x08, 0x00, 0x00, 0x23, 0x00, 0x64, 0x00, 0x46, 0x01]);
+        // Global gain −6.0 dB, the official app's example frame apart from the sequence number.
+        assert_eq!(requests[10].packet.data()[4..8], [0x17, 0x02, 0xFF, 0xC4]);
+    }
+
+    #[test]
+    fn set_eq_refuses_built_in_presets_eq_off_and_invalid_values() {
+        let mut d = connected_with_eq_on();
+        for r in [REAL_PRESET_ROCK].iter().chain(&REAL_ROCK_BANDS).chain([&REAL_ROCK_GLOBAL_GAIN]) {
+            d.handle_input(REPORT_ID, &real(r));
+        }
+        let rock = d.eq().unwrap();
+        assert!(matches!(d.set_eq(&rock), Err(Error::InvalidEq(m)) if m.contains("built-in")));
+
+        let mut d = driver();
+        run_init(&mut d, real_reply);
+        let user10 = d.eq().unwrap();
+        assert!(matches!(d.set_eq(&user10), Err(Error::InvalidEq(m)) if m.contains("EQ on")));
+
+        let mut d = connected_with_eq_on();
+        let mut loud = user10.clone();
+        loud.bands[0].gain_db = 12.1;
+        assert!(matches!(d.set_eq(&loud), Err(Error::InvalidEq(_))));
+        assert_eq!(driver().set_eq(&user10), Err(Error::EqNotReady));
     }
 }

@@ -6,7 +6,9 @@
 //! Settings are addressed by their stable string key (`SettingId::key`), for example `"gain"`.
 
 use dacctl_core::eq::{self, Limits};
-use dacctl_core::{self as core, DeviceModel, EqBand, EqSpec, HidDeviceInfo, SettingId, SettingKind, Update};
+use dacctl_core::{
+    self as core, DeviceModel, EqBand, EqSpec, FilterType, HidDeviceInfo, SettingId, SettingKind, Update,
+};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -59,11 +61,14 @@ export interface Limits {
   step: number;
 }
 
-/** One peaking band. */
+export type FilterType = "peaking" | "low_shelf" | "high_shelf" | "band_pass" | "low_pass" | "high_pass" | "all_pass";
+
 export interface EqBand {
   freqHz: number;
   q: number;
   gainDb: number;
+  /** Peaking when left out. Pass filters ignore the gain. */
+  filter?: FilterType;
 }
 
 export interface Eq {
@@ -85,8 +90,15 @@ export interface EqSpec {
   sampleRateHz: number;
   /** The device's flat setting. */
   defaultBands: EqBand[];
-  /** Official presets, in the order the official app lists them. */
+  /** Official presets, in the order the official app lists them (empty when the device keeps its own). */
   presets: EqPreset[];
+  /** Filter shapes the device accepts. */
+  filterTypes: FilterType[];
+  /**
+   * Set when the device keeps numbered presets itself, chosen with the `eq_preset` setting. Only the
+   * `editable` ones can be changed with `setEq`, which writes into the selected preset.
+   */
+  devicePresets: { editable: number[] } | null;
 }
 
 export interface EqPreset {
@@ -171,11 +183,27 @@ struct EqBandJs {
     freq_hz: f64,
     q: f64,
     gain_db: f64,
+    #[serde(default = "peaking_key")]
+    filter: String,
+}
+
+fn peaking_key() -> String {
+    FilterType::Peaking.key().to_owned()
 }
 
 impl From<&EqBand> for EqBandJs {
     fn from(b: &EqBand) -> Self {
-        EqBandJs { freq_hz: b.freq_hz, q: b.q, gain_db: b.gain_db }
+        EqBandJs { freq_hz: b.freq_hz, q: b.q, gain_db: b.gain_db, filter: b.filter.key().to_owned() }
+    }
+}
+
+impl TryFrom<EqBandJs> for EqBand {
+    type Error = JsError;
+
+    fn try_from(b: EqBandJs) -> Result<Self, JsError> {
+        let filter =
+            FilterType::from_key(&b.filter).ok_or_else(|| JsError::new(&format!("unknown filter `{}`", b.filter)))?;
+        Ok(EqBand { freq_hz: b.freq_hz, q: b.q, gain_db: b.gain_db, filter })
     }
 }
 
@@ -194,13 +222,15 @@ impl From<&core::Eq> for EqJs {
     }
 }
 
-impl From<EqJs> for core::Eq {
-    fn from(e: EqJs) -> Self {
-        core::Eq {
+impl TryFrom<EqJs> for core::Eq {
+    type Error = JsError;
+
+    fn try_from(e: EqJs) -> Result<Self, JsError> {
+        Ok(core::Eq {
             preset: e.preset,
             preamp_db: e.preamp_db,
-            bands: e.bands.into_iter().map(|b| EqBand { freq_hz: b.freq_hz, q: b.q, gain_db: b.gain_db }).collect(),
-        }
+            bands: e.bands.into_iter().map(EqBand::try_from).collect::<Result<_, _>>()?,
+        })
     }
 }
 
@@ -215,6 +245,13 @@ struct EqSpecJs {
     sample_rate_hz: f64,
     default_bands: Vec<EqBandJs>,
     presets: Vec<EqPresetJs>,
+    filter_types: Vec<&'static str>,
+    device_presets: Option<DevicePresetsJs>,
+}
+
+#[derive(Serialize)]
+struct DevicePresetsJs {
+    editable: &'static [u8],
 }
 
 #[derive(Serialize)]
@@ -239,13 +276,15 @@ impl From<&EqSpec> for EqSpecJs {
                 .iter()
                 .map(|p| EqPresetJs { key: p.key, name: p.name, eq: EqJs::from(&p.eq()) })
                 .collect(),
+            filter_types: s.filter_types.iter().map(|t| t.key()).collect(),
+            device_presets: s.device_presets.as_ref().map(|p| DevicePresetsJs { editable: p.editable }),
         }
     }
 }
 
 fn eq_from_js(value: JsValue) -> Result<core::Eq, JsError> {
     let eq: EqJs = serde_wasm_bindgen::from_value(value).map_err(|e| JsError::new(&e.to_string()))?;
-    Ok(eq.into())
+    eq.try_into()
 }
 
 #[derive(Serialize)]
@@ -401,7 +440,8 @@ impl JsDriver {
     }
 
     /// Builds the requests that apply a whole EQ. Throws when it is invalid or the device state it
-    /// needs is not known yet. Applying writes the device's flash.
+    /// needs is not known yet. On devices whose presets live in the app this writes the device's
+    /// flash; on devices that keep their own (`EqSpec.devicePresets`) it writes the selected preset.
     #[wasm_bindgen(js_name = setEq)]
     pub fn set_eq(
         &mut self,
