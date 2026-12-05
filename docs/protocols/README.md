@@ -46,6 +46,11 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | SNOWSKY RETRO NANO | USB HID | [fiio/snowsky-retro-nano.md](fiio/snowsky-retro-nano.md) | L2 구현 (공식 웹앱 4.5.2 기준: 프리셋, PEQ (10밴드 추정), 전체 게인, 저장) | Unverified |
 | JadeAudio JIEZI | USB HID | [fiio/jadeaudio-jiezi.md](fiio/jadeaudio-jiezi.md) | L2 구현 (공식 웹앱 4.5.2 기준: 프리셋, 10밴드 PEQ, 전체 게인, 저장) | Unverified |
 | JadeAudio JA11 | USB HID | [fiio/jadeaudio-ja11.md](fiio/jadeaudio-ja11.md) | L2 구현 (공식 웹앱 4.5.2 기준: 프리셋, 5밴드 PEQ, 전체 게인, 저장) | Unverified |
+| FX17 | USB HID | [fiio/fx17.md](fiio/fx17.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ와 피킹·셸프 필터, 전체 게인) | Unverified |
+| FP3 | USB HID | [fiio/fp3.md](fiio/fp3.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ, 전체 게인) | Unverified |
+| LS-TC2 | USB HID | [fiio/ls-tc2.md](fiio/ls-tc2.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ, 전체 게인) | Unverified |
+| OAK NANO | USB HID | [fiio/oak-nano.md](fiio/oak-nano.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ, 전체 게인) | Unverified |
+| FX25 | USB HID | [fiio/fx25.md](fiio/fx25.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ(밴드 수 추정), 전체 게인) | Unverified |
 
 ## 공통 프로토콜 문서
 

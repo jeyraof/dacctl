@@ -15,3 +15,8 @@
 | `snowsky-retro-nano.webp` | SNOWSKY RETRO NANO | https://fiiocontrol.fiio.com/static/png/RETRO%20NANO-Bf3pBk3N.png (공식 웹앱, 222×151) |
 | `jadeaudio-jiezi.webp` | JadeAudio JIEZI | https://fiiocontrol.fiio.com/static/png/JadeAudio%20JIEZI-CahtdnZ3.png (공식 웹앱, 222×151) |
 | `jadeaudio-ja11.webp` | JadeAudio JA11 | https://fiiocontrol.fiio.com/static/png/JadeAudio%20JA11-C3k6OMYt.png (공식 웹앱, 222×151) |
+| `fx17.webp` | FiiO FX17 | https://fiiocontrol.fiio.com/static/png/FIIO%20FX17-BVV8R9GO.png (공식 FiiO Control 웹앱의 제품 사진, 222×151 투명 PNG) |
+| `fp3.webp` | FiiO FP3 | https://fiiocontrol.fiio.com/static/png/FIIO%20FP3-BmjtT8W9.png (같은 웹앱, 222×151 투명 PNG) |
+| `ls-tc2.webp` | FiiO LS-TC2 | https://fiiocontrol.fiio.com/static/png/FIIO%20LS-TC2-CazcYFjI.png (같은 웹앱, 222×151 투명 PNG) |
+| `oak-nano.webp` | FiiO OAK NANO | https://fiiocontrol.fiio.com/static/png/OAK%20NANO-CgzyRWHg.png (같은 웹앱, 222×151 투명 PNG) |
+| `fx25.webp` | FiiO FX25 | https://fiiocontrol.fiio.com/static/png/FIIO%20FX25-BkqsByY3.png (같은 웹앱, 222×151 투명 PNG) |

@@ -20,6 +20,12 @@ pub mod snowsky_retro_nano;
 pub mod snowsky_tiny_a;
 pub mod snowsky_tiny_b;
 // fiio-dsp-cables
+mod dsp_cables;
+pub mod fp3;
+pub mod fx17;
+pub mod fx25;
+pub mod ls_tc2;
+pub mod oak_nano;
 // fiio-desktop-legacy
 // fiio-adapter-hid
 
@@ -66,6 +72,11 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &jadeaudio_jiezi::JIEZI,
     &jadeaudio_ja11::JA11,
     // fiio-dsp-cables
+    &fx17::FX17,
+    &fp3::FP3,
+    &ls_tc2::LS_TC2,
+    &oak_nano::OAK_NANO,
+    &fx25::FX25,
     // fiio-desktop-legacy
     // fiio-adapter-hid
 ];
