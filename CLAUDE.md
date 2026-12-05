@@ -36,6 +36,9 @@
   서브에이전트는 바꾼 파일, 검사 결과, 확인하지 못한 것을 보고한다.
 - **커밋은 메인 세션이:** 서브에이전트는 변경을 워크트리에 남겨 두고 커밋하지 않는다.
   메인 세션이 diff를 직접 읽고 검사를 다시 돌려 본 뒤, 사용자가 동의하면 그 워크트리에서 커밋한다.
+- **예외: 사용자가 승인한 계획.** 제조사별 확장처럼 사용자가 승인한 계획 안에서는 서브에이전트가 기능 브랜치에 커밋·푸시하고 PR을 연다.
+  `main`이 아닌 통합 브랜치(예: `brand/fiio`)로 가는 PR은 그 제조사를 맡은 에이전트가 병합한다.
+  `main`으로의 병합과 푸시는 여전히 메인 세션이 사용자 동의를 받고 한다.
 - **고치기:** 검토나 실기기 검증에서 고칠 것이 나오면 같은 서브에이전트에게 SendMessage로 보낸다. 문맥과 워크트리가 그대로 남아 있다.
 - **실기기 검증:** 사용자는 워크트리의 개발 서버로 확인한다. `main`에서 띄운 `pnpm dev`를 끄고
   `pnpm --dir <워크트리 경로>/apps/web dev`를 실행하도록 경로를 그대로 적어 준다.
@@ -69,7 +72,7 @@ cargo check -p dacctl-core --target wasm32-unknown-unknown
 # apps/web (pnpm). test와 build는 wasm 바인딩을 먼저 다시 만든다.
 pnpm --dir apps/web test
 pnpm --dir apps/web build
-pnpm --dir apps/web dev   # 개발 서버. 장치 없이 보려면 ?demo=tonfa, ?demo=elite, ?demo=octave, ?demo=btr25
+pnpm --dir apps/web dev   # 개발 서버. 장치 없이 보려면 ?demo=<모델 id> (예: ?demo=fiio.btr25). 줄임: tonfa, elite, octave, btr25
 ```
 
 `wasm-bindgen` CLI 버전은 `crates/dacctl-wasm/Cargo.toml`의 `wasm-bindgen`과 같아야 한다.
@@ -79,4 +82,5 @@ pnpm --dir apps/web dev   # 개발 서버. 장치 없이 보려면 ?demo=tonfa, 
 
 - 문서는 한국어, 코드·주석·식별자는 영어.
 - 드라이버 테스트의 기대값: 쓰기 프레임은 공식 앱이 실제로 보내는 바이트, 입력은 실기기 로그의 바이트 그대로 (출처 주석).
-- 장비 지원 단계는 `README.md`, `docs/protocols/README.md`, `docs/architecture.md`의 표에 함께 갱신한다.
+- 장비 지원 단계와 검증(Verified/Unverified)은 `docs/protocols/README.md`의 제조사별 표 하나에만 적는다. 실기기로 확인한 모델만 `verified: true`.
+- 모델 추가는 그 제조사의 파일만 고친다: 코어 `devices/<brand>/`, 사진 `apps/web/src/assets/devices/<brand>/`, 시뮬레이터 `apps/web/src/mocks/<brand>.ts`, 테스트 `apps/web/test/<brand>.test.ts`.

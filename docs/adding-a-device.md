@@ -10,6 +10,32 @@
   요청할 때는 무엇을 누르고, 어떤 TX가 나가고, 어떤 RX가 와야 하는지를 미리 적어 둡니다. 로그를 받으면 기대와 다른 바이트부터 봅니다.
 - **사실이 나오면 바로 반영합니다.** 프로토콜 문서(출처·날짜·검증 상태)와 테스트(실기기 바이트)에 함께 반영합니다.
 
+## Verified와 Unverified
+
+웹앱은 모델을 둘로 나눠 보여 줍니다. 코어의 `DeviceModel.verified`가 기준입니다.
+
+| 구분 | 단계 | 뜻 | 웹앱 |
+| --- | --- | --- | --- |
+| **Unverified** | L2 | 공식 자료(공식 웹앱, APK 등)로 구현하고 테스트를 통과했지만 실제 장비로 확인하지 않음. `verified: false` | 사이드바 "Unverified" 묶음. 열면 보고를 부탁하는 안내와 GitHub 링크 |
+| **Verified** | L3 | dacctl로 실제 장비를 읽고 쓰는 것까지 확인함. `verified: true` | 사이드바 "Supported" 묶음. 이름 옆에 확인 표시 |
+
+동작은 똑같습니다. Unverified 모델도 장치 선택 창 필터에 들어가고, 사이드바에서 열 수 있고, 모든 설정을 씁니다.
+그래서 Unverified로 추가하는 모델도 [장비 안전 수칙](../CLAUDE.md#장비-안전-수칙)을 똑같이 지켜야 합니다. 공식 앱이 보내는 프레임만 보내고, 범위를 확신할 수 없는 값은 UI 범위에서 뺍니다.
+
+**Verified로 올리는 방법.** 둘 중 하나로 실기기 근거가 생기면 올립니다.
+
+1. 사용자가 장비로 [L3 실기기 검증](#l3-실기기-검증)을 합니다.
+2. 누군가 [장비 보고](https://github.com/jeyraof/dacctl/issues/new?template=device-report.yml)(`.github/ISSUE_TEMPLATE/device-report.yml`)를 올립니다.
+   첨부한 Protocol log에서 초기 조회 응답이 문서대로 해석되고, 쓰기 하나 이상이 장치에 반영된 것(쓰기 뒤 다시 읽은 값)이 확인되어야 합니다.
+   로그만으로 판단할 수 없으면 보고자에게 L3 단계 중 필요한 것을 부탁합니다.
+
+올릴 때 함께 바꾸는 것:
+
+- 모델 문서의 단계와 "실기기 확인 기록" (날짜, 출처: 사용자 또는 이슈 번호, 펌웨어 버전).
+- 드라이버 테스트에 로그의 실기기 바이트를 그대로 넣습니다 (출처 주석).
+- 모델 정의의 `verified: true`.
+- [장비 목록](protocols/README.md#장비-목록)에서 그 제조사 표의 단계와 검증 칸.
+
 ## L0 조사
 
 ### 1. 자료 찾기 (우선순위 순)
@@ -54,16 +80,20 @@
 - **출처와 검증 상태:** 모든 사실에 "공식 웹앱", "실기기 확인", "추정", "미확인" 같은 출처와 검증 상태를 붙입니다.
 - **쓰는 방식:** 동작을 바이트 표, 순서, 규칙으로 씁니다. 제조사 코드는 옮겨 적지 않습니다.
 - **앱별 메뉴 이름 표:** 공식 웹, 공식 Android, dacctl의 이름을 나란히 적습니다. 같은 필드를 앱마다 다르게 부르거나 켬·끔의 뜻이 반대인 경우가 있었습니다.
-- **목록 갱신:** `docs/protocols/README.md`, `README.md`, `docs/architecture.md`의 장비 표를 갱신합니다.
+- **목록 갱신:** [장비 목록](protocols/README.md#장비-목록)에서 그 제조사의 표에 한 줄을 추가합니다. 장비 표는 이것 하나뿐입니다 (`README.md`, `docs/architecture.md`는 링크만 둠).
 
 ## L2 구현
 
 ### 코어 (`crates/dacctl-core`)
 
-- **위치**
-  - 여러 브랜드가 쓰는 프로토콜: `devices/<protocol>.rs`(드라이버)와 `devices/<vendor>.rs`(모델 정의, `Profile`). 예: `walkplay.rs` + `nicehck.rs`.
-  - 한 제조사 전용 프로토콜: `devices/<vendor>/<protocol>.rs`. 예: `ibasso/hid8.rs`.
-  - 어느 쪽이든 `registry.rs`의 `MODELS`에 등록합니다.
+- **위치:** 제조사마다 `devices/<brand>/` 폴더가 있습니다. 모델을 추가할 때는 그 폴더만 고칩니다.
+  - 등록: 제조사의 `mod.rs`에 있는 `MODELS`에 한 줄로 추가합니다. `registry.rs`가 제조사 목록을 이어 붙이고, `hid_vendor_ids()`도 여기서 만들어집니다.
+    `registry.rs`와 `devices/mod.rs`는 새 제조사를 추가할 때만 고칩니다.
+  - 모델 정의: `devices/<brand>/<model>.rs`. 예: `nicehck/octave.rs`(WalkPlay `Profile`), `fiio/btr25.rs`. 제조사 VID는 `mod.rs`의 `VENDOR_ID`.
+  - 한 제조사 전용 프로토콜: `devices/<brand>/<protocol>.rs`. 예: `ibasso/hid8.rs`, `fiio/hid.rs`.
+  - 여러 제조사가 쓰는 프로토콜: `devices/<protocol>.rs`. 예: `walkplay.rs`.
+  - 모델 id는 `<brand>.<model>`이고 소문자, 숫자, `-`만 씁니다 (웹앱이 사진과 시뮬레이터를 이 id로 찾음).
+  - `verified`: 실기기로 확인하기 전에는 `false`입니다 ([Verified와 Unverified](#verified와-unverified)).
 - **초기 조회 (`init_requests`):** 공식 앱의 초기 조회 순서를 그대로 따릅니다.
 - **요청 (`Request`)**
   - 응답은 `ReplyMatch::Bytes { report_id, bytes }`로 짝짓습니다. 명령 바이트에 더해, 같은 명령의 응답을 구분하는 바이트(밴드 번호, 채널)도 봅니다.
@@ -86,10 +116,13 @@
 - **화면:** 코어 메타데이터로 자동으로 만들어지므로, 보통은 웹 코드를 고칠 필요가 없습니다.
   "놓을 때만 쓰기" 같은 장비별 동작만 `controls.ts`에 넣습니다.
 - **제품 사진:** 사이드바 목록과 장치 헤더에 씁니다. 사용자에게 사진 주소를 받아 배경을 투명하게 하고 여백을 잘라
-  정사각형 320px WebP로 `src/assets/devices/`에 넣고, `src/devices.ts`의 표에 모델 id와 함께 등록합니다. 없으면 이름만 나옵니다.
-- **시뮬레이터:** `src/mock.ts`에 장비 시뮬레이터를 추가하고 `?demo=<model>`로 엽니다.
-  문서에 적힌 응답과 실기기에서 잡은 응답 형식대로 답하게 합니다.
-- **테스트:** `test/session.test.ts`에 실제 wasm과 시뮬레이터로 러너 테스트를 추가합니다.
+  정사각형 320px WebP로 `src/assets/devices/<brand>/<model>.webp`에 넣습니다 (모델 id `<brand>.<model>`과 같은 경로, 코드 수정 없음).
+  원본 주소는 같은 폴더의 `README.md` 표에 적습니다. 사진이 없으면 이름만 나옵니다.
+- **시뮬레이터:** 제조사 모듈 `src/mocks/<brand>.ts`의 `SIMULATORS`에 모델 id로 등록하고 `?demo=<모델 id>`로 엽니다.
+  여러 제조사가 쓰는 프로토콜의 시뮬레이터는 `src/mocks/<protocol>.ts`에 둡니다 (예: `walkplay.ts`). 새 제조사만 `src/mocks/index.ts`에 추가합니다.
+  문서에 적힌 응답과 실기기에서 잡은 응답 형식대로 답하게 합니다. 줄임 이름(`alias`)은 예전 링크용이라 새 모델에는 두지 않습니다.
+- **테스트:** 실제 wasm과 시뮬레이터로 하는 러너 테스트를 제조사 파일 `test/<brand>.test.ts`에 추가합니다 (없으면 만들고 `beforeAll(initWasm)`).
+  `test/session.test.ts`는 러너 자체의 테스트입니다.
 - **화면 확인:** 헤드리스 Chrome으로 `?demo=<model>`을 열어 스크린샷을 찍고, CDP로 조작해 나가는 프레임을 확인합니다.
 
 ## L3 실기기 검증
@@ -104,7 +137,7 @@
    두 탭이 같은 장비를 동시에 열 수 있고, 상대 앱이 받은 응답도 dacctl 로그에 찍힙니다.
 6. **값 처리 방식:** 여러 값을 써 보고 다시 읽어서, 장치가 반올림·무시·제한하는 값이 있는지 확인합니다.
 
-결과를 문서의 "실기기 확인 기록"과 테스트에 반영하고, 장비 표의 단계를 갱신합니다.
+결과를 문서의 "실기기 확인 기록"과 테스트에 반영하고, 모델을 `verified: true`로 바꾸고, 장비 표의 단계와 검증 칸을 갱신합니다 ([Verified와 Unverified](#verified와-unverified)).
 
 ## 지금까지 만난 함정
 

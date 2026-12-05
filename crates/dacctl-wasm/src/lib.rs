@@ -47,6 +47,11 @@ export interface ModelInfo {
   id: string;
   vendor: string;
   name: string;
+  /**
+   * Tested on a real device (stage L3). Unverified models (stage L2) were implemented from official
+   * sources only; they work the same.
+   */
+  verified: boolean;
   hidIds: HidId[];
   productNames: string[];
   settings: SettingSpec[];
@@ -158,6 +163,7 @@ struct ModelInfoJs {
     id: &'static str,
     vendor: &'static str,
     name: &'static str,
+    verified: bool,
     hid_ids: Vec<HidIdJs>,
     product_names: &'static [&'static str],
     settings: Vec<SettingSpecJs>,
@@ -300,6 +306,7 @@ fn model_info(model: &DeviceModel) -> ModelInfoJs {
         id: model.id,
         vendor: model.vendor,
         name: model.name,
+        verified: model.verified,
         hid_ids: model.hid_ids.iter().map(|h| HidIdJs { vendor_id: h.vendor_id, product_id: h.product_id }).collect(),
         product_names: model.product_names,
         settings: model
@@ -342,13 +349,13 @@ fn setting_id(key: &str) -> Result<SettingId, JsError> {
 }
 
 fn find_model(id: &str) -> Option<&'static DeviceModel> {
-    core::models().iter().copied().find(|m| m.id == id)
+    core::models().find(|m| m.id == id)
 }
 
 /// Every supported device model.
 #[wasm_bindgen(unchecked_return_type = "ModelInfo[]")]
 pub fn models() -> Result<JsValue, JsError> {
-    to_js(&core::models().iter().map(|m| model_info(m)).collect::<Vec<_>>())
+    to_js(&core::models().map(model_info).collect::<Vec<_>>())
 }
 
 /// Vendor ids for `navigator.hid.requestDevice` filters.

@@ -1,0 +1,50 @@
+name: Device report
+description: Tell us how a model works with dacctl, above all an unverified one, or report a problem with any model.
+title: "Device report: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying dacctl with your device. Unverified models were implemented from the maker's official
+        software but have not been tested on real hardware yet, so every report helps: what works is as useful
+        as what doesn't.
+
+        The most useful part is the **Protocol log**: in dacctl, open "Protocol log" at the bottom of the page,
+        press **Copy** and paste it below. It lists the frames exchanged with the device, with timestamps.
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: The model id (filled in when you come from dacctl's "Report on GitHub" link) or the product name.
+      placeholder: ibasso.dc-tonfa
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version
+      description: As shown under the model name in dacctl, or in the maker's app. Leave empty if you don't know it.
+      placeholder: "1.3.0A"
+  - type: input
+    id: environment
+    attributes:
+      label: OS and browser
+      placeholder: macOS 26.1, Chrome 143
+    validations:
+      required: true
+  - type: textarea
+    id: worked
+    attributes:
+      label: What worked
+      description: Settings that showed the device's real values, and changes that took effect on the device.
+  - type: textarea
+    id: did-not-work
+    attributes:
+      label: What didn't work
+      description: Wrong or missing values, changes without effect, errors, anything unexpected. Say what you did and what happened.
+  - type: textarea
+    id: log
+    attributes:
+      label: Protocol log
+      description: Open "Protocol log" at the bottom of dacctl, press Copy and paste it here.
+      render: text

@@ -1,6 +1,6 @@
-//! NiceHCK devices.
+//! NiceHCK Octave.
 //!
-//! Spec: `docs/protocols/nicehck/octave.md`. The protocol is in [`super::walkplay`].
+//! Spec: `docs/protocols/nicehck/octave.md`. The protocol is in [`crate::devices::walkplay`].
 
 use crate::devices::walkplay::{Profile, Query, WalkplayDriver};
 use crate::driver::Driver;
@@ -8,7 +8,8 @@ use crate::eq::{EqBand, EqPreset, EqSpec, FilterType, Limits};
 use crate::model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec, Unit};
 use crate::transport::HidId;
 
-pub const VENDOR_ID: u16 = 0x3302;
+use super::VENDOR_ID;
+
 pub const PRODUCT_ID_OCTAVE: u16 = 0x39C3;
 
 const fn choice(value: i32, key: &'static str, label: &'static str) -> Choice {
@@ -145,6 +146,7 @@ pub static OCTAVE: DeviceModel = DeviceModel {
     id: "nicehck.octave",
     vendor: "NiceHCK",
     name: "Octave",
+    verified: true,
     hid_ids: &[HidId { vendor_id: VENDOR_ID, product_id: PRODUCT_ID_OCTAVE }],
     product_names: &["Octave"],
     settings: OCTAVE_SETTINGS,

@@ -34,10 +34,24 @@
             <img id="device-image" class="device-image" alt="" hidden />
             <div class="device-title">
               <span id="device-vendor" class="muted"></span>
-              <h1 id="device-name"></h1>
+              <div id="device-name-row" class="device-name-row"><h1 id="device-name"></h1></div>
               <span id="firmware" class="muted"></span>
             </div>
           </header>
+          <div id="unverified" class="callout" role="note" aria-labelledby="unverified-title" hidden>
+            <p id="unverified-title" class="callout-title">Unverified model</p>
+            <p>
+              This model hasn't been tested on a real device yet. If you try it, please report what works and what
+              doesn't.
+            </p>
+            <p class="callout-actions">
+              <a id="report-link" class="link-button" target="_blank" rel="noopener">Report on GitHub</a>
+              <span class="muted">
+                Open <strong>Protocol log</strong> at the bottom of the page, press <strong>Copy</strong> and paste it
+                into the report.
+              </span>
+            </p>
+          </div>
           <div id="settings" class="settings"></div>
         </section>
 

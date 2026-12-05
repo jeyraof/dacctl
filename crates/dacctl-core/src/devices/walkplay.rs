@@ -423,7 +423,7 @@ impl Driver for WalkplayDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::devices::nicehck::OCTAVE;
+    use crate::devices::nicehck::octave::OCTAVE;
 
     fn data(requests: &[Request]) -> Vec<Vec<u8>> {
         requests.iter().map(|r| r.packet.data().to_vec()).collect()

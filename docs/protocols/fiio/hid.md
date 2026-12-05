@@ -159,7 +159,7 @@ BTR25 실기기 응답 (dacctl 로그 2026-12-06, 리포트 `07`. 63바이트 �
 
 ## dacctl 구현
 
-`crates/dacctl-core/src/devices/fiio.rs`. EQ 읽기, EQ 켬/끔, 프리셋 선택, 사용자 프리셋의 밴드·전체 게인 쓰기와 저장을 합니다 (L2 3단계).
+드라이버는 `crates/dacctl-core/src/devices/fiio/hid.rs`, 모델 정의는 같은 폴더의 `<model>.rs`(예: `btr25.rs`)에 있습니다. EQ 읽기, EQ 켬/끔, 프리셋 선택, 사용자 프리셋의 밴드·전체 게인 쓰기와 저장을 합니다 (L2 3단계).
 
 | 항목 | 값 |
 | --- | --- |

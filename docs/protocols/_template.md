@@ -9,7 +9,7 @@
 | 전송 | USB HID / BLE GATT / USB 벤더 전송 |
 | 식별 정보 | VID/PID, product string / BLE 광고 이름, 서비스 UUID |
 | 설정이 장치에 저장됨 | 예 / 아니오 (아니오라면 연결할 때마다 다시 보내야 함) |
-| 단계 | L0 / L1 / L2 / L3 |
+| 단계 | L0 / L1 / L2 (Unverified) / L3 (Verified) |
 
 ## 출처와 검증 상태
 

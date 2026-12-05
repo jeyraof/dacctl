@@ -11,14 +11,14 @@
 
 ## 지원 장비
 
-| 제조사 | 모델 | 전송 | 단계 |
-| --- | --- | --- | --- |
-| iBasso | DC-Tonfa | USB HID | L3 실기기 검증 |
-| iBasso | DC-Elite | USB HID | L3 실기기 검증 |
-| NiceHCK | Octave | USB HID | L3 실기기 검증 |
-| FiiO | BTR25 | USB HID | L3 실기기 검증 |
+iBasso, NiceHCK, FiiO의 USB 장비를 지원합니다. 모델별 단계와 문서는 [장비 목록](docs/protocols/README.md#장비-목록)에 있습니다.
 
-단계: L0 조사 → L1 문서화 → L2 코어 구현 → L3 실기기 검증. 자세한 정의는 [아키텍처](docs/architecture.md#장비-지원-단계)를 보세요.
+- **Verified:** 실제 장비로 읽기와 쓰기를 확인한 모델입니다. 웹앱에서 이름 옆에 확인 표시가 붙습니다.
+- **Unverified:** 제조사 공식 앱을 바탕으로 구현했지만 아직 실제 장비로 확인하지 않은 모델입니다. 똑같이 쓸 수 있고, 사이드바의 "Unverified" 묶음에 있습니다.
+
+Unverified 모델을 써 보셨다면 [장비 보고](https://github.com/jeyraof/dacctl/issues/new?template=device-report.yml)로 알려 주세요.
+무엇이 되고 무엇이 안 됐는지와 함께, 웹앱 아래쪽 **Protocol log**를 열어 **Copy**한 내용을 붙여 주시면 Verified로 올리는 근거가 됩니다.
+Verified 모델의 문제도 같은 양식으로 알려 주세요.
 
 ## 구조
 
@@ -43,7 +43,7 @@ cargo fmt
 cargo check -p dacctl-core --target wasm32-unknown-unknown   # 웹 빌드 가능 여부
 
 cd apps/web && pnpm install
-pnpm dev    # 개발 서버. 장치 없이 보려면 ?demo=tonfa, ?demo=elite, ?demo=octave, ?demo=btr25
+pnpm dev    # 개발 서버. 장치 없이 보려면 ?demo=<모델 id> (예: ?demo=ibasso.dc-tonfa, 줄임 ?demo=tonfa)
 pnpm test
 pnpm build
 ```

@@ -1,10 +1,10 @@
 import "./style.css";
 import init, { Driver, hidVendorIds, identify, type ModelInfo, models, type Update } from "../wasm/dacctl_wasm.js";
 import { type Control, createControl } from "./controls.ts";
-import { createDeviceList, deviceImage } from "./devices.ts";
+import { createDeviceList, deviceImage, verifiedMark } from "./devices.ts";
 import { createEqPanel, EQ_PANEL_SETTINGS, type EqPanel } from "./eq.ts";
 import { type HidLink, WebHidLink } from "./link.ts";
-import { createMock, MOCK_MODEL_IDS, type MockModel } from "./mock.ts";
+import { demoName, findSimulator } from "./mocks/index.ts";
 import { type LogEntry, Session } from "./session.ts";
 
 await init();
@@ -24,7 +24,10 @@ const ui = {
   device: byId("device"),
   deviceImage: byId<HTMLImageElement>("device-image"),
   deviceVendor: byId("device-vendor"),
+  deviceNameRow: byId("device-name-row"),
   deviceName: byId("device-name"),
+  unverified: byId("unverified"),
+  reportLink: byId<HTMLAnchorElement>("report-link"),
   firmware: byId("firmware"),
   settings: byId("settings"),
   eqSlot: byId("eq-slot"),
@@ -64,6 +67,15 @@ function message(error: unknown): string {
 function hex4(n: number): string {
   return `0x${n.toString(16).toUpperCase().padStart(4, "0")}`;
 }
+
+/** A new GitHub issue from the device report form, with the model filled in. */
+function reportUrl(modelId: string): string {
+  const query = new URLSearchParams({ template: "device-report.yml", model: modelId });
+  return `https://github.com/jeyraof/dacctl/issues/new?${query}`;
+}
+
+const heroVerified = verifiedMark(true);
+ui.deviceNameRow.append(heroVerified);
 
 // Protocol log. Kept in sessionStorage so a reload or reconnect does not lose the evidence.
 
@@ -210,6 +222,9 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
   ui.deviceImage.src = image ?? "";
   ui.deviceVendor.textContent = model.vendor;
   ui.deviceName.textContent = model.name;
+  heroVerified.hidden = !model.verified;
+  ui.unverified.hidden = model.verified;
+  ui.reportLink.href = reportUrl(model.id);
   ui.firmware.textContent = "";
   deviceList.setActive(model.id, hid ? "Connected" : "Simulated");
   ui.settings.replaceChildren(
@@ -334,9 +349,9 @@ async function requestDevice(model?: ModelInfo): Promise<void> {
  */
 async function openModel(model: ModelInfo): Promise<void> {
   if (active?.modelId === model.id || connecting) return;
-  const mock = Object.entries(MOCK_MODEL_IDS).find(([, id]) => id === model.id)?.[0];
-  if (active && !active.hid && mock) {
-    location.search = `?demo=${mock}`;
+  const demoValue = demoName(model.id);
+  if (active && !active.hid && demoValue) {
+    location.search = `?demo=${demoValue}`;
     return;
   }
   if (!hasHid) return;
@@ -351,12 +366,18 @@ async function openModel(model: ModelInfo): Promise<void> {
 const deviceList = createDeviceList(models(), (model) => void openModel(model));
 ui.deviceList.replaceChildren(deviceList.root);
 
-const modelNames = new Map(models().map((m) => [m.id, m.name]));
+// The intro offers verified models' simulators only. The others open with `?demo=<model id>`, or from the
+// sidebar while simulating.
+const demos = models().flatMap((m) => {
+  const name = m.verified ? demoName(m.id) : undefined;
+  return name ? [{ name, label: m.name }] : [];
+});
+ui.demoLinks.hidden = demos.length === 0;
 ui.demoLinks.append(
   "No device at hand? Try a simulated ",
-  ...Object.entries(MOCK_MODEL_IDS).flatMap(([mock, id], i, all) => [
+  ...demos.flatMap(({ name, label }, i, all) => [
     i === 0 ? "" : i === all.length - 1 ? " or " : ", ",
-    Object.assign(document.createElement("a"), { href: `?demo=${mock}`, textContent: modelNames.get(id) ?? id }),
+    Object.assign(document.createElement("a"), { href: `?demo=${name}`, textContent: label }),
   ]),
   ".",
 );
@@ -385,9 +406,9 @@ if (hasHid) {
   showNotice("This browser cannot talk to USB HID devices. Open dacctl in Chrome or Edge on a desktop computer.");
 }
 
-if (demo && demo in MOCK_MODEL_IDS) {
-  const mock = demo as MockModel;
-  void start(createMock(mock), MOCK_MODEL_IDS[mock], null);
+const simulator = demo === null ? undefined : findSimulator(demo);
+if (simulator) {
+  void start(simulator.create(), simulator.modelId, null);
 } else if (hasHid) {
   // Reconnect to a device the user already granted access to.
   const picked = pickDevice(await navigator.hid.getDevices());

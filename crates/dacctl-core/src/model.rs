@@ -137,6 +137,9 @@ pub struct DeviceModel {
     pub id: &'static str,
     pub vendor: &'static str,
     pub name: &'static str,
+    /// Tested on a real device (stage L3). `false` for models implemented from official sources only
+    /// (stage L2): they work the same, and the UI asks users to report how they behave.
+    pub verified: bool,
     /// USB HID ids that select this model.
     pub hid_ids: &'static [HidId],
     /// USB product strings that select this model when the PID is unknown (case-insensitive).

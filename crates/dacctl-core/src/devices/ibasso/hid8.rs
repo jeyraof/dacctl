@@ -11,7 +11,8 @@ use crate::driver::{Driver, Error, Update};
 use crate::model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec, Unit};
 use crate::transport::{HidId, Packet, ReplyMatch, Request};
 
-pub const VENDOR_ID: u16 = 0x2FC6;
+use super::VENDOR_ID;
+
 pub const PRODUCT_ID_DC_TONFA: u16 = 0x6011;
 pub const PRODUCT_ID_DC_ELITE: u16 = 0xF0B5;
 
@@ -339,6 +340,7 @@ pub static DC_TONFA: DeviceModel = DeviceModel {
     id: "ibasso.dc-tonfa",
     vendor: "iBasso",
     name: "DC-Tonfa",
+    verified: true,
     hid_ids: &[HidId { vendor_id: VENDOR_ID, product_id: PRODUCT_ID_DC_TONFA }],
     product_names: &["iBasso DC-Tonfa"],
     settings: TONFA_SETTINGS,
@@ -350,6 +352,7 @@ pub static DC_ELITE: DeviceModel = DeviceModel {
     id: "ibasso.dc-elite",
     vendor: "iBasso",
     name: "DC-Elite",
+    verified: true,
     hid_ids: &[HidId { vendor_id: VENDOR_ID, product_id: PRODUCT_ID_DC_ELITE }],
     product_names: &["iBasso DC-Elite"],
     settings: ELITE_SETTINGS,

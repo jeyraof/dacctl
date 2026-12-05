@@ -5,20 +5,43 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 
 ## 장비 목록
 
-| 제조사 | 모델 | 전송 | 문서 | 단계 |
-| --- | --- | --- | --- | --- |
-| iBasso | DC-Tonfa | USB HID | [ibasso/dc-tonfa.md](ibasso/dc-tonfa.md) | L3 실기기 검증 |
-| iBasso | DC-Elite | USB HID | [ibasso/dc-elite.md](ibasso/dc-elite.md) | L3 실기기 검증 (동축 출력 쓰기 미시험) |
-| NiceHCK | Octave | USB HID | [nicehck/octave.md](nicehck/octave.md) | L3 실기기 검증 (디지털 필터, 채널 밸런스, 10밴드 PEQ) |
-| FiiO | BTR25 | USB HID | [fiio/btr25.md](fiio/btr25.md) | L3 실기기 검증 (EQ 켬/끔, 프리셋, 10밴드 PEQ와 필터 종류, 전체 게인) |
+지원 장비 표는 여기 하나만 둡니다. 제조사마다 표가 따로 있어서, 모델을 추가할 때는 그 제조사의 표만 고칩니다.
 
-공통 프로토콜 문서:
+- **단계:** L0 조사 → L1 문서화 → L2 구현 → L3 실기기 검증. 정의는 [아키텍처 문서](../architecture.md#장비-지원-단계)에 있습니다.
+- **검증:** **Verified**는 L3(dacctl로 실제 장비를 읽고 쓰는 것까지 확인, 코어의 `verified: true`), **Unverified**는 L2(공식 자료로 구현했지만 실기기로 확인하지 않음)입니다.
+  웹앱은 Unverified 모델을 사이드바의 "Unverified" 묶음에 두고, 연결하면 보고를 부탁하는 안내를 보여 줍니다.
+  승격 절차는 [새 장비 추가 안내서](../adding-a-device.md#verified와-unverified)에 있습니다.
+
+### iBasso
+
+프로토콜: [iBasso HID8](ibasso/hid8.md). 코어: `crates/dacctl-core/src/devices/ibasso/`.
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| DC-Tonfa | USB HID | [ibasso/dc-tonfa.md](ibasso/dc-tonfa.md) | L3 실기기 검증 | Verified |
+| DC-Elite | USB HID | [ibasso/dc-elite.md](ibasso/dc-elite.md) | L3 실기기 검증 (동축 출력 쓰기 미시험) | Verified |
+
+### NiceHCK
+
+프로토콜: [WalkPlay HID](walkplay/hid.md). 코어: `crates/dacctl-core/src/devices/nicehck/`.
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| Octave | USB HID | [nicehck/octave.md](nicehck/octave.md) | L3 실기기 검증 (디지털 필터, 채널 밸런스, 10밴드 PEQ) | Verified |
+
+### FiiO
+
+프로토콜: [FiiO HID](fiio/hid.md). 코어: `crates/dacctl-core/src/devices/fiio/`.
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| BTR25 | USB HID | [fiio/btr25.md](fiio/btr25.md) | L3 실기기 검증 (EQ 켬/끔, 프리셋, 10밴드 PEQ와 필터 종류, 전체 게인) | Verified |
+
+## 공통 프로토콜 문서
 
 - [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite가 쓰는 8바이트 HID 프로토콜
 - [WalkPlay HID](walkplay/hid.md): NiceHCK Octave 등 여러 브랜드의 DSP 동글이 쓰는 리포트 `0x4B` 프로토콜
 - [FiiO HID](fiio/hid.md): FiiO BTR25 등이 쓰는 리포트 `0x07` 프로토콜 (`AA 0A` / `BB 0B` 프레임, CRC-8)
-
-단계 정의는 [아키텍처 문서](../architecture.md#장비-지원-단계)에 있습니다.
 
 ## 작성 규칙
 

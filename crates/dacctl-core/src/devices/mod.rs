@@ -1,4 +1,5 @@
-//! Device drivers. Protocols shared by several vendors get their own module.
+//! Device drivers, one module per brand. Each brand's `mod.rs` lists its models (`MODELS`), which
+//! the registry collects. Protocols shared by several brands get their own module.
 
 pub mod fiio;
 pub mod ibasso;

@@ -66,13 +66,35 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
 
 | 경로 | 역할 | 상태 |
 | --- | --- | --- |
-| `crates/dacctl-core` | 프로토콜 코어 | **구현됨** (iBasso HID8: DC-Tonfa, DC-Elite. WalkPlay HID: NiceHCK Octave) |
+| `crates/dacctl-core` | 프로토콜 코어 | **구현됨** (제조사별 `devices/<brand>/`, 여러 제조사가 쓰는 프로토콜은 `devices/<protocol>.rs`) |
 | `crates/dacctl-wasm` | `wasm-bindgen` 바인딩. JS에 코어 API 노출 | **구현됨** |
-| `apps/web` | Chrome 웹앱 (WebHID 러너 + UI, PEQ 편집기) | **구현됨** (DC-Tonfa, DC-Elite, NiceHCK Octave, FiiO BTR25 실기기 확인) |
+| `apps/web` | Chrome 웹앱 (WebHID 러너 + UI, PEQ 편집기) | **구현됨** |
 | `crates/dacctl-native` | 데스크톱 러너 (hidapi, btleplug) + 테스트용 CLI | 필요 시 |
 | `crates/dacctl-ffi` | UniFFI 바인딩 (Kotlin/Swift) | 필요 시 |
 | `apps/desktop` | 데스크톱 앱 (Tauri 등) | 필요 시 |
 | `apps/android`, `apps/ios` | 모바일 앱 | 필요 시 |
+
+지원 장비와 모델별 단계는 [장비 목록](protocols/README.md#장비-목록)에만 적습니다.
+
+### 코어의 제조사별 구성
+
+`crates/dacctl-core/src/devices/` 아래에 제조사마다 폴더가 하나 있고, 그 `mod.rs`가 제조사의 모델 목록(`MODELS`)을 내보냅니다.
+`registry.rs`는 제조사 목록을 이어 붙이기만 하므로, 모델을 추가할 때는 그 제조사 폴더만 고칩니다 (제조사를 추가할 때만 `registry.rs`와 `devices/mod.rs`를 고침).
+`hid_vendor_ids()`도 등록된 모델에서 만들어지므로 새 VID가 있는 모델은 자동으로 장치 선택 창의 필터에 들어갑니다.
+
+```
+devices/
+  walkplay.rs          여러 제조사가 쓰는 프로토콜 (드라이버)
+  ibasso/  mod.rs      MODELS, VENDOR_ID
+           hid8.rs     iBasso 전용 프로토콜과 그 모델 (DC-Tonfa, DC-Elite)
+  nicehck/ mod.rs      MODELS, VENDOR_ID
+           octave.rs   모델 정의 (WalkPlay `Profile`)
+  fiio/    mod.rs      MODELS, VENDOR_ID
+           hid.rs      FiiO 전용 프로토콜 (드라이버)
+           btr25.rs    모델 정의
+```
+
+모델마다 `DeviceModel.verified`가 있습니다. 실기기 검증(L3)을 마친 모델만 `true`입니다 ([장비 지원 단계](#장비-지원-단계)).
 
 ## 웹앱 (`apps/web`)
 
@@ -94,12 +116,20 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 - **화면 구성:** 왼쪽 사이드바에 로고와 지원 장비 목록(제조사 이름별, 제품 사진), 오른쪽에 연결한 장치의 설정과 EQ,
   본문 맨 아래에 Protocol log를 여닫는 줄이 있습니다. 열린 장비는 목록 맨 위 "Connected" 묶음으로 올라가고 상태("Reading settings…",
   "Connected", "Simulated")를 보여 주며, 나머지는 제조사별로 흐리게 보입니다.
-  제품 사진은 `src/assets/devices/`에 있고 `src/devices.ts`에서 모델 id와 연결합니다.
+  나머지 중 Verified 모델은 "Supported", Unverified 모델은 "Unverified" 묶음에 있습니다 (빈 묶음은 숨김).
+  Verified 모델은 사이드바와 장치 헤더의 이름 오른쪽에 확인 표시가 있고, 마우스를 올리거나 키보드로 초점을 주면 "Verified" 풍선 도움말이 나옵니다.
+  Unverified 모델을 열면 장치 헤더 아래에 아직 실기기로 확인하지 않았다는 안내와 GitHub 장비 보고 링크(`.github/ISSUE_TEMPLATE/device-report.yml`, 모델 id가 채워짐)가 나옵니다.
+  둘 다 동작은 같습니다 (장치 선택 창 필터, 사이드바에서 열기, 모든 설정).
+- **제품 사진:** `src/assets/devices/<brand>/<model>.webp`가 모델 id `<brand>.<model>`의 사진입니다. `src/devices.ts`가 `import.meta.glob`으로 모두 읽으므로 사진만 넣으면 됩니다.
+  원본 주소는 제조사 폴더의 `README.md`에 적습니다.
 - **장치 선택:** "Connect device"의 `requestDevice` 필터에는 VID만 넣습니다 (공식 웹앱과 같음). 목록에서 장비를 누르면
   이미 허용한 그 모델의 장치를 바로 열고, 없으면 그 모델의 VID·PID로 거른 선택 창을 띄웁니다.
   고른 장치들 중 코어가 식별하는 첫 장치를 열되, 출력 리포트가 있는 인터페이스를 우선합니다.
   한 번 허용한 장치는 페이지를 다시 열거나 다시 꽂으면 자동으로 연결합니다.
-- **시뮬레이터:** `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`로 열면 장치 없이 UI를 볼 수 있습니다 ([`mock.ts`](../apps/web/src/mock.ts)).
+- **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 예전 줄임 이름
+  `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`도 됩니다. 시뮬레이터 중에 사이드바에서 다른 모델을 누르면 그 모델의 시뮬레이터로 바뀝니다.
+  시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`)가 모델 id별로 등록하고,
+  여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`). `index.ts`는 모으기만 합니다. 첫 화면의 시뮬레이터 링크에는 Verified 모델만 나옵니다.
   시뮬레이터는 프로토콜 문서에 적힌 응답(실기기에서 잡은 응답 바이트 포함)대로만 답하므로, 실기기 동작의 근거가 되지 않습니다.
 - **EQ 편집기:** 응답 곡선, 세로 슬라이더(게인과 Q, Q는 로그 눈금) 또는 표 보기, 전체 게인(Global Gain).
   편집은 "Apply to device"를 누를 때만 장치에 씁니다 (EQ 적용은 장치 플래시에 저장되기 때문).
@@ -142,8 +172,10 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 | --- | --- |
 | L0 조사 | 공식 앱/웹앱, 커뮤니티 자료 수집 중 |
 | L1 문서화 | `docs/protocols/<vendor>/`에 프로토콜 문서 작성 |
-| L2 구현 | `dacctl-core`에 드라이버 구현, 공식 앱 프레임 기준 테스트 통과 |
-| L3 실기기 검증 | dacctl 구현으로 실제 장비를 읽고 쓰는 것까지 확인 |
+| L2 구현 | `dacctl-core`에 드라이버 구현, 공식 앱 프레임 기준 테스트 통과. 웹앱에서 **Unverified** (`verified: false`) |
+| L3 실기기 검증 | dacctl 구현으로 실제 장비를 읽고 쓰는 것까지 확인. 웹앱에서 **Verified** (`verified: true`) |
+
+L2에서 L3로 올리는 절차는 [새 장비 추가 안내서](adding-a-device.md#verified와-unverified)에 있습니다.
 
 ## 새 장비 추가 절차
 
@@ -152,9 +184,9 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 1. **조사 (L0).** 공식 웹앱의 JS가 가장 좋은 자료입니다 (제조사 구현). 없으면 Android APK, 커뮤니티 구현은 교차 확인용입니다.
    전송 방식과 장치 식별 정보부터 확정합니다. 분석용 사본은 저장소 밖에 둡니다.
 2. **문서화 (L1).** 공통 프로토콜과 모델 문서로 나눠 쓰고, 모든 사실에 출처와 검증 상태를 적습니다.
-3. **구현 (L2).** 드라이버를 추가하고 `registry.rs`에 등록합니다. 테스트 기대값은 공식 앱 프레임과 실기기 바이트를 그대로 씁니다.
-   웹에는 시뮬레이터(`?demo=<model>`)를 추가합니다.
-4. **검증 (L3).** 사용자와 한 단계씩 진행합니다: 조회 → 되돌리기 쉬운 쓰기 → 저장 확인 → 효과 확인 → 공식 앱과 교차 확인.
+3. **구현 (L2).** 제조사 폴더(`devices/<brand>/`)에 모델을 추가하고 그 `mod.rs`의 `MODELS`에 등록합니다 (`verified: false`).
+   테스트 기대값은 공식 앱 프레임과 실기기 바이트를 그대로 씁니다. 웹에는 제조사 시뮬레이터 모듈(`src/mocks/<brand>.ts`)에 시뮬레이터(`?demo=<모델 id>`)를 추가합니다.
+4. **검증 (L3).** 사용자와 한 단계씩 진행합니다: 조회 → 되돌리기 쉬운 쓰기 → 저장 확인 → 효과 확인 → 공식 앱과 교차 확인. 확인되면 `verified: true`로 바꿉니다.
 
 ## 다음 대상
 
