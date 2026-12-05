@@ -8,6 +8,10 @@ export const SIMULATORS: Simulators = {
   // snowsky-jade-legacy
   // fiio-dsp-cables
   // fiio-desktop-legacy
+  "fiio.k13": { create: () => new MockFiioLink({ ...DESKTOP_LEGACY, presetValues: BYPASS_FIRST_PRESETS }) },
+  "fiio.k13-r2r": { create: () => new MockFiioLink({ ...DESKTOP_LEGACY, presetValues: BYPASS_FIRST_PRESETS }) },
+  "fiio.br15-r2r": { create: () => new MockFiioLink({ ...DESKTOP_LEGACY, presetValues: BYPASS_FIRST_PRESETS }) },
+  "fiio.air-amp": { create: () => new MockFiioLink({ ...DESKTOP_LEGACY, presetValues: AIR_AMP_PRESETS }) },
   // fiio-adapter-hid
 };
 
@@ -226,3 +230,29 @@ function be16(value: number): [number, number] {
   const v = value & 0xffff;
   return [v >> 8, v & 0xff];
 }
+
+// fiio-desktop-legacy
+/**
+ * FiiO K13, K13 R2R, BR15 R2R and AIR AMP as the official app 4.5.2 treats them (its legacy path): unpadded
+ * frames on report 0x07, an EQ switch, 10 bands starting at its flat Q 1.00. How these models reply is not
+ * known. Assumed here: replies in the BTR25 style (sequence `00 00`, CRC `00`), 63-byte input reports, write
+ * echoes (the official legacy path waits for a report after most writes), and the starting state (EQ on,
+ * USER1). Built-in presets load flat bands: their real values are not known.
+ */
+const DESKTOP_LEGACY: FiioSimOptions = {
+  padded: false,
+  replyStyle: "zero",
+  echoWrites: true,
+  hasSwitch: true,
+  eqOn: 1,
+  bands: 10,
+  bandQ: 100,
+  preset: 0xa0,
+  knownPresets: {},
+};
+
+const USER_PRESETS = [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9];
+/** The official preset table of the K13, K13 R2R and BR15 R2R: Bypass, the built-in presets (no 7), USER1–USER10. */
+const BYPASS_FIRST_PRESETS = [0xf0, 0, 1, 2, 3, 4, 5, 6, 8, 9, 10, ...USER_PRESETS];
+/** The official preset table of the AIR AMP: the same with Bypass last. */
+const AIR_AMP_PRESETS = [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, ...USER_PRESETS, 0xf0];

@@ -36,6 +36,10 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | 모델 | 전송 | 문서 | 단계 | 검증 |
 | --- | --- | --- | --- | --- |
 | BTR25 | USB HID | [fiio/btr25.md](fiio/btr25.md) | L3 실기기 검증 (EQ 켬/끔, 프리셋, 10밴드 PEQ와 필터 종류, 전체 게인) | Verified |
+| K13 | USB HID | [fiio/k13.md](fiio/k13.md) | L2 구현 (공식 웹앱 4.5.2 기준: EQ 켬/끔, 프리셋, 10밴드 PEQ, 전체 게인, 저장) | Unverified |
+| K13 R2R | USB HID | [fiio/k13-r2r.md](fiio/k13-r2r.md) | L2 구현 (공식 웹앱 4.5.2 기준: EQ 켬/끔, 프리셋, 10밴드 PEQ, 전체 게인, 저장) | Unverified |
+| BR15 R2R | USB HID | [fiio/br15-r2r.md](fiio/br15-r2r.md) | L2 구현 (공식 웹앱 4.5.2 기준: EQ 켬/끔, 프리셋, 10밴드 PEQ (밴드 패스 없음), 전체 게인, 저장) | Unverified |
+| AIR AMP | USB HID | [fiio/air-amp.md](fiio/air-amp.md) | L2 구현 (공식 웹앱 4.5.2 기준: EQ 켬/끔, 프리셋, 10밴드 PEQ, 전체 게인, 저장) | Unverified |
 
 ## 공통 프로토콜 문서
 
