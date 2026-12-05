@@ -1,0 +1,8 @@
+[package]
+name = "dacctl-core"
+description = "Transport-agnostic (sans-IO) protocol core for dacctl"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
