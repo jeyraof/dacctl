@@ -13,7 +13,8 @@ pub enum SettingId {
     DigitalFilter,
     DsdFilter,
     PcmTrim,
-    DsdCompensation,
+    /// Matches PCM loudness to DSD. `1` lowers PCM to the DSD reference level.
+    PcmDsdVolumeMatch,
     /// Coaxial S/PDIF output.
     CoaxialOutput,
     VolumeKeyControl,
@@ -29,7 +30,7 @@ impl SettingId {
         SettingId::DigitalFilter,
         SettingId::DsdFilter,
         SettingId::PcmTrim,
-        SettingId::DsdCompensation,
+        SettingId::PcmDsdVolumeMatch,
         SettingId::CoaxialOutput,
         SettingId::VolumeKeyControl,
         SettingId::ScreenRotation,
@@ -45,7 +46,7 @@ impl SettingId {
             SettingId::DigitalFilter => "digital_filter",
             SettingId::DsdFilter => "dsd_filter",
             SettingId::PcmTrim => "pcm_trim",
-            SettingId::DsdCompensation => "dsd_compensation",
+            SettingId::PcmDsdVolumeMatch => "pcm_dsd_volume_match",
             SettingId::CoaxialOutput => "coaxial_output",
             SettingId::VolumeKeyControl => "volume_key_control",
             SettingId::ScreenRotation => "screen_rotation",

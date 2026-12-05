@@ -135,7 +135,7 @@ impl Variant {
             (Variant::Elite, DsdFilter) => field(Group::Filter, 1),
             (Variant::Elite, CoaxialOutput) => field(Group::Codec, 0),
             (Variant::Elite, PcmTrim) => field(Group::Codec, 1),
-            (Variant::Elite, DsdCompensation) => field(Group::Codec, 2),
+            (Variant::Elite, PcmDsdVolumeMatch) => field(Group::Codec, 2),
             // Elite codec field 3 ("key control") has no known meaning; it is only preserved.
             _ => return None,
         })
@@ -322,7 +322,7 @@ const ELITE_SETTINGS: &[SettingSpec] = &[
     spec(SettingId::DigitalFilter, "Digital Filter", SettingKind::Choice(ELITE_FILTERS)),
     spec(SettingId::DsdFilter, "DSD Filter", SettingKind::Choice(DSD_FILTERS)),
     spec(SettingId::PcmTrim, "PCM Trim", SettingKind::Choice(PCM_TRIM)),
-    spec(SettingId::DsdCompensation, "DSD Compensation", SettingKind::Toggle),
+    spec(SettingId::PcmDsdVolumeMatch, "PCM/DSD Volume Match", SettingKind::Toggle),
     spec(SettingId::CoaxialOutput, "Coaxial Output", SettingKind::Toggle),
 ];
 
@@ -464,7 +464,7 @@ mod tests {
     fn elite_codec_layout_and_hidden_field() {
         let mut d = DC_ELITE.open();
         let updates = d.handle_input(&[98, 0, 0, 0, 0, 0, 1, 1]);
-        assert_eq!(updates, vec![setting(PcmTrim, 0), setting(DsdCompensation, 1), setting(CoaxialOutput, 0)]);
+        assert_eq!(updates, vec![setting(PcmTrim, 0), setting(PcmDsdVolumeMatch, 1), setting(CoaxialOutput, 0)]);
         // Field 3 (key control) is kept as reported.
         assert_eq!(only(d.set(PcmTrim, 2)), vec![25, 48, 207, 0, 0, 2, 1, 1]);
     }
@@ -560,7 +560,7 @@ mod tests {
         );
         assert_eq!(
             d.handle_input(&[0x62, 0x00, 0xFF, 0, 0, 0, 1, 0]),
-            vec![setting(PcmTrim, 0), setting(DsdCompensation, 1), setting(CoaxialOutput, 0)]
+            vec![setting(PcmTrim, 0), setting(PcmDsdVolumeMatch, 1), setting(CoaxialOutput, 0)]
         );
         // Writes the device accepted.
         assert_eq!(only(d.set(PcmTrim, 2)), vec![0x19, 0x30, 0xCF, 0, 0, 2, 1, 0]);
@@ -570,7 +570,7 @@ mod tests {
         assert_eq!(only(d.set(DsdFilter, 2)), vec![0x11, 0x20, 0xDF, 0, 0, 2, 0, 0]);
         assert_eq!(only(d.set(DsdFilter, 0)), vec![0x11, 0x20, 0xDF, 0, 0, 0, 0, 0]);
         assert_eq!(only(d.set(DigitalFilter, 1)), vec![0x11, 0x20, 0xDF, 0, 1, 0, 0, 0]);
-        assert_eq!(only(d.set(DsdCompensation, 0)), vec![0x19, 0x30, 0xCF, 0, 0, 0, 0, 0]);
+        assert_eq!(only(d.set(PcmDsdVolumeMatch, 0)), vec![0x19, 0x30, 0xCF, 0, 0, 0, 0, 0]);
     }
 
     #[test]

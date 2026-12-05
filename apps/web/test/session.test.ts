@@ -40,7 +40,7 @@ describe("Session", () => {
     expect(await session.init()).toBe(0);
     expect(sent()).toEqual(["58 F1 0E 00 00 00 00 00", "59 21 DE 00 00 00 00 00", "62 31 CE 00 00 00 00 00"]);
     expect(session.driver.value("dsd_filter")).toBe(1);
-    expect(session.driver.value("dsd_compensation")).toBe(1);
+    expect(session.driver.value("pcm_dsd_volume_match")).toBe(1);
   });
 
   it("writes a group with the other fields preserved", async () => {

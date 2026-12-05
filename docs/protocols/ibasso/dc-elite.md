@@ -10,13 +10,26 @@
 | VID / PID | `0x2FC6` / `0xF0B5` |
 | USB product string | `iBasso DC-Elite` |
 | 설정이 장치에 저장됨 | 예 (실기기 확인: USB를 뽑았다 꽂은 뒤에도 유지) |
-| 검증 상태 | **L3 실기기 확인** (2026-12-06, dacctl 웹앱): 초기 조회 전부 응답, 디지털 필터·DSD 필터·PCM Trim·Codec F2 쓰기와 저장, PCM Trim 청감. 동축 출력 쓰기는 미시험. Codec F2의 의미는 확인 중 |
+| 검증 상태 | **L3 실기기 확인** (2026-12-06, dacctl 웹앱): 초기 조회 전부 응답, 디지털 필터·DSD 필터·PCM Trim·Codec F2 쓰기와 저장, PCM Trim·Codec F2 청감. 동축 출력 쓰기는 미시험. PCM Trim -3 dB는 장치가 유지하지 않음 |
 
 ## 없는 기능
 
 - **볼륨, 게인, 밸런스는 소프트웨어로 제어할 수 없습니다.** 볼륨은 물리 스텝 어테뉴에이터로 조절합니다.
   공식 웹앱도 이 세 항목의 설정 함수를 비워 두었습니다.
 - Volume 그룹(`0x10`)과 Screen 그룹(`0x40`)은 사용하지 않습니다.
+
+## 앱별 메뉴 이름
+
+같은 필드를 앱마다 다르게 부릅니다. 출처: 공식 웹앱 번들(2026-12-06), 공식 Android 앱 화면(사용자 제공 스크린샷, 2026-12-06).
+
+| 필드 | 공식 웹앱 | 공식 Android 앱 | dacctl |
+| --- | --- | --- | --- |
+| Filter F0 | Digital Filter | Digital Filter (D1 / D2, Sharp Roll-Off) | Digital Filter |
+| Filter F1 | DSD Filter | DSD Filter | DSD Filter |
+| Codec F0 | Coax Output | Coax | Coaxial Output |
+| Codec F1 | PCM Trim | PCM Volume Reduction | PCM Trim |
+| Codec F2 | DSD Compensation | **PCM DSD Volume Match** | PCM/DSD Volume Match |
+| Codec F3 | 표시 안 함 | 표시 안 함 | 노출 안 함 (보존) |
 
 ## 설정 필드
 
@@ -36,7 +49,7 @@ Tonfa와 그룹 코드는 같지만 **필드 의미가 완전히 다릅니다.**
 | --- | --- | --- |
 | F0 | S/PDIF (동축) 출력 | `0` 끔, `1` 켬 |
 | F1 | PCM Trim (PCM 디지털 볼륨 감쇄) | `0` 0 dB, `1` -1 dB, `2` -2 dB. 공식 웹앱은 `3` -3 dB도 보내지만 장치가 유지하지 않음 (아래 참고) |
-| F2 | DSD Compensation | `0` 끔, `1` 켬 (아래 미해결 항목 참고) |
+| F2 | PCM/DSD 음량 맞춤 | `0` 끔, `1` 켬. 켬이면 PCM 음량이 낮아짐 (아래 참고) |
 | F3 | Key Control | 공식 웹앱은 화면에 표시하지 않고 조회한 값을 보존만 함. 의미 미확인 |
 
 ## 초기화 순서
@@ -56,7 +69,7 @@ Tonfa와 그룹 코드는 같지만 **필드 의미가 완전히 다릅니다.**
 설정 전송: 11 20 DF 00 01 01 00 00
 ```
 
-현재 Codec 값이 `S/PDIF 끔, Trim 0 dB, DSD Comp 켬, Key 0`일 때 PCM Trim만 -2 dB로 바꾸는 경우:
+현재 Codec 값이 `S/PDIF 끔, Trim 0 dB, Volume Match 켬, Key 0`일 때 PCM Trim만 -2 dB로 바꾸는 경우:
 
 ```
 조회 응답: 62 xx xx xx 00 00 01 00
@@ -67,8 +80,11 @@ Tonfa와 그룹 코드는 같지만 **필드 의미가 완전히 다릅니다.**
 
 2026-12-06, dacctl 웹앱. 펌웨어 `16.152.73`.
 
+- 공식 Android 앱은 같은 장치의 버전을 `1.98.73`으로 표시했습니다. FPGA 버전 응답의 바이트는 `10 98 73`입니다.
+  뒤 두 자리는 바이트를 16진수로 읽은 값과 같지만, 첫 자리 규칙은 미확인입니다. dacctl은 공식 웹앱 형식을 따릅니다.
+
 - 조회 응답은 모두 `byte1..3 = 00 FF 00`이었습니다 ([HID8 공통 문서](hid8.md#조회-응답)).
-  예: `59 00 FF 00 00 00 00 00` (Sharp, DSD Low), `62 00 FF 00 00 00 01 00` (S/PDIF 끔, Trim 0 dB, DSD Comp 켬, Key 0).
+  예: `59 00 FF 00 00 00 00 00` (Sharp, DSD Low), `62 00 FF 00 00 00 01 00` (S/PDIF 끔, Trim 0 dB, Volume Match 켬, Key 0).
 - 아래 쓰기에 장치가 `byte1..2 = 00 FF`인 에코로 답했습니다. 에코의 `byte4..7`은 보낸 값과 같았습니다.
 
 | 설정 | 보낸 프레임 → 에코 |
@@ -76,7 +92,7 @@ Tonfa와 그룹 코드는 같지만 **필드 의미가 완전히 다릅니다.**
 | PCM Trim | `19 30 CF 00 00 02 01 00` → `19 00 FF 00 00 02 01 00` (-2 dB) |
 | DSD 필터 | `11 20 DF 00 00 02 00 00` → `11 00 FF 00 00 02 00 00` (DSD High) |
 | 디지털 필터 | `11 20 DF 00 01 00 00 00` → `11 00 FF 00 01 00 00 00` (Slow) |
-| DSD Compensation | `19 30 CF 00 00 00 00 00` → `19 00 FF 00 00 00 00 00` (끔) |
+| PCM/DSD Volume Match | `19 30 CF 00 00 00 00 00` → `19 00 FF 00 00 00 00 00` (끔) |
 
 - **저장 확인 (통과).** 네 설정을 바꾸고 USB를 뽑았다 다시 꽂은 뒤 조회했을 때 바꾼 값이 그대로 나왔습니다.
 
@@ -84,15 +100,15 @@ Tonfa와 그룹 코드는 같지만 **필드 의미가 완전히 다릅니다.**
   쓰기: 11 20 DF 00 01 00 00 00   Digital Filter → Slow
         11 20 DF 00 01 02 00 00   DSD Filter → High
         19 30 CF 00 00 02 01 00   PCM Trim → -2 dB
-        19 30 CF 00 00 02 00 00   DSD Compensation → 끔
+        19 30 CF 00 00 02 00 00   PCM/DSD Volume Match → 끔
   재연결 뒤 조회 응답:
         59 00 FF 00 01 02 00 00   Slow, DSD High
-        62 00 FF 00 00 02 00 00   동축 끔, -2 dB, DSD Comp 끔, Key 0
+        62 00 FF 00 00 02 00 00   동축 끔, -2 dB, Volume Match 끔, Key 0
   ```
 
 - **청감 확인.** Spotify(PCM) 재생 중 확인했습니다 (사용자 청감).
   - PCM Trim: 0 dB와 -2·-3 dB를 오갈 때 음량이 아주 약간 달라졌습니다. -3 dB가 실제로 적용됐는지는 아래 참고.
-  - Codec F2 ("DSD Compensation"): PCM 재생 중인데도 음량이 달라졌습니다. 켬일 때 더 작고, 차이는 PCM Trim을 바꿀 때보다 큽니다. 아래 미해결 항목 참고.
+  - Codec F2 (PCM/DSD Volume Match): PCM 재생 중 켬일 때 더 작았고, 차이는 PCM Trim을 바꿀 때보다 컸습니다. 아래 "Codec F2: PCM/DSD 음량 맞춤" 참고.
 - **PCM Trim `3`(-3 dB)은 유지되지 않습니다.**
   - 장치는 `19 30 CF 00 00 03 01 00`에 `19 00 FF 00 00 03 01 00`으로 에코합니다.
   - 그런데 이어서 조회하면 쓰기 **이전 값**이 나옵니다. 값이 `0`이었을 때는 `00`, `1`이었을 때는 `01`이었습니다.
@@ -116,20 +132,22 @@ Tonfa와 그룹 코드는 같지만 **필드 의미가 완전히 다릅니다.**
 
   - dacctl은 `3`을 선택지에서 뺐습니다. 쓰는 순간 소리에만 적용되고 저장되지 않는 것인지, 아예 무시되는 것인지는 미확인입니다.
 
+## Codec F2: PCM/DSD 음량 맞춤
+
+- 이름: 공식 웹앱은 "DSD Compensation"(중국어 "DSD 补偿", 일본어 "DSD補正"), 공식 Android 앱은 "PCM DSD Volume Match"입니다.
+  커뮤니티 구현은 "Output"(끔/켬)으로 표시합니다. 같은 구현의 "Normal/Turbo"는 DC03 Pro, DC04 Pro, DC08 계열 것이고 Elite와는 무관합니다.
+- 실기기 청감 (2026-12-06, Spotify PCM 재생, 반복 확인):
+  - **`1`(켬)일 때 `0`(끔)보다 음량이 작습니다.**
+  - 매번 같았습니다.
+  - 차이는 PCM Trim을 바꿀 때보다 크게 느껴졌습니다.
+- 이 장치의 초기 상태는 `1`이었습니다.
+- 정리: 켜면 PCM을 DSD 기준 레벨에 맞춰 낮추는 기능입니다. Android 앱 이름과 청감 결과가 일치합니다.
+  - 낮추는 양은 미확인입니다. DSD 기준 레벨이 보통 PCM보다 약 6 dB 낮으므로 그 정도일 것으로 추정합니다.
+- dacctl 표시 이름은 동작을 더 잘 설명하는 Android 앱 쪽("PCM/DSD Volume Match")을 따릅니다. 설정 id는 `pcm_dsd_volume_match`입니다.
+- **끄면 PCM 음량이 눈에 띄게 커지므로**, 끄기 전에 볼륨을 낮춥니다.
+
 ## 미해결 항목
 
-- **Codec F2의 의미.** 공식 웹앱은 "DSD Compensation"(켬/끔)으로 표시합니다 (중국어 "DSD 补偿", 일본어 "DSD補正". 설명 문구는 없음).
-  Android 앱 2.1.9를 분석한 커뮤니티 구현은 같은 자리를 "Output"(끔/켬)으로 표시합니다.
-  (같은 구현의 "Normal/Turbo" 출력 선택지는 DC03 Pro, DC04 Pro, DC08 계열 것이고 Elite와는 무관합니다.)
-  - 실기기 청감 (2026-12-06, Spotify PCM 재생, 반복 확인):
-    - **`1`(켬)일 때 `0`(끔)보다 음량이 작습니다.**
-    - 매번 같았습니다.
-    - 차이는 PCM Trim을 바꿀 때보다 크게 느껴졌습니다.
-  - 이 장치의 초기 상태는 `1`이었습니다.
-  - 해석 (추정): DSD 신호의 기준 레벨은 보통 PCM보다 약 6 dB 낮습니다.
-    켬일 때 PCM을 그만큼 낮춰 DSD와 PCM의 음량을 맞추는 보정으로 보면 이름과 관찰이 모두 맞습니다.
-    확인하려면 DSD 재생 중에 바꿔 봅니다. 이 해석이 맞다면 DSD 음량은 거의 변하지 않아야 합니다.
-  - dacctl은 공식 이름 "DSD Compensation"을 유지합니다. **끄면 PCM 음량이 눈에 띄게 커지므로** 끄기 전에 볼륨을 낮춥니다.
 - **PCM Trim -3 dB (`3`).** 장치가 이 값을 유지하지 않는 것은 공식 웹앱, 공식 Android 앱, dacctl 모두에서 확인했습니다 (펌웨어 `16.152.73`). 쓰는 순간 소리에 잠시라도 적용되는지, 펌웨어 버그인지 의도된 동작인지는 미확인입니다.
 - **Codec F3 (Key Control)의 의미.** Elite에는 볼륨 키가 없는데 이 필드가 무엇을 하는지는 알 수 없습니다. 노출하지 않고 보존만 합니다.
 - 공식 웹앱은 Codec 그룹 자발 보고(`00 32 …`)를 Tonfa 배치(S/PDIF, 밸런스, 게인)로 잘못 해석합니다. Elite가 이 보고를 실제로 보내는지는 미확인입니다.
