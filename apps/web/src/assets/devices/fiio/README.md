@@ -5,6 +5,16 @@
 | 파일 | 모델 | 원본 |
 |---|---|---|
 | `btr25.webp` | FiiO BTR25 | https://ae-pic-a1.aliexpress-media.com/kf/S21a415ef411e4d67826efd8d35551a0eA.png (아래 바닥 반사는 잘라 냄) |
+| `ka17.webp` | FiiO KA17 | https://fiiocontrol.fiio.com/static/png/FIIO%20KA17-DuO-_yWa.png (FiiO Control 공식 웹앱 4.5.2의 제품 사진. 원본 222×151px, 배경이 원래 투명. 작아서 확대함) |
+| `ka15.webp` | FiiO KA15 | https://fiiocontrol.fiio.com/static/png/FIIO%20KA15-BwvFqeOd.png (같음) |
+| `btr13.webp` | FiiO BTR13 | https://fiiocontrol.fiio.com/static/png/FIIO%20BTR13-m-Zvg9NZ.png (같음) |
+| `btr17.webp` | FiiO BTR17 | https://fiiocontrol.fiio.com/static/png/FIIO%20BTR17-DVGn1GBS.png (같음) |
+| `snowsky-melody.webp` | SNOWSKY Melody | https://fiiocontrol.fiio.com/static/png/SNOWSKY%20Melody-B9QP4u8e.png (공식 FiiO Control 웹앱의 제품 사진, 222×151, 배경 투명. 2026-12-06 받음) |
+| `snowsky-tiny-a.webp` | SNOWSKY TINY A | https://fiiocontrol.fiio.com/static/png/SNOWSKY%20TINY%20A-CSkvTAUF.png (공식 웹앱, 222×151) |
+| `snowsky-tiny-b.webp` | SNOWSKY TINY B | https://fiiocontrol.fiio.com/static/png/SNOWSKY%20TINY%20B-vUL9bNlV.png (공식 웹앱, 227×151) |
+| `snowsky-retro-nano.webp` | SNOWSKY RETRO NANO | https://fiiocontrol.fiio.com/static/png/RETRO%20NANO-Bf3pBk3N.png (공식 웹앱, 222×151) |
+| `jadeaudio-jiezi.webp` | JadeAudio JIEZI | https://fiiocontrol.fiio.com/static/png/JadeAudio%20JIEZI-CahtdnZ3.png (공식 웹앱, 222×151) |
+| `jadeaudio-ja11.webp` | JadeAudio JA11 | https://fiiocontrol.fiio.com/static/png/JadeAudio%20JA11-C3k6OMYt.png (공식 웹앱, 222×151) |
 | `fx17.webp` | FiiO FX17 | https://fiiocontrol.fiio.com/static/png/FIIO%20FX17-BVV8R9GO.png (공식 FiiO Control 웹앱의 제품 사진, 222×151 투명 PNG) |
 | `fp3.webp` | FiiO FP3 | https://fiiocontrol.fiio.com/static/png/FIIO%20FP3-BmjtT8W9.png (같은 웹앱, 222×151 투명 PNG) |
 | `ls-tc2.webp` | FiiO LS-TC2 | https://fiiocontrol.fiio.com/static/png/FIIO%20LS-TC2-CazcYFjI.png (같은 웹앱, 222×151 투명 PNG) |

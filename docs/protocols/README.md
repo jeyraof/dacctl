@@ -36,6 +36,16 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | 모델 | 전송 | 문서 | 단계 | 검증 |
 | --- | --- | --- | --- | --- |
 | BTR25 | USB HID | [fiio/btr25.md](fiio/btr25.md) | L3 실기기 검증 (EQ 켬/끔, 프리셋, 10밴드 PEQ와 필터 종류, 전체 게인) | Verified |
+| KA17 | USB HID | [fiio/ka17.md](fiio/ka17.md) | L2 구현 (프리셋, 10밴드 PEQ, 전체 게인, 장치에 저장. 공식 웹앱 4.5.2 기준) | Unverified |
+| KA15 | USB HID | [fiio/ka15.md](fiio/ka15.md) | L2 구현 (프리셋, 10밴드 PEQ, 전체 게인, 장치에 저장. 공식 웹앱 4.5.2 기준) | Unverified |
+| BTR13 | USB HID | [fiio/btr13.md](fiio/btr13.md) | L2 구현 (프리셋, 10밴드 PEQ 피킹만, 전체 게인, 장치에 저장. 공식 웹앱 4.5.2 기준) | Unverified |
+| BTR17 | USB HID | [fiio/btr17.md](fiio/btr17.md) | L2 구현 (프리셋, 10밴드 PEQ, 전체 게인, 장치에 저장. 공식 웹앱 4.5.2 기준) | Unverified |
+| SNOWSKY Melody | USB HID | [fiio/snowsky-melody.md](fiio/snowsky-melody.md) | L2 구현 (공식 웹앱 4.5.2 기준: 프리셋, 10밴드 PEQ, 전체 게인, 저장) | Unverified |
+| SNOWSKY TINY A | USB HID | [fiio/snowsky-tiny-a.md](fiio/snowsky-tiny-a.md) | L2 구현 (공식 웹앱 4.5.2 기준: 프리셋, 10밴드 PEQ, 전체 게인, 저장) | Unverified |
+| SNOWSKY TINY B | USB HID | [fiio/snowsky-tiny-b.md](fiio/snowsky-tiny-b.md) | L2 구현 (공식 웹앱 4.5.2 기준: 프리셋, 10밴드 PEQ, 전체 게인, 저장) | Unverified |
+| SNOWSKY RETRO NANO | USB HID | [fiio/snowsky-retro-nano.md](fiio/snowsky-retro-nano.md) | L2 구현 (공식 웹앱 4.5.2 기준: 프리셋, PEQ (10밴드 추정), 전체 게인, 저장) | Unverified |
+| JadeAudio JIEZI | USB HID | [fiio/jadeaudio-jiezi.md](fiio/jadeaudio-jiezi.md) | L2 구현 (공식 웹앱 4.5.2 기준: 프리셋, 10밴드 PEQ, 전체 게인, 저장) | Unverified |
+| JadeAudio JA11 | USB HID | [fiio/jadeaudio-ja11.md](fiio/jadeaudio-ja11.md) | L2 구현 (공식 웹앱 4.5.2 기준: 프리셋, 5밴드 PEQ, 전체 게인, 저장) | Unverified |
 | FX17 | USB HID | [fiio/fx17.md](fiio/fx17.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ와 피킹·셸프 필터, 전체 게인) | Unverified |
 | FP3 | USB HID | [fiio/fp3.md](fiio/fp3.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ, 전체 게인) | Unverified |
 | LS-TC2 | USB HID | [fiio/ls-tc2.md](fiio/ls-tc2.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ, 전체 게인) | Unverified |
