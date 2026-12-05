@@ -21,6 +21,7 @@
 - 새로 알게 된 사실은 바로 프로토콜 문서(출처·날짜·검증 상태)와 테스트(실기기 바이트 그대로)에 반영한다. 틀렸던 설명은 고친다.
 - 웹 UI를 바꾸면 시뮬레이터(`?demo=<model>`)를 헤드리스 Chrome으로 열어 확인한다.
 - git: 기능 브랜치에서 작업하고, 커밋·병합·푸시는 사용자가 동의했을 때 한다. 원격은 GitHub `origin`.
+  `main`에 푸시하면 웹앱이 https://dac.leejaeyoung.org 에 배포된다 (`.github/workflows/pages.yml`).
 
 ## 장비 안전 수칙
 

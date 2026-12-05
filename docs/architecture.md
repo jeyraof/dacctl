@@ -109,6 +109,9 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   실기기 검증(L3) 기록에 씁니다.
   로그는 탭의 `sessionStorage`에 저장되므로 새로고침하거나 다시 연결해도 남습니다 (최근 1000줄).
 - **다시 읽기와 연결 끊기:** 사이드바의 연결된 장비 오른쪽에 아이콘으로 있습니다. 새로고침 아이콘("Re-read settings")은 연결을 유지한 채 초기 조회를 다시 보냅니다. 쓰기 뒤 장치 값을 확인할 때 씁니다.
+- **배포:** `main`에 푸시하면 `.github/workflows/pages.yml`이 `cargo test`, 웹 테스트, 빌드를 거쳐 `dist/`를 GitHub Pages에 올립니다.
+  주소는 https://dac.leejaeyoung.org 입니다 (저장소 Pages 설정의 사용자 도메인, DNS는 Cloudflare의 CNAME `dac` → `jeyraof.github.io`).
+  WebHID는 HTTPS에서만 동작하므로 Pages의 "Enforce HTTPS"를 켜 둡니다. 워크플로의 `wasm-bindgen` CLI 버전은 `Cargo.lock`에서 읽습니다.
 
 ## 전송 방식별 플랫폼 지원
 

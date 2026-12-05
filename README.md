@@ -7,6 +7,8 @@
 - **공통 프로토콜 코어**: 장비 프로토콜은 Rust 크레이트 `dacctl-core` 하나에 구현하고,
   웹(WASM), 데스크톱, 모바일 앱이 모두 이를 가져다 씁니다.
 
+웹앱: **https://dac.leejaeyoung.org** (PC의 Chrome 또는 Edge에서 장비를 USB로 연결해 쓰세요)
+
 ## 지원 장비
 
 | 제조사 | 모델 | 전송 | 단계 |
@@ -48,6 +50,9 @@ pnpm build
 
 웹앱 빌드에는 `wasm32-unknown-unknown` 타깃과 버전이 맞는 `wasm-bindgen` CLI가 필요합니다.
 자세한 내용은 [아키텍처 문서](docs/architecture.md#웹앱-appsweb)를 보세요.
+
+`main`에 푸시하면 GitHub Actions([`.github/workflows/pages.yml`](.github/workflows/pages.yml))가 테스트하고 빌드해서
+GitHub Pages(https://dac.leejaeyoung.org)에 배포합니다.
 
 ## 주의
 
