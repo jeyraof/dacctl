@@ -344,19 +344,20 @@ impl Driver for WalkplayDriver {
     fn eq(&self) -> Option<Eq> {
         self.eq_spec()?;
         let bands = self.eq_bands.iter().map(|b| b.map(RawBand::band)).collect::<Option<Vec<_>>>()?;
-        Some(Eq { preamp_db: f64::from(self.preamp?) / 256.0, bands })
+        Some(Eq { preamp_db: f64::from(self.preamp?) / 256.0, bands, preset: self.preset })
     }
 
     /// Writes every band, then commits them the way the official tool does: `EQ_DONE`,
     /// `SET_EQ_TO_FLASH`, the global gain, `DAC_DONE`. This writes the device's flash every time.
     ///
-    /// An EQ equal to an official preset is stored with that preset's number, anything else with
-    /// [`CUSTOM_PRESET`], so the official app labels it correctly.
+    /// The preset number written is `eq.preset` when given, as the official tool keeps the selected
+    /// preset's number even after edits. Without one, an EQ equal to an official preset gets that
+    /// preset's number and anything else [`CUSTOM_PRESET`].
     fn set_eq(&mut self, eq: &Eq) -> Result<Vec<Request>, Error> {
         let spec = self.eq_spec().ok_or(Error::NoEq)?;
         spec.validate(eq).map_err(Error::InvalidEq)?;
         self.preset.ok_or(Error::EqNotReady)?;
-        let preset = spec.matching_preset(eq).map_or(CUSTOM_PRESET, |p| p.device_index);
+        let preset = eq.preset.unwrap_or_else(|| spec.matching_preset(eq).map_or(CUSTOM_PRESET, |p| p.device_index));
         let preamp = js_round(eq.preamp_db) as i32;
 
         let mut requests = Vec::new();
@@ -562,7 +563,8 @@ mod tests {
         }
         assert!(d.handle_input(REPORT_ID, &report(&hex(REAL_BANDS[9]))).is_empty());
         assert_eq!(d.handle_input(REPORT_ID, &report(&hex("80 03 02 00 00"))), vec![Update::Eq]);
-        assert_eq!(d.eq(), Some(OCTAVE.eq.unwrap().default_eq()));
+        // The flat setting, stored as preset 1 ("Balanced").
+        assert_eq!(d.eq(), Some(Eq { preset: Some(1), ..OCTAVE.eq.unwrap().default_eq() }));
     }
 
     #[test]
@@ -660,8 +662,8 @@ mod tests {
         let requests = d.set_eq(&eq).unwrap();
         assert_eq!(requests.len(), 14);
         assert!(requests.iter().all(|r| r.reply.is_none() && r.settle_ms == 20));
-        // Not an official preset: stored as a custom one (32).
-        assert_eq!(requests[4].packet.data()[31..36], [0x80, 0x02, 0x02, 0xFD, 0x20]);
+        // An edited "Balanced" keeps its preset number (1), as in the official tool.
+        assert_eq!(requests[4].packet.data()[31..36], [0x80, 0x02, 0x02, 0xFD, 0x01]);
         assert_eq!(
             data(&requests[10..]),
             vec![
@@ -673,6 +675,21 @@ mod tests {
         );
         assert_eq!(d.eq().unwrap().preamp_db, -3.0);
         assert_eq!(d.eq().unwrap().bands[4].gain_db, 2.5);
+    }
+
+    #[test]
+    fn eq_preset_number_is_written_as_given_or_chosen() {
+        let spec = OCTAVE.eq.unwrap();
+        let preset_byte = |d: &mut Box<dyn Driver>, eq: &Eq| d.set_eq(eq).unwrap()[0].packet.data()[35];
+        let mut d = octave_with_real_eq();
+        // A user preset's number.
+        assert_eq!(preset_byte(&mut d, &Eq { preset: Some(33), ..spec.default_eq() }), 33);
+        assert_eq!(d.eq().unwrap().preset, Some(33));
+        // No number: the official preset with the same values, or a custom one.
+        assert_eq!(preset_byte(&mut d, &spec.presets[2].eq().clone_without_preset()), 3);
+        let mut custom = spec.default_eq();
+        custom.bands[0].gain_db = 1.0;
+        assert_eq!(preset_byte(&mut d, &custom), 32);
     }
 
     #[test]
@@ -697,7 +714,7 @@ mod tests {
             Error::InvalidEq("band 10: filter is too strong for the device (lower the gain or raise the Q)".into())
         );
         // A rejected write leaves the known state alone.
-        assert_eq!(d.eq(), Some(flat));
+        assert_eq!(d.eq(), Some(Eq { preset: Some(1), ..flat }));
     }
 
     #[test]

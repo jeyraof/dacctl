@@ -17,6 +17,21 @@ pub struct EqBand {
 pub struct Eq {
     pub preamp_db: f64,
     pub bands: Vec<EqBand>,
+    /// Preset number stored with the EQ, for devices that keep one, so apps can tell which preset is
+    /// selected. Read from the device; on write, `None` lets the driver choose.
+    pub preset: Option<u8>,
+}
+
+impl Eq {
+    /// The same values with no preset number.
+    pub fn clone_without_preset(&self) -> Eq {
+        Eq { preset: None, ..self.clone() }
+    }
+
+    /// Same preamp and bands, ignoring the preset number.
+    pub fn same_values(&self, other: &Eq) -> bool {
+        self.preamp_db == other.preamp_db && self.bands == other.bands
+    }
 }
 
 /// Allowed values and the device's resolution.
@@ -49,7 +64,7 @@ pub struct EqPreset {
 
 impl EqPreset {
     pub fn eq(&self) -> Eq {
-        Eq { preamp_db: self.preamp_db, bands: self.bands.to_vec() }
+        Eq { preamp_db: self.preamp_db, bands: self.bands.to_vec(), preset: Some(self.device_index) }
     }
 }
 
@@ -97,6 +112,7 @@ impl EqSpec {
     pub fn quantize(&self, eq: &Eq) -> Eq {
         let snap = |v: f64, l: Limits| if l.step > 0.0 { (v / l.step).round() * l.step } else { v };
         Eq {
+            preset: eq.preset,
             preamp_db: snap(eq.preamp_db, self.preamp_db),
             bands: eq
                 .bands
@@ -111,13 +127,19 @@ impl EqSpec {
     }
 
     pub fn default_eq(&self) -> Eq {
-        Eq { preamp_db: 0.0, bands: self.default_bands.to_vec() }
+        Eq { preamp_db: 0.0, bands: self.default_bands.to_vec(), preset: None }
     }
 
     /// The official preset whose values equal `eq` after rounding to the device's resolution.
+    /// The preset number is not compared.
     pub fn matching_preset(&self, eq: &Eq) -> Option<&'static EqPreset> {
         let eq = self.quantize(eq);
-        self.presets.iter().find(|p| self.quantize(&p.eq()) == eq)
+        self.presets.iter().find(|p| self.quantize(&p.eq()).same_values(&eq))
+    }
+
+    /// The official preset stored under `number`.
+    pub fn preset_by_number(&self, number: u8) -> Option<&'static EqPreset> {
+        self.presets.iter().find(|p| p.device_index == number)
     }
 }
 
@@ -185,7 +207,7 @@ mod tests {
         let f = Biquad::peaking(&band(20.0, 0.75, 0.0), FS);
         assert_eq!(f.b[0], 1.0);
         assert!((f.b[1] - f.a[1]).abs() < 1e-15 && (f.b[2] - f.a[2]).abs() < 1e-15);
-        let eq = Eq { preamp_db: -3.0, bands: vec![band(100.0, 1.0, 0.0)] };
+        let eq = Eq { preamp_db: -3.0, bands: vec![band(100.0, 1.0, 0.0)], preset: None };
         assert!(response_db(&eq, FS, &[50.0, 5000.0]).iter().all(|db| (db + 3.0).abs() < 1e-9));
     }
 
@@ -201,7 +223,7 @@ mod tests {
             default_bands: &[],
             presets: &[],
         };
-        let ok = Eq { preamp_db: 0.0, bands: vec![band(100.0, 1.0, 0.0), band(1000.0, 1.0, 3.0)] };
+        let ok = Eq { preamp_db: 0.0, bands: vec![band(100.0, 1.0, 0.0), band(1000.0, 1.0, 3.0)], preset: None };
         assert_eq!(spec.validate(&ok), Ok(()));
         let mut bad = ok.clone();
         bad.bands[1].gain_db = 13.0;
@@ -209,9 +231,10 @@ mod tests {
         bad.bands[1].gain_db = f64::NAN;
         assert!(spec.validate(&bad).is_err());
         assert!(spec.validate(&Eq { preamp_db: 1.0, ..ok.clone() }).is_err());
-        assert!(spec.validate(&Eq { preamp_db: 0.0, bands: vec![] }).is_err());
+        assert!(spec.validate(&Eq { preamp_db: 0.0, bands: vec![], preset: None }).is_err());
 
-        let q = spec.quantize(&Eq { preamp_db: -2.4, bands: vec![band(99.6, 0.7501, 1.0001)] });
+        let q = spec.quantize(&Eq { preamp_db: -2.4, bands: vec![band(99.6, 0.7501, 1.0001)], preset: Some(3) });
+        assert_eq!(q.preset, Some(3));
         assert_eq!(q.preamp_db, -2.0);
         assert_eq!(q.bands[0], band(100.0, 192.0 / 256.0, 1.0));
     }

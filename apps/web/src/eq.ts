@@ -41,10 +41,10 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,
 }
 
 function clone(eq: Eq): Eq {
-  return { preampDb: eq.preampDb, bands: eq.bands.map((b) => ({ ...b })) };
+  return { preampDb: eq.preampDb, bands: eq.bands.map((b) => ({ ...b })), preset: eq.preset };
 }
 
-/** Equal at the device's resolution (half a step of 1/256 for Q and gain). */
+/** Same values at the device's resolution (half a step of 1/256 for Q and gain), ignoring the preset number. */
 function sameEq(a: Eq, b: Eq): boolean {
   const near = (x: number, y: number, tolerance: number) => Math.abs(x - y) <= tolerance;
   return (
@@ -94,14 +94,16 @@ export function createEqPanel(spec: EqSpec, modelId: string, actions: EqActions)
   const freqs = Float64Array.from({ length: CURVE_POINTS }, (_, i) => fMin * (fMax / fMin) ** (i / (CURVE_POINTS - 1)));
   const qToSlider = (q: number) => (Math.log(q / spec.q.min) / Math.log(spec.q.max / spec.q.min)) * Q_STEPS;
   const sliderToQ = (v: number) => round(spec.q.min * (spec.q.max / spec.q.min) ** (v / Q_STEPS), 2);
-  const flat = (): Eq => ({ preampDb: 0, bands: spec.defaultBands.map((b) => ({ ...b })) });
+  /** The flat setting, numbered as the official preset with the same values (NiceHCK "Balanced"). */
+  const flat = (): Eq => {
+    const eq: Eq = { preampDb: 0, bands: spec.defaultBands.map((b) => ({ ...b })) };
+    return { ...eq, preset: spec.presets.find((p) => sameEq(p.eq, eq))?.eq.preset };
+  };
 
   let device: Eq | undefined;
   let draft = flat();
   let busy = false;
   let userPresets = loadPresets(modelId, spec.bands);
-  /** The user preset last loaded or saved, which "Save" overwrites. */
-  let current: number | null = null;
   let view: View = localStorage.getItem(VIEW_KEY) === "table" ? "table" : "sliders";
   let mode: SliderMode = "gain";
 
@@ -127,15 +129,8 @@ export function createEqPanel(spec: EqSpec, modelId: string, actions: EqActions)
   // Preset bar
   const presetSelect = el("select", { className: "eq-preset" });
   presetSelect.addEventListener("change", () => {
-    const [kind, id] = presetSelect.value.split(":");
-    if (kind === "official") {
-      const preset = spec.presets.find((p) => p.key === id);
-      if (preset) draft = clone(preset.eq);
-      current = null;
-    } else if (kind === "user") {
-      draft = clone(userPresets[Number(id)].eq);
-      current = Number(id);
-    }
+    const preset = presetByNumber(Number(presetSelect.value));
+    if (preset) draft = { ...clone(preset.eq), preset: preset.number };
     message.textContent = "";
     render(true);
   });
@@ -150,31 +145,35 @@ export function createEqPanel(spec: EqSpec, modelId: string, actions: EqActions)
     userPresets = presets;
     savePresets(modelId, presets);
   };
+  const values = (eq: Eq): Eq => ({ preampDb: eq.preampDb, bands: eq.bands.map((b) => ({ ...b })) });
+  const currentUser = () => userPresets.find((p) => p.index === draft.preset);
   saveButton.addEventListener("click", () => {
-    if (current === null) return;
-    const next = userPresets.slice();
-    next[current] = { name: next[current].name, eq: clone(draft) };
-    storeUser(next);
-    message.textContent = `Saved "${next[current].name}" in this browser.`;
+    const preset = currentUser();
+    if (!preset) return;
+    storeUser(userPresets.map((p) => (p === preset ? { ...p, eq: values(draft) } : p)));
+    message.textContent = `Saved "${preset.name}" in this browser. Apply it to store it on the device.`;
     render(false);
   });
   saveAsButton.addEventListener("click", () => {
-    const suggested = current !== null ? userPresets[current].name : "My EQ";
-    const name = prompt("Preset name", suggested)?.trim();
+    const name = prompt("Preset name", currentUser()?.name ?? "My EQ")?.trim();
     if (!name) return;
-    const existing = userPresets.findIndex((p) => p.name === name);
-    if (existing >= 0 && !confirm(`Replace the preset "${name}"?`)) return;
-    storeUser(mergePresets(userPresets, [{ name, eq: clone(draft) }]));
-    current = userPresets.findIndex((p) => p.name === name);
-    message.textContent = `Saved "${name}" in this browser.`;
+    if (userPresets.some((p) => p.name === name) && !confirm(`Replace the preset "${name}"?`)) return;
+    try {
+      storeUser(mergePresets(userPresets, [{ name, eq: values(draft) }]));
+    } catch (error) {
+      message.textContent = error instanceof Error ? error.message : String(error);
+      return;
+    }
+    // The device learns the new number when this EQ is applied.
+    draft.preset = userPresets.find((p) => p.name === name)?.index;
+    message.textContent = `Saved "${name}" (#${draft.preset}) in this browser. Apply it to store it on the device.`;
     render(false);
   });
   deleteButton.addEventListener("click", () => {
-    if (current === null || !confirm(`Delete the preset "${userPresets[current].name}"?`)) return;
-    const name = userPresets[current].name;
-    storeUser(userPresets.filter((_, i) => i !== current));
-    current = null;
-    message.textContent = `Deleted "${name}".`;
+    const preset = currentUser();
+    if (!preset || !confirm(`Delete the preset "${preset.name}"?`)) return;
+    storeUser(userPresets.filter((p) => p !== preset));
+    message.textContent = `Deleted "${preset.name}".`;
     render(false);
   });
   exportButton.addEventListener("click", () => exportPresets(modelId, userPresets));
@@ -346,29 +345,43 @@ export function createEqPanel(spec: EqSpec, modelId: string, actions: EqActions)
     return null;
   }
 
-  /** Name of the preset whose values equal `eq`, if any. */
-  function presetName(eq: Eq): string | null {
-    const user = userPresets.find((p) => sameEq(p.eq, eq));
-    if (user) return user.name;
-    return spec.presets.find((p) => sameEq(p.eq, eq))?.name ?? null;
+  /** Official or user preset stored under a preset number. */
+  function presetByNumber(number: number | undefined): { name: string; number: number; eq: Eq } | undefined {
+    if (number === undefined) return undefined;
+    const official = spec.presets.find((p) => p.eq.preset === number);
+    if (official) return { name: official.name, number, eq: official.eq };
+    const user = userPresets.find((p) => p.index === number);
+    return user && { name: user.name, number, eq: user.eq };
+  }
+
+  /**
+   * How an EQ is called, going by its preset number as the official tool does: the preset's name,
+   * "(edited)" when the values differ from it, or the bare number when no preset here has it.
+   */
+  function eqName(eq: Eq): string {
+    const preset = presetByNumber(eq.preset);
+    if (preset) return sameEq(preset.eq, eq) ? preset.name : `${preset.name} (edited)`;
+    if (eq.preset !== undefined) return `Custom #${eq.preset}`;
+    return spec.presets.find((p) => sameEq(p.eq, eq))?.name ?? "Unsaved EQ";
   }
 
   function renderPresets(): void {
-    const userIndex = userPresets.findIndex((p) => sameEq(p.eq, draft));
-    const official = spec.presets.find((p) => sameEq(p.eq, draft));
-    const selected = userIndex >= 0 ? `user:${userIndex}` : official ? `official:${official.key}` : "";
-    const option = (value: string, label: string) => el("option", { value, textContent: label, selected: value === selected });
+    const preset = presetByNumber(draft.preset);
+    const selected = preset && sameEq(preset.eq, draft) ? String(preset.number) : "";
+    const option = (number: number | undefined, label: string) =>
+      el("option", { value: String(number), textContent: label, selected: String(number) === selected });
     presetSelect.replaceChildren(
-      el("option", { value: "", textContent: "Unsaved EQ", disabled: true, hidden: selected !== "", selected: selected === "" }),
-      el("optgroup", { label: "Official" }, ...spec.presets.map((p) => option(`official:${p.key}`, p.name))),
-      el("optgroup", { label: "My presets" }, ...userPresets.map((p, i) => option(`user:${i}`, p.name))),
+      el("option", { value: "", textContent: eqName(draft), disabled: true, hidden: selected !== "", selected: selected === "" }),
+      el("optgroup", { label: "Official" }, ...spec.presets.map((p) => option(p.eq.preset, p.name))),
+      el("optgroup", { label: "My presets" }, ...userPresets.map((p) => option(p.index, `${p.name} (#${p.index})`))),
     );
   }
 
   /** Redraws. `inputs` also rewrites every input field (skipped while the user is typing). */
   function render(inputs: boolean): void {
     const known = device !== undefined;
-    const edited = known && !sameEq(draft, device!);
+    // A different preset number counts as a change too: applying writes it to the device.
+    const edited = known && (!sameEq(draft, device!) || (draft.preset !== undefined && draft.preset !== device!.preset));
     const invalid = problem();
     const typing = (input: HTMLInputElement) => !inputs && document.activeElement === input;
 
@@ -410,7 +423,7 @@ export function createEqPanel(spec: EqSpec, modelId: string, actions: EqActions)
       input.disabled = !known || busy;
     }
     importInput.disabled = false;
-    const currentPreset = current !== null ? userPresets[current] : undefined;
+    const currentPreset = currentUser();
     saveButton.disabled = !known || busy || !currentPreset || sameEq(currentPreset.eq, draft) || invalid !== null;
     saveAsButton.disabled = !known || busy || invalid !== null;
     deleteButton.disabled = !known || busy || !currentPreset;
@@ -422,7 +435,7 @@ export function createEqPanel(spec: EqSpec, modelId: string, actions: EqActions)
       ? "Reading…"
       : edited
         ? "Edited, not applied"
-        : `On the device: ${presetName(device!) ?? "custom EQ"}`;
+        : `On the device: ${eqName(device!)}`;
     if (invalid) message.textContent = invalid;
     else if (message.textContent?.match(/must be/)) message.textContent = "";
     chart.classList.toggle("edited", edited && !invalid);

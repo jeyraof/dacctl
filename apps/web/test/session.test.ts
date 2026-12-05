@@ -171,13 +171,22 @@ describe("Session with a WalkPlay device (Octave)", () => {
     await session.setEq(eq);
     const frames = sent().slice(-14);
     expect(frames[4]).toMatch(/^01 09 21 00 04 00 00 /);
-    // Not an official preset, so stored as a custom one (number 32).
-    expect(frames[4]).toMatch(/ 94 11 C0 00 80 02 02 FD 20$/);
+    // An edited "Balanced" keeps its preset number (1), as in the official tool.
+    expect(frames[4]).toMatch(/ 94 11 C0 00 80 02 02 FD 01$/);
     expect(frames.slice(10)).toEqual(["01 0A 04 00 00 FF FF", "01 01", "01 03 02 00 FD", "01 04"]);
     expect(link.commits).toHaveLength(3);
     await session.init();
     expect(session.driver.eq()!.bands[4].gainDb).toBe(2.5);
     expect(session.driver.eq()!.preampDb).toBe(-3);
+  });
+
+  it("writes and reads back a user preset number", async () => {
+    const { session, sent } = connectOctave();
+    await session.init();
+    await session.setEq({ ...session.driver.eq()!, preset: 33 });
+    expect(sent().at(-5)).toMatch(/ 21$/);
+    await session.init();
+    expect(session.driver.eq()!.preset).toBe(33);
   });
 
   it("rejects an EQ whose filter the device cannot represent", async () => {

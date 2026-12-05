@@ -67,6 +67,11 @@ export interface EqBand {
 export interface Eq {
   preampDb: number;
   bands: EqBand[];
+  /**
+   * Preset number stored with the EQ, for devices that keep one (NiceHCK: 1-4 official, 32 and up
+   * user presets). Read from the device; leave it out on write to let the driver choose.
+   */
+  preset?: number;
 }
 
 export interface EqSpec {
@@ -170,17 +175,20 @@ impl From<&EqBand> for EqBandJs {
 struct EqJs {
     preamp_db: f64,
     bands: Vec<EqBandJs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preset: Option<u8>,
 }
 
 impl From<&core::Eq> for EqJs {
     fn from(e: &core::Eq) -> Self {
-        EqJs { preamp_db: e.preamp_db, bands: e.bands.iter().map(EqBandJs::from).collect() }
+        EqJs { preamp_db: e.preamp_db, bands: e.bands.iter().map(EqBandJs::from).collect(), preset: e.preset }
     }
 }
 
 impl From<EqJs> for core::Eq {
     fn from(e: EqJs) -> Self {
         core::Eq {
+            preset: e.preset,
             preamp_db: e.preamp_db,
             bands: e.bands.into_iter().map(|b| EqBand { freq_hz: b.freq_hz, q: b.q, gain_db: b.gain_db }).collect(),
         }
