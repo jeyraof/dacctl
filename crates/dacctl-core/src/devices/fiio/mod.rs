@@ -7,8 +7,25 @@ pub mod hid;
 pub(crate) mod testing;
 // Model files of the groups being added, each group under its own comment.
 // fiio-legacy-dongles
+pub mod btr13;
+pub mod btr17;
+pub mod ka15;
+pub mod ka17;
 // snowsky-jade-legacy
+pub mod jadeaudio_ja11;
+pub mod jadeaudio_jiezi;
+mod snowsky_jade;
+pub mod snowsky_melody;
+pub mod snowsky_retro_nano;
+pub mod snowsky_tiny_a;
+pub mod snowsky_tiny_b;
 // fiio-dsp-cables
+mod dsp_cables;
+pub mod fp3;
+pub mod fx17;
+pub mod fx25;
+pub mod ls_tc2;
+pub mod oak_nano;
 // fiio-desktop-legacy
 pub mod air_amp;
 pub mod br15_r2r;
@@ -48,8 +65,23 @@ pub const NEVER_OPEN: &[HidId] =
 pub(crate) static MODELS: &[&DeviceModel] = &[
     &btr25::BTR25,
     // fiio-legacy-dongles
+    &ka17::KA17,
+    &ka15::KA15,
+    &btr13::BTR13,
+    &btr17::BTR17,
     // snowsky-jade-legacy
+    &snowsky_melody::MELODY,
+    &snowsky_tiny_a::TINY_A,
+    &snowsky_tiny_b::TINY_B,
+    &snowsky_retro_nano::RETRO_NANO,
+    &jadeaudio_jiezi::JIEZI,
+    &jadeaudio_ja11::JA11,
     // fiio-dsp-cables
+    &fx17::FX17,
+    &fp3::FP3,
+    &ls_tc2::LS_TC2,
+    &oak_nano::OAK_NANO,
+    &fx25::FX25,
     // fiio-desktop-legacy
     &k13::K13,
     &k13_r2r::K13_R2R,
