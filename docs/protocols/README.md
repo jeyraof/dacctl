@@ -36,6 +36,10 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | 모델 | 전송 | 문서 | 단계 | 검증 |
 | --- | --- | --- | --- | --- |
 | BTR25 | USB HID | [fiio/btr25.md](fiio/btr25.md) | L3 실기기 검증 (EQ 켬/끔, 프리셋, 10밴드 PEQ와 필터 종류, 전체 게인) | Verified |
+| BTR19 | USB HID | [fiio/btr19.md](fiio/btr19.md) | L2 구현 (EQ 켬/끔, 프리셋, 10밴드 PEQ(밴드 수 추정), 전체 게인. BTR25 방식의 쓰기 확인, 저장 명령 없음) | Unverified |
+| BTR15 | USB HID | [fiio/btr15.md](fiio/btr15.md) | L2 구현 (프리셋, 10밴드 PEQ(피킹·셸프, ±12 dB), 전체 게인, Apply 뒤 저장. EQ 스위치는 읽기만) | Unverified |
+| QX13 | USB HID | [fiio/qx13.md](fiio/qx13.md) | L2 구현 (프리셋, 10밴드 PEQ, 전체 게인, Apply 뒤 저장. EQ 스위치는 읽기만) | Unverified |
+| QX11 (하이파이 모드) | USB HID | [fiio/qx11.md](fiio/qx11.md) | L2 구현 (EQ 켬/끔, 프리셋, 10밴드 PEQ, 전체 게인, Apply 뒤 저장. PID `0x0130`만) | Unverified |
 
 ## 공통 프로토콜 문서
 

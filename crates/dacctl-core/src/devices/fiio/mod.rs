@@ -11,6 +11,10 @@ pub(crate) mod testing;
 // fiio-dsp-cables
 // fiio-desktop-legacy
 // fiio-adapter-hid
+pub mod btr15;
+pub mod btr19;
+pub mod qx11;
+pub mod qx13;
 
 use crate::model::DeviceModel;
 use crate::transport::{HidFilter, HidId};
@@ -47,6 +51,10 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     // fiio-dsp-cables
     // fiio-desktop-legacy
     // fiio-adapter-hid
+    &btr19::BTR19,
+    &btr15::BTR15,
+    &qx13::QX13,
+    &qx11::QX11,
 ];
 
 #[cfg(test)]
