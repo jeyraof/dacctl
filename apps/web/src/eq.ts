@@ -16,6 +16,7 @@ type View = "sliders" | "table";
 type SliderMode = "gain" | "q";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+/** Chart coordinates: the height is fixed, the width follows the element so the chart never stretches. */
 const WIDTH = 600;
 const HEIGHT = 200;
 const DB_RANGE = 18;
@@ -97,7 +98,8 @@ function segmented<T extends string>(options: [T, string][], onChange: (value: T
 export function createEqPanel(spec: EqSpec, modelId: string, actions: EqActions): EqPanel {
   const fMin = spec.freqHz.min;
   const fMax = spec.freqHz.max;
-  const x = (f: number) => (Math.log10(f / fMin) / Math.log10(fMax / fMin)) * WIDTH;
+  let width = WIDTH;
+  const x = (f: number) => (Math.log10(f / fMin) / Math.log10(fMax / fMin)) * width;
   const y = (db: number) => HEIGHT / 2 - (db / DB_RANGE) * (HEIGHT / 2);
   const freqs = Float64Array.from({ length: CURVE_POINTS }, (_, i) => fMin * (fMax / fMin) ** (i / (CURVE_POINTS - 1)));
   const qToSlider = (q: number) => (Math.log(q / spec.q.min) / Math.log(spec.q.max / spec.q.min)) * Q_STEPS;
@@ -118,17 +120,32 @@ export function createEqPanel(spec: EqSpec, modelId: string, actions: EqActions)
   // Curve
   const chart = svg("svg", { viewBox: `0 0 ${WIDTH} ${HEIGHT}`, class: "eq-curve", role: "img" });
   chart.setAttribute("aria-label", "EQ response");
-  for (const db of [-12, -6, 0, 6, 12]) {
-    chart.append(svg("line", { x1: 0, x2: WIDTH, y1: y(db), y2: y(db), class: db === 0 ? "grid zero" : "grid" }));
-    chart.append(Object.assign(svg("text", { x: 4, y: y(db) - 3, class: "axis" }), { textContent: `${db > 0 ? "+" : ""}${db}` }));
-  }
-  for (const f of [100, 1000, 10000]) {
-    chart.append(svg("line", { x1: x(f), x2: x(f), y1: 0, y2: HEIGHT, class: "grid" }));
-    chart.append(Object.assign(svg("text", { x: x(f) + 3, y: HEIGHT - 4, class: "axis" }), { textContent: formatFreq(f) }));
-  }
+  const grid = svg("g", {});
+  const drawGrid = () => {
+    grid.replaceChildren();
+    for (const db of [-12, -6, 0, 6, 12]) {
+      grid.append(svg("line", { x1: 0, x2: width, y1: y(db), y2: y(db), class: db === 0 ? "grid zero" : "grid" }));
+      grid.append(Object.assign(svg("text", { x: 4, y: y(db) - 3, class: "axis" }), { textContent: `${db > 0 ? "+" : ""}${db}` }));
+    }
+    for (const f of [100, 1000, 10000]) {
+      grid.append(svg("line", { x1: x(f), x2: x(f), y1: 0, y2: HEIGHT, class: "grid" }));
+      grid.append(Object.assign(svg("text", { x: x(f) + 3, y: HEIGHT - 4, class: "axis" }), { textContent: formatFreq(f) }));
+    }
+  };
+  drawGrid();
   const devicePath = svg("path", { class: "curve device" });
   const draftPath = svg("path", { class: "curve draft" });
-  chart.append(devicePath, draftPath);
+  chart.append(grid, devicePath, draftPath);
+  // Widen the coordinate space with the element, so a wide window gets a wide chart, not a tall one.
+  new ResizeObserver(() => {
+    const { width: w, height: h } = chart.getBoundingClientRect();
+    const next = h > 0 ? Math.round((w / h) * HEIGHT) : 0;
+    if (next <= 0 || next === width) return;
+    width = next;
+    chart.setAttribute("viewBox", `0 0 ${width} ${HEIGHT}`);
+    drawGrid();
+    render(false);
+  }).observe(chart);
   const pathFor = (eq: Eq) => {
     const db = eqResponse(eq, spec.sampleRateHz, freqs);
     return Array.from(db, (v, i) => `${i === 0 ? "M" : "L"}${x(freqs[i]).toFixed(1)},${y(Math.max(-DB_RANGE, Math.min(DB_RANGE, v))).toFixed(1)}`).join("");

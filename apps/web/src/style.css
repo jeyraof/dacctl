@@ -4,6 +4,8 @@
   --card: #ffffff;
   --text: #1c1f24;
   --muted: #6b7280;
+  /* Fainter than --muted, for labels that only mark sections. */
+  --faint: #a3a9b1;
   --line: #e3e6ea;
   --accent: #2563eb;
   --accent-text: #ffffff;
@@ -26,6 +28,7 @@
     --card: #1a1d23;
     --text: #e6e8eb;
     --muted: #9aa1ab;
+    --faint: #6e757f;
     --line: #2c3038;
     --accent: #3b82f6;
     --track: #3b3b3b;
@@ -75,50 +78,273 @@ button:disabled {
   cursor: not-allowed;
 }
 
-.bar {
+/* App shell: sidebar and content scroll on their own; the log bar stays at the bottom of the content. */
+.app {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.sidebar {
+  grid-row: 1 / -1;
   display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 20px 16px 12px;
+  flex-direction: column;
+  gap: 28px;
+  padding: 24px 14px 16px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  background: var(--card);
 }
 
-.bar h1 {
-  margin: 0;
-  font-size: 20px;
-  letter-spacing: -0.01em;
+.logo {
+  padding: 0 10px;
+  font-size: 30px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  text-decoration: none;
 }
 
-.status {
-  flex: 1;
-  color: var(--muted);
-}
-
-.status[data-tone="busy"] {
+.logo-dac {
+  font-weight: 800;
   color: var(--accent);
 }
 
-.status[data-tone="ok"] {
+.logo-ctl {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* Section labels: small, thin and faint, with a rule to the edge, so the vendor names read as headings. */
+.nav-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.nav-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.device-list {
+  display: grid;
+  gap: 28px;
+}
+
+.device-section {
+  display: grid;
+  gap: 18px;
+}
+
+.device-section .nav-title {
+  margin-bottom: -4px;
+}
+
+.device-section > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vendor-name {
+  margin: 0 0 4px;
+  padding: 0 10px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.vendor ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.device-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  text-align: left;
+}
+
+.device-item:hover {
+  background: var(--bg);
+}
+
+/* Devices that are not open are dimmed until hovered. */
+.device-item[data-state="idle"] .device-thumb,
+.device-item[data-state="idle"] .device-item-text {
+  opacity: 0.45;
+  filter: grayscale(1);
+  transition: opacity 0.15s, filter 0.15s;
+}
+
+.device-item[data-state="idle"]:hover .device-thumb,
+.device-item[data-state="idle"]:hover .device-item-text {
+  opacity: 0.8;
+  filter: none;
+}
+
+.device-item[data-state="active"] {
+  background: color-mix(in srgb, var(--accent) 9%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, var(--card));
+}
+
+/* The open device's row carries its Re-read and Disconnect icons on the right. */
+.device-row {
+  position: relative;
+}
+
+.device-item[data-state="active"] {
+  padding-right: 84px;
+}
+
+.device-actions {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  display: flex;
+  gap: 2px;
+  transform: translateY(-50%);
+}
+
+.icon-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.icon-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 14%, var(--card));
+  color: var(--text);
+}
+
+.icon-button svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-button.spinning svg {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-button.spinning svg {
+    animation: none;
+  }
+}
+
+/* Tooltip: shown at once on hover or keyboard focus, below and right-aligned to stay in the sidebar. */
+.icon-button[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 10;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--card);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.icon-button[data-tip]:hover::after,
+.icon-button[data-tip]:focus-visible::after {
+  opacity: 1;
+}
+
+.device-thumb {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 52px;
+  height: 52px;
+}
+
+.device-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.device-item-text {
+  display: grid;
+}
+
+.device-item-name {
+  font-weight: 600;
+}
+
+.device-item-status {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.device-item[data-state="active"] .device-item-status {
   color: var(--ok);
 }
 
-.status[data-tone="warn"] {
-  color: var(--warn);
+.sidebar-foot {
+  display: grid;
+  margin-top: auto;
 }
 
-main {
-  display: grid;
-  gap: 12px;
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 0 16px 32px;
+.sidebar-foot button {
+  padding: 10px 14px;
+  font-weight: 600;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 28px 36px 40px;
+  overflow-y: auto;
 }
 
 .card {
-  padding: 16px 18px;
+  padding: 18px 20px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: 12px;
   background: var(--card);
 }
 
@@ -134,20 +360,62 @@ main {
   color: var(--muted);
 }
 
+.intro {
+  max-width: 720px;
+}
+
+.intro h1 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+
 .intro p {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
 }
 
-.intro h2 {
-  margin: 16px 0 4px;
-  font-size: 14px;
+.intro p:last-child {
+  margin-bottom: 0;
 }
 
-.intro ul {
-  margin: 0 0 12px;
-  padding-left: 20px;
+.device {
+  display: grid;
+  gap: 16px;
 }
 
+.device-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+}
+
+.device-image {
+  width: 96px;
+  height: 96px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  object-fit: contain;
+}
+
+.device-title {
+  display: grid;
+  flex: 1;
+  min-width: 200px;
+}
+
+.device-title h1 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.2;
+}
+
+.device-title .muted {
+  font-size: 13px;
+}
+
+/* The EQ panel's own header row. */
 .device-head {
   display: flex;
   align-items: baseline;
@@ -157,12 +425,9 @@ main {
 }
 
 .device-head h2 {
+  flex: 1;
   margin: 0;
   font-size: 17px;
-}
-
-.device-head h2 {
-  flex: 1;
 }
 
 .device-head button {
@@ -172,20 +437,21 @@ main {
 
 .settings {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
 }
 
 .setting {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  min-height: 52px;
-  padding: 8px 0;
-  border-top: 1px solid var(--line);
-}
-
-.setting:first-child {
-  border-top: 0;
+  gap: 10px 16px;
+  min-height: 64px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
 }
 
 .setting.wide {
@@ -309,19 +575,58 @@ input:disabled {
   cursor: not-allowed;
 }
 
-.log-panel summary {
-  cursor: pointer;
-  font-weight: 500;
+.statusbar {
+  grid-column: 2;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+}
+
+.statusbar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 2px 12px;
+  font-size: 13px;
 }
 
 .log-actions {
   display: flex;
-  gap: 8px;
-  margin: 10px 0 8px;
+  gap: 6px;
+}
+
+.log-actions button {
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+.log-toggle {
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* The log opens upwards: the arrow points where the panel will go. */
+.log-toggle::after {
+  content: "▲";
+  margin-left: 6px;
+  font-size: 9px;
+  vertical-align: 1px;
+}
+
+.log-toggle[aria-expanded="true"]::after {
+  content: "▼";
+}
+
+.log-body {
+  border-bottom: 1px solid var(--line);
 }
 
 .log {
-  max-height: 280px;
+  height: 32vh;
+  padding: 8px 12px;
   overflow: auto;
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 12px;
@@ -353,9 +658,30 @@ a {
   gap: 12px;
 }
 
+@media (max-width: 760px) {
+  .app {
+    display: block;
+    height: auto;
+  }
+
+  .sidebar {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .content {
+    padding: 20px 16px 32px;
+  }
+
+  .statusbar {
+    position: sticky;
+    bottom: 0;
+  }
+}
+
 .eq-curve {
   width: 100%;
-  height: auto;
+  height: 220px;
   border: 1px solid var(--line);
   border-radius: 8px;
 }

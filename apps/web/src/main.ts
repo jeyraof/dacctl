@@ -1,6 +1,7 @@
 import "./style.css";
-import init, { Driver, hidVendorIds, identify, models, type Update } from "../wasm/dacctl_wasm.js";
+import init, { Driver, hidVendorIds, identify, type ModelInfo, models, type Update } from "../wasm/dacctl_wasm.js";
 import { type Control, createControl } from "./controls.ts";
+import { createDeviceList, deviceImage } from "./devices.ts";
 import { createEqPanel, type EqPanel } from "./eq.ts";
 import { type HidLink, WebHidLink } from "./link.ts";
 import { createMock, MOCK_MODEL_IDS, type MockModel } from "./mock.ts";
@@ -15,26 +16,32 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 const ui = {
-  status: byId("status"),
   connect: byId<HTMLButtonElement>("connect"),
-  disconnect: byId<HTMLButtonElement>("disconnect"),
   notice: byId("notice"),
   intro: byId("intro"),
-  supported: byId("supported"),
+  deviceList: byId("device-list"),
   demoLinks: byId("demo-links"),
   device: byId("device"),
+  deviceImage: byId<HTMLImageElement>("device-image"),
+  deviceVendor: byId("device-vendor"),
   deviceName: byId("device-name"),
   firmware: byId("firmware"),
-  reread: byId<HTMLButtonElement>("reread"),
   settings: byId("settings"),
   eqSlot: byId("eq-slot"),
   log: byId("log"),
+  logBody: byId("log-body"),
+  logToggle: byId<HTMLButtonElement>("log-toggle"),
+  logActions: byId("log-actions"),
   logCount: byId("log-count"),
   logCopy: byId<HTMLButtonElement>("log-copy"),
   logClear: byId<HTMLButtonElement>("log-clear"),
 };
 
+const demo = new URLSearchParams(location.search).get("demo");
+const hasHid = "hid" in navigator;
+
 interface Active {
+  modelId: string;
   session: Session;
   /** `null` for a simulated device. */
   hid: HIDDevice | null;
@@ -44,13 +51,6 @@ interface Active {
 
 let active: Active | null = null;
 let connecting = false;
-
-type Tone = "idle" | "busy" | "ok" | "warn";
-
-function setStatus(text: string, tone: Tone = "idle"): void {
-  ui.status.textContent = text;
-  ui.status.dataset.tone = tone;
-}
 
 function showNotice(text: string | null): void {
   ui.notice.hidden = text === null;
@@ -135,6 +135,23 @@ ui.logClear.addEventListener("click", () => {
   saveLog();
 });
 
+// The log lives in the status bar; whether it is open is remembered across visits.
+const LOG_OPEN_KEY = "dacctl.logOpen";
+
+let logOpen = false;
+
+function showLog(open: boolean): void {
+  logOpen = open;
+  ui.logBody.hidden = !open;
+  ui.logActions.hidden = !open;
+  ui.logToggle.setAttribute("aria-expanded", String(open));
+  if (open) ui.log.scrollTop = ui.log.scrollHeight;
+  localStorage.setItem(LOG_OPEN_KEY, open ? "1" : "0");
+}
+
+showLog(localStorage.getItem(LOG_OPEN_KEY) === "1");
+ui.logToggle.addEventListener("click", () => showLog(!logOpen));
+
 // Session lifecycle
 
 function applyUpdates(updates: Update[]): void {
@@ -165,11 +182,16 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
   const controls = new Map<string, Control>();
   const session = new Session(link, driver, { onUpdates: applyUpdates, onLog: appendLog });
   const eq = model.eq ? createEqPanel(model.eq, model.id, { apply: (value) => session.setEq(value) }) : null;
-  const current: Active = { session, hid, controls, eq };
+  const current: Active = { modelId: model.id, session, hid, controls, eq };
   active = current;
 
-  ui.deviceName.textContent = `${model.vendor} ${model.name}`;
+  const image = deviceImage(model.id);
+  ui.deviceImage.hidden = image === undefined;
+  ui.deviceImage.src = image ?? "";
+  ui.deviceVendor.textContent = model.vendor;
+  ui.deviceName.textContent = model.name;
   ui.firmware.textContent = "";
+  deviceList.setActive(model.id, hid ? "Connected" : "Simulated");
   ui.settings.replaceChildren(
     ...model.settings.map((spec) => {
       const control = createControl(spec, (value) => void change(spec.key, value));
@@ -182,59 +204,62 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
   ui.intro.hidden = true;
   ui.device.hidden = false;
   ui.connect.hidden = true;
-  ui.disconnect.hidden = false;
   logInfo("info", `opened ${model.vendor} ${model.name}${hid ? "" : " (simulated)"}`);
   await readSettings(current);
 }
 
 /** Runs the driver's status queries and reports the outcome. Used on connect and by "Re-read". */
 async function readSettings(current: Active): Promise<void> {
-  const suffix = current.hid ? "" : " (simulated)";
-  setStatus(`Reading settings…${suffix}`, "busy");
-  ui.reread.disabled = true;
+  deviceList.setActive(current.modelId, "Reading…");
+  deviceList.reread.disabled = true;
+  deviceList.reread.classList.add("spinning");
   try {
     const unanswered = await current.session.init();
     if (active !== current) return;
+    deviceList.setActive(current.modelId, current.hid ? "Connected" : "Simulated");
     if (unanswered > 0) {
-      setStatus(`Connected${suffix}`, "warn");
       showNotice(
         `${unanswered} of the device's status queries got no reply. Settings that depend on them stay disabled. ` +
           "Reconnecting the device may help.",
       );
-    } else {
-      setStatus(`Connected${suffix}`, "ok");
     }
   } catch (error) {
     if (active !== current) return;
     logInfo("error", message(error));
-    await stop("Connection lost");
+    await stop();
     showNotice(`Lost the device while reading its settings: ${message(error)}`);
   } finally {
-    ui.reread.disabled = false;
+    deviceList.reread.disabled = false;
+    deviceList.reread.classList.remove("spinning");
   }
 }
 
-async function stop(status = "Not connected"): Promise<void> {
+async function stop(): Promise<void> {
   const current = active;
   if (!current) return;
   active = null;
   await current.session.close().catch(() => undefined);
   ui.device.hidden = true;
   ui.eqSlot.replaceChildren();
+  deviceList.setActive(null);
   ui.intro.hidden = false;
   ui.connect.hidden = false;
-  ui.disconnect.hidden = true;
-  setStatus(status);
   logInfo("info", "closed");
 }
 
 // WebHID
 
-/** Picks the first supported device, preferring an interface that accepts output reports. */
-function pickDevice(devices: readonly HIDDevice[]): { device: HIDDevice; modelId: string } | null {
+/**
+ * Picks the first supported device (of `onlyModel`, if given), preferring an interface that accepts
+ * output reports.
+ */
+function pickDevice(
+  devices: readonly HIDDevice[],
+  onlyModel?: string,
+): { device: HIDDevice; modelId: string } | null {
   const candidates = devices.flatMap((device) => {
     const modelId = identify(device.vendorId, device.productId, device.productName);
-    return modelId ? [{ device, modelId }] : [];
+    return modelId && (onlyModel === undefined || modelId === onlyModel) ? [{ device, modelId }] : [];
   });
   const writable = candidates.find(({ device }) =>
     device.collections.some((c) => (c.outputReports?.length ?? 0) > 0),
@@ -246,11 +271,9 @@ async function connectHid(device: HIDDevice, modelId: string): Promise<void> {
   if (active || connecting) return;
   connecting = true;
   showNotice(null);
-  setStatus("Opening…", "busy");
   try {
     await start(await WebHidLink.open(device), modelId, device);
   } catch (error) {
-    setStatus("Not connected");
     showNotice(
       `Could not open ${device.productName || "the device"}: ${message(error)}. ` +
         "Another tab or app (such as the vendor's web app) may be using it.",
@@ -260,10 +283,14 @@ async function connectHid(device: HIDDevice, modelId: string): Promise<void> {
   }
 }
 
-async function requestDevice(): Promise<void> {
+/** Opens Chrome's device picker, showing every supported vendor's devices or only `model`'s. */
+async function requestDevice(model?: ModelInfo): Promise<void> {
+  const filters = model
+    ? model.hidIds.map(({ vendorId, productId }) => ({ vendorId, productId }))
+    : hidVendorIds().map((vendorId) => ({ vendorId }));
   let devices: HIDDevice[];
   try {
-    devices = await navigator.hid.requestDevice({ filters: hidVendorIds().map((vendorId) => ({ vendorId })) });
+    devices = await navigator.hid.requestDevice({ filters });
   } catch (error) {
     showNotice(`Could not open the device picker: ${message(error)}`);
     return;
@@ -277,14 +304,32 @@ async function requestDevice(): Promise<void> {
     );
     return;
   }
+  await stop();
   await connectHid(picked.device, picked.modelId);
+}
+
+/**
+ * A device picked in the sidebar: opens it if access was granted before, else asks for it. The open
+ * device is closed only once another one is chosen. While simulating, switches to that simulator.
+ */
+async function openModel(model: ModelInfo): Promise<void> {
+  if (active?.modelId === model.id || connecting) return;
+  const mock = Object.entries(MOCK_MODEL_IDS).find(([, id]) => id === model.id)?.[0];
+  if (active && !active.hid && mock) {
+    location.search = `?demo=${mock}`;
+    return;
+  }
+  if (!hasHid) return;
+  const granted = pickDevice(await navigator.hid.getDevices(), model.id);
+  if (!granted) return requestDevice(model);
+  await stop();
+  await connectHid(granted.device, granted.modelId);
 }
 
 // Page setup
 
-ui.supported.replaceChildren(
-  ...models().map((m) => Object.assign(document.createElement("li"), { textContent: `${m.vendor} ${m.name}` })),
-);
+const deviceList = createDeviceList(models(), (model) => void openModel(model));
+ui.deviceList.replaceChildren(deviceList.root);
 
 const modelNames = new Map(models().map((m) => [m.id, m.name]));
 ui.demoLinks.append(
@@ -296,16 +341,13 @@ ui.demoLinks.append(
   ".",
 );
 
-ui.disconnect.addEventListener("click", () => void stop());
-ui.reread.addEventListener("click", () => {
+deviceList.disconnect.addEventListener("click", () => void stop());
+deviceList.reread.addEventListener("click", () => {
   if (!active) return;
   showNotice(null);
   logInfo("info", "re-reading settings");
   void readSettings(active);
 });
-
-const demo = new URLSearchParams(location.search).get("demo");
-const hasHid = "hid" in navigator;
 
 if (hasHid) {
   ui.connect.addEventListener("click", () => void requestDevice());
@@ -315,7 +357,7 @@ if (hasHid) {
   });
   navigator.hid.addEventListener("disconnect", ({ device }) => {
     if (active?.hid === device) {
-      void stop("Device disconnected");
+      void stop();
     }
   });
 } else {
