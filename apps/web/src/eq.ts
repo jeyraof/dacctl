@@ -72,6 +72,14 @@ function formatFreq(hz: number): string {
   return hz >= 1000 ? `${round(hz / 1000, 2)}k` : String(Math.round(hz));
 }
 
+/** Tells a styled vertical slider how far to colour its track (see `input.vertical` in style.css). */
+function showFill(slider: HTMLInputElement): void {
+  const min = Number(slider.min);
+  const span = Number(slider.max) - min;
+  const fraction = span > 0 ? (Number(slider.value) - min) / span : 0;
+  slider.style.setProperty("--fill", String(Math.min(1, Math.max(0, fraction))));
+}
+
 function segmented<T extends string>(options: [T, string][], onChange: (value: T) => void) {
   const buttons = options.map(([value, label]) => {
     const b = el("button", { type: "button", textContent: label });
@@ -398,6 +406,7 @@ export function createEqPanel(spec: EqSpec, modelId: string, actions: EqActions)
         if (!typing(c.slider)) c.slider.value = String(qToSlider(b.q));
         if (!typing(c.value)) c.value.value = String(round(b.q, 2));
       }
+      showFill(c.slider);
       if (!typing(c.freq)) c.freq.value = String(b.freqHz);
       c.unit.textContent = mode === "gain" ? "Gain (dB)" : "Q value";
     });

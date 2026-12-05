@@ -7,6 +7,8 @@
   --line: #e3e6ea;
   --accent: #2563eb;
   --accent-text: #ffffff;
+  --track: #efefef;
+  --track-border: #b2b2b2;
   --ok: #15803d;
   --warn: #b45309;
   --error: #b91c1c;
@@ -26,6 +28,8 @@
     --muted: #9aa1ab;
     --line: #2c3038;
     --accent: #3b82f6;
+    --track: #3b3b3b;
+    --track-border: #858585;
     --ok: #4ade80;
     --warn: #fbbf24;
     --error: #f87171;
@@ -514,12 +518,46 @@ a {
   font-size: 13px;
 }
 
+/*
+ * Drawn by hand rather than with accent-color: Chrome paints the track dark when it finds the accent
+ * colour light, so the green Q sliders came out on a black track. Colours match Chrome's own slider.
+ * `--fill` (0..1) is set from eq.ts.
+ */
 .eq-column input.vertical {
+  --slider: var(--accent);
+  --fill: 0.5;
+  --fill-to: calc(var(--fill) * (100% - 16px) + 8px);
+  appearance: none;
   writing-mode: vertical-lr;
   direction: rtl;
   width: 24px;
   height: 160px;
-  accent-color: var(--accent);
+  margin: 0;
+  background: transparent;
+}
+
+.eq-column input.vertical::-webkit-slider-runnable-track {
+  width: 8px;
+  height: 100%;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background:
+    linear-gradient(to top, var(--slider) var(--fill-to), var(--track) var(--fill-to)) padding-box,
+    linear-gradient(to top, var(--slider) var(--fill-to), var(--track-border) var(--fill-to)) border-box;
+}
+
+.eq-column input.vertical::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-left: -5px;
+  border: none;
+  border-radius: 50%;
+  background: var(--slider);
+}
+
+.eq-column input.vertical:disabled {
+  opacity: 0.5;
 }
 
 .eq-column input[type="number"] {
@@ -541,7 +579,7 @@ a {
 
 /* Q mode uses its own colour, as the official tool does. */
 .eq.q-mode .eq-column input.vertical {
-  accent-color: var(--q);
+  --slider: var(--q);
 }
 
 .eq.q-mode .eq-column .unit,
