@@ -5,7 +5,7 @@
 use crate::devices::walkplay::{Profile, Query, WalkplayDriver};
 use crate::driver::Driver;
 use crate::eq::{EqBand, EqPreset, EqSpec, Limits};
-use crate::model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec};
+use crate::model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec, Unit};
 use crate::transport::HidId;
 
 pub const VENDOR_ID: u16 = 0x3302;
@@ -25,19 +25,27 @@ const DIGITAL_FILTERS: &[Choice] = &[
 ];
 
 const OCTAVE_SETTINGS: &[SettingSpec] = &[
-    SettingSpec { id: SettingId::DigitalFilter, label: "Digital Filter", kind: SettingKind::Choice(DIGITAL_FILTERS) },
+    SettingSpec {
+        id: SettingId::DigitalFilter,
+        label: "Digital Filter",
+        kind: SettingKind::Choice(DIGITAL_FILTERS),
+        unit: Unit::NONE,
+    },
     // dB of attenuation on the opposite channel. The official tool allows ±50, but the device
     // mishandles 48 dB and more (octave.md), and 47 dB already silences that channel.
     SettingSpec {
         id: SettingId::Balance,
         label: "Channel Balance",
         kind: SettingKind::Range { min: -47, max: 47, step: 1 },
+        unit: Unit::DB,
     },
-    // Range as in the official web tool.
+    // In tenths of a dB. The device stores the nearest 1.5 dB step (octave.md), so only those are
+    // offered. Range as in the official web tool.
     SettingSpec {
         id: SettingId::MicGain,
         label: "Microphone Gain",
-        kind: SettingKind::Range { min: -12, max: 12, step: 1 },
+        kind: SettingKind::Range { min: -120, max: 120, step: 15 },
+        unit: Unit::DB_TENTHS,
     },
 ];
 

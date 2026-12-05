@@ -45,6 +45,6 @@ mod transport;
 
 pub use driver::{Driver, Error, Update};
 pub use eq::{Eq, EqBand, EqPreset, EqSpec};
-pub use model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec};
+pub use model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec, Unit};
 pub use registry::{hid_vendor_ids, identify, models};
 pub use transport::{HidDeviceInfo, HidId, Packet, ReplyMatch, Request};

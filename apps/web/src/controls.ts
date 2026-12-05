@@ -51,10 +51,13 @@ function row(spec: SettingSpec, id: string, wide = false): HTMLElement {
   return root;
 }
 
-function formatRange(key: string, value: number): string {
-  if (key === "balance") return value === 0 ? "Centre" : `${value < 0 ? "L" : "R"} ${Math.abs(value)}`;
-  if (key === "mic_gain") return `${value > 0 ? "+" : ""}${value} dB`;
-  return String(value);
+/** A range value in its unit: `value / 10^decimals`, the symbol, and a sign for signed ranges. */
+function formatRange(spec: SettingSpec, value: number): string {
+  const { symbol, decimals } = spec.unit;
+  const shown = (v: number) => `${Number((v / 10 ** decimals).toFixed(decimals))}${symbol ? ` ${symbol}` : ""}`;
+  if (spec.key === "balance") return value === 0 ? "Centre" : `${value < 0 ? "L" : "R"} ${shown(Math.abs(value))}`;
+  const signed = spec.kind.type === "range" && spec.kind.min < 0 && value > 0;
+  return `${signed ? "+" : ""}${shown(value)}`;
 }
 
 function rangeControl(
@@ -85,7 +88,7 @@ function rangeControl(
   };
   input.addEventListener("input", () => {
     dragging = true;
-    output.value = formatRange(spec.key, Number(input.value));
+    output.value = formatRange(spec, Number(input.value));
     if (COMMIT_ON_RELEASE.has(spec.key)) return;
     if (timer === undefined) timer = setTimeout(flush, Math.max(0, lastSent + SLIDER_INTERVAL_MS - Date.now()));
   });
@@ -104,7 +107,7 @@ function rangeControl(
       } else if (!dragging) {
         lastValue = value;
         input.value = String(value);
-        output.value = formatRange(spec.key, value);
+        output.value = formatRange(spec, value);
       }
     },
   };

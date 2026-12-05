@@ -87,6 +87,21 @@ pub enum SettingKind {
     Choice(&'static [Choice]),
 }
 
+/// How to show a [`SettingKind::Range`] value: `value / 10^decimals`, followed by `symbol`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unit {
+    pub symbol: &'static str,
+    /// Values are counted in steps of `10^-decimals` of the unit (1 for tenths).
+    pub decimals: u8,
+}
+
+impl Unit {
+    pub const NONE: Unit = Unit { symbol: "", decimals: 0 };
+    pub const DB: Unit = Unit { symbol: "dB", decimals: 0 };
+    /// Tenths of a decibel.
+    pub const DB_TENTHS: Unit = Unit { symbol: "dB", decimals: 1 };
+}
+
 /// A setting a device exposes, with enough metadata to render a control for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingSpec {
@@ -94,6 +109,7 @@ pub struct SettingSpec {
     /// Default English label.
     pub label: &'static str,
     pub kind: SettingKind,
+    pub unit: Unit,
 }
 
 impl SettingSpec {
@@ -152,6 +168,7 @@ mod tests {
             id: SettingId::Volume,
             label: "Volume",
             kind: SettingKind::Range { min: -10, max: 10, step: 2 },
+            unit: Unit::NONE,
         };
         assert!(spec.accepts(-10) && spec.accepts(0) && spec.accepts(10));
         assert!(!spec.accepts(-9) && !spec.accepts(12));

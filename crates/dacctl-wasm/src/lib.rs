@@ -36,6 +36,8 @@ export interface SettingSpec {
   /** Default English label. */
   label: string;
   kind: SettingKind;
+  /** How to show a range value: `value / 10 ** decimals`, then `symbol` (may be empty). */
+  unit: { symbol: string; decimals: number };
 }
 
 export interface ModelInfo {
@@ -129,6 +131,13 @@ struct SettingSpecJs {
     key: &'static str,
     label: &'static str,
     kind: SettingKindJs,
+    unit: UnitJs,
+}
+
+#[derive(Serialize)]
+struct UnitJs {
+    symbol: &'static str,
+    decimals: u8,
 }
 
 #[derive(Serialize)]
@@ -260,6 +269,7 @@ fn model_info(model: &DeviceModel) -> ModelInfoJs {
             .map(|s| SettingSpecJs {
                 key: s.id.key(),
                 label: s.label,
+                unit: UnitJs { symbol: s.unit.symbol, decimals: s.unit.decimals },
                 kind: match s.kind {
                     SettingKind::Range { min, max, step } => SettingKindJs::Range { min, max, step },
                     SettingKind::Toggle => SettingKindJs::Toggle,

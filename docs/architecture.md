@@ -34,7 +34,7 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | --- | --- |
 | `models()`, `identify(info)` | 지원 장비 목록, 연결된 장비 식별 (VID/PID → product string 순) |
 | `hid_vendor_ids()` | WebHID `requestDevice` 필터 등에 쓸 VID 목록 |
-| `DeviceModel.settings` | 장비가 가진 설정과 값 범위·선택지·기본 라벨 (UI 자동 생성용) |
+| `DeviceModel.settings` | 장비가 가진 설정과 값 범위·선택지·기본 라벨·단위 (UI 자동 생성용). 범위 값은 정수이고, 소수가 필요한 설정은 `Unit.decimals`로 표시 배율을 정함 (예: 마이크 게인 0.1 dB 단위) |
 | `Driver::init_requests()` | 연결 직후 보낼 조회 목록 |
 | `Driver::set(id, value)` | 설정 변경에 필요한 요청 목록 |
 | `Driver::handle_input(report_id, bytes)` | 입력 리포트를 해석해 상태 갱신 목록을 돌려줌. 번호 없는 리포트의 `report_id`는 0 |

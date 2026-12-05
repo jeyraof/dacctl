@@ -203,11 +203,12 @@ describe("Session with a WalkPlay device (Octave)", () => {
     const { link, session, sent } = connectOctave();
     await session.init();
     expect(session.driver.value("mic_gain")).toBe(0);
-    await session.set("mic_gain", 6);
-    expect(sent().slice(-2)).toEqual(["01 02 02 00 06", "01 04"]);
-    expect(link.micGain).toEqual([0x00, 0x06]);
+    // Tenths of a dB, on the device's 1.5 dB grid.
+    await session.set("mic_gain", -105);
+    expect(sent().slice(-2)).toEqual(["01 02 02 80 F5", "01 04"]);
+    expect(link.micGain).toEqual([0x80, 0xf5]);
     await session.init();
-    expect(session.driver.value("mic_gain")).toBe(6);
+    expect(session.driver.value("mic_gain")).toBe(-105);
   });
 
   it("ignores the media key report", async () => {

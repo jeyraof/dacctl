@@ -180,7 +180,11 @@ export class MockWalkplayLink implements HidLink {
         this.preset = frame[35];
       }
       if (cmd === 0x03) this.preamp = [b3, b4];
-      if (cmd === 0x02) this.micGain = [b3, b4];
+      if (cmd === 0x02) {
+        // Like the real device, keep the nearest 1.5 dB step (384 in dB × 256).
+        const raw = Math.round(((b4 << 24) >> 16 | b3) / 384) * 384;
+        this.micGain = [raw & 0xff, (raw >> 8) & 0xff];
+      }
       if (cmd === 0x0a || cmd === 0x01 || cmd === 0x04) this.commits.push(frame);
       return;
     }

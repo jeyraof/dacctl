@@ -8,7 +8,7 @@
 //! The volume set frame is the one exception: `[0x01, 0x10, 0xEF, v, v, 0, 0, 0]`.
 
 use crate::driver::{Driver, Error, Update};
-use crate::model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec};
+use crate::model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec, Unit};
 use crate::transport::{HidId, Packet, ReplyMatch, Request};
 
 pub const VENDOR_ID: u16 = 0x2FC6;
@@ -305,7 +305,7 @@ const DSD_FILTERS: &[Choice] =
 const PCM_TRIM: &[Choice] = &[choice(0, "0db", "0 dB"), choice(1, "-1db", "-1 dB"), choice(2, "-2db", "-2 dB")];
 
 const fn spec(id: SettingId, label: &'static str, kind: SettingKind) -> SettingSpec {
-    SettingSpec { id, label, kind }
+    SettingSpec { id, label, kind, unit: Unit::NONE }
 }
 
 const TONFA_SETTINGS: &[SettingSpec] = &[
