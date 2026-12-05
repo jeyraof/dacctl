@@ -156,4 +156,4 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 
 | 장비 | 전송 | 상태 |
 | --- | --- | --- |
-| FiiO BTR25 | 미조사 (Bluetooth 수신기라 BLE 제어 가능성이 있으나 미확인) | L0 예정 |
+| FiiO BTR25 | USB HID 리포트 `0x07` ([FiiO HID](protocols/fiio/hid.md)) | L1 문서화, L2 예정 |
