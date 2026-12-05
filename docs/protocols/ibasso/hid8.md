@@ -3,16 +3,21 @@
 iBasso의 최신 동글 DAC 일부가 쓰는 **8바이트 HID 출력 리포트** 기반 제어 프로토콜입니다.
 모델별 필드 의미는 각 모델 문서에 따로 정리했습니다.
 
-- [DC-Tonfa](dc-tonfa.md)
-- [DC-Elite](dc-elite.md)
+- [DC-Tonfa](dc-tonfa.md) (실기기 확인)
+- [DC-Elite](dc-elite.md) (실기기 확인)
+- [DC07 Pro](dc07-pro.md) (공식 웹앱 기준, 실기기 미확인)
+- [DC07 Ultra](dc07-ultra.md) (공식 웹앱 기준, 실기기 미확인)
+- [DC-Nunchaku](dc-nunchaku.md) (공식 웹앱 기준, 실기기 미확인)
 
-같은 계열로 보이는 모델(이 문서 범위 밖, 미검증): DC07 Pro, DC07 Ultra, DC-Nunchaku.
+같은 계열: DC07 Pro, DC07 Ultra, DC-Nunchaku는 공식 웹앱에서 Tonfa와 같은 기본 컨트롤러를 쓰고, 조회 명령과 초기화 순서도 Tonfa와 같습니다.
+필드 배치는 모델마다 조금씩 다릅니다. 이 세 모델은 실기기로 확인한 적이 없어서, 이 문서에서 "실기기 확인"이라고 적은 내용은 Tonfa와 Elite에만 해당합니다.
 
 ## 출처와 검증 상태
 
 | 출처 | 내용 | 신뢰도 |
 | --- | --- | --- |
 | 공식 iBasso UAC Web APP (`https://ibasso.com/uac/`, 번들 `index-CGS7YA-J.js`, `TonfaView-*.js`, `Dc07View-*.js`), 2026-12-06 기준 | 프레임 바이트, 응답 매칭, 초기화 순서, 값 라벨 | 높음 (제조사 구현) |
+| 같은 웹앱의 `Dc07ProView-Dg3ovKJ5.js`, `Dc07UltraView-PRt210-W.js`, `Dc09View-dNuraZ_s.js` (2026-12-06 내려받음, 번들 해시는 위와 같은 `CGS7YA-J`) | DC07 Pro, DC07 Ultra, DC-Nunchaku의 필드 배치와 화면 | 높음 (제조사 구현). 실기기 미확인 |
 | 실기기 테스트 (2026-12-06) | 공식 웹앱으로 Tonfa와 Elite 모두 정상 제어됨을 확인 | 웹앱 동작 검증됨 |
 | dacctl 웹앱 실기기 로그 (2026-12-06) | 두 모델의 조회 응답, 설정 에코, Tonfa 볼륨 자발 보고의 실제 바이트 | 실기기 확인 |
 | [dum1pr0/ibasso-control](https://github.com/dum1pr0/ibasso-control) (Android 앱 2.1.9 정적 분석) | 프레임 구조 교차 확인. Elite 필드 하나의 해석이 다름 ([DC-Elite](dc-elite.md#미해결-항목) 참고) | 중간 |
@@ -25,6 +30,9 @@ iBasso의 최신 동글 DAC 일부가 쓰는 **8바이트 HID 출력 리포트**
 | --- | --- | --- | --- |
 | DC-Tonfa | `0x2FC6` (12230) | `0x6011` (24593) | `iBasso DC-Tonfa` |
 | DC-Elite | `0x2FC6` (12230) | `0xF0B5` (61621) | `iBasso DC-Elite` |
+| DC07 Pro | `0x2FC6` (12230) | `0xF0B7` (61623) | `iBasso DC07 Pro` (웹앱 표 기준, 미확인) |
+| DC07 Ultra | `0x2FC6` (12230) | `0xF124` (61732) | `iBasso DC07 Ultra` (웹앱 표 기준, 미확인) |
+| DC-Nunchaku | `0x2FC6` (12230) | `0xF0B9` (61625) | `iBasso DC-Nunchaku` (웹앱 표 기준, 미확인) |
 
 - 공식 웹앱은 `navigator.hid.requestDevice()` 필터에 **VID만** 넣습니다 (`0x0661`, `0x262A`, `0x2FC6`). 그런 다음 (VID, PID) 표로 모델을 고르고,
   표에 없으면 product string(대소문자 무시)으로 한 번 더 찾습니다.
@@ -82,8 +90,8 @@ iBasso의 최신 동글 DAC 일부가 쓰는 **8바이트 HID 출력 리포트**
 | `0x42` | `ID_GET_VOLUME_LEFT_2` | Volume 조회 |
 | `0x58` | `ID_GET_FPGA_VERSION` | FPGA 버전 조회 |
 | `0x59` | `ID_GET_FILTER` | Filter 그룹 조회 |
-| `0x60` | `ID_GET_SPDIF` | Codec 그룹 조회 (Tonfa) |
-| `0x61` | `ID_GET_VOLUME_KEY_CONTROL` | Screen 그룹 조회 |
+| `0x60` | `ID_GET_SPDIF` | Codec 그룹 조회 (Elite 외 모든 모델) |
+| `0x61` | `ID_GET_VOLUME_KEY_CONTROL` | Screen 그룹 조회 (Elite 외 모든 모델) |
 | `0x62` | `ID_GET_INIT` | Codec 그룹 조회 (Elite) |
 | `0x00` | `ID_PCM_NATIVE_REPORT` | 장치 → 호스트 자발 보고에서만 나타남 |
 
@@ -95,10 +103,10 @@ iBasso의 최신 동글 DAC 일부가 쓰는 **8바이트 HID 출력 리포트**
 | --- | --- | --- | --- |
 | FPGA 버전 | `58 F1 0E 00 00 00 00 00` | `0x58` | 공통 |
 | Filter | `59 21 DE 00 00 00 00 00` | `0x59` | 공통 |
-| Volume | `42 11 EE 00 00 00 00 00` | `0x42` | Tonfa |
-| Codec | `60 31 CE 00 00 00 00 00` | `0x60` | Tonfa |
+| Volume | `42 11 EE 00 00 00 00 00` | `0x42` | Tonfa, DC07 Pro, DC07 Ultra, DC-Nunchaku |
+| Codec | `60 31 CE 00 00 00 00 00` | `0x60` | Tonfa, DC07 Pro, DC07 Ultra, DC-Nunchaku |
 | Codec | `62 31 CE 00 00 00 00 00` | `0x62` | Elite |
-| Screen | `61 41 BE 00 00 00 00 00` | `0x61` | Tonfa |
+| Screen | `61 41 BE 00 00 00 00 00` | `0x61` | Tonfa, DC07 Pro, DC07 Ultra, DC-Nunchaku |
 
 ### 설정 (응답을 기다리지 않음)
 
@@ -125,6 +133,7 @@ iBasso의 최신 동글 DAC 일부가 쓰는 **8바이트 HID 출력 리포트**
   | --- | --- | --- |
   | Tonfa | 조회 프레임의 `CODE ~CODE 00`을 그대로 돌려줌. 단, FPGA 버전 응답만 `00 FF 00` | `61 41 BE …` → `61 41 BE 00 00 01 00 00` |
   | Elite | 항상 `00 FF 00` | `62 31 CE …` → `62 00 FF 00 00 00 01 00` |
+  | DC07 Pro, DC07 Ultra, DC-Nunchaku | 미확인 (실기기 응답을 본 적 없음) | — |
 
 - 공식 웹앱은 `byte0`으로 응답을 짝지어 기다립니다. **타임아웃은 500ms이고 재시도는 하지 않습니다.**
   실기기 응답 시간은 30~65ms였습니다.
@@ -157,7 +166,7 @@ iBasso의 최신 동글 DAC 일부가 쓰는 **8바이트 HID 출력 리포트**
 - **Tonfa 볼륨은 실기기 확인:** 장치의 볼륨 버튼을 누를 때마다 `00 12 ED 00 <v> <v> 00 00`이 옵니다.
   `byte2`는 `~CODE`, `byte3`은 `00`이고, `byte4`와 `byte5`에 같은 볼륨 값이 옵니다.
 - **Tonfa Codec 그룹도 실기기 확인:** 장치에서 게인을 바꾸면 `00 32 CD 00 <F0> <F1> <F2> <F3>`이 옵니다 (`byte2` = `~CODE`).
-  Filter·Screen 그룹의 자발 보고와 Elite의 자발 보고는 아직 관찰되지 않았습니다.
+  Filter·Screen 그룹의 자발 보고와 Elite의 자발 보고는 아직 관찰되지 않았습니다. DC07 Pro, DC07 Ultra, DC-Nunchaku의 자발 보고도 미확인입니다.
 - 공식 웹앱은 Codec 그룹 자발 보고를 모델과 상관없이 Tonfa 배치로 해석합니다. Elite에서는 잘못된 해석이므로, **구현은 모델별 배치로 해석해야 합니다.**
 
 ## 그룹 쓰기 규칙: read-modify-write
@@ -167,6 +176,22 @@ iBasso의 최신 동글 DAC 일부가 쓰는 **8바이트 HID 출력 리포트**
   공식 웹앱은 모르는 필드를 `0`으로 채워 보내지만, 이러면 다른 설정이 의도치 않게 바뀔 수 있습니다. 구현에서는 조회 전 쓰기를 거부합니다.
 - Volume은 예외입니다. 프레임에 다른 설정이 없으므로 조회 없이 써도 됩니다.
 
+### 공식 웹앱이 항상 `00`으로 쓰는 필드
+
+공식 웹앱은 그룹 프레임을 그 모델에서 아는 필드로만 채우고, 나머지 필드에는 조회 값과 상관없이 **항상 `00`**을 씁니다.
+아래 표에서 `00`이 아닌 칸은 마지막으로 조회한 값을 다시 씁니다 (설정 또는 보존).
+
+| 모델 | Filter `11 20 DF 00 F0 F1 F2 F3` | Codec `19 30 CF 00 F0 F1 F2 F3` | Screen `19 40 BF 00 F0 F1 F2 F3` | dacctl |
+| --- | --- | --- | --- | --- |
+| Tonfa | 필터, `00`, `00`, `00` | 동축, 밸런스, 게인, `00` | 회전, 키 잠금, 꺼짐 시간, `00` | **모든 필드를 조회 값으로 보존** (실기기에서 이대로 확인) |
+| Elite | 필터, DSD 필터, `00`, `00` | 동축, PCM Trim, PCM/DSD, Key Control (보존) | — | **모든 필드를 조회 값으로 보존** (실기기에서 이대로 확인) |
+| DC07 Pro | 필터, HP 필터, `00`, `00` | 동축, 밸런스, 게인, `00` | 회전, 키 잠금, 꺼짐 시간, `00` | 웹앱과 같은 바이트 |
+| DC07 Ultra | 필터, HP 필터, DAC 모드, DRE (보존) | 동축, 밸런스, 게인, `00` | 회전, 키 잠금, 꺼짐 시간, `00` | 웹앱과 같은 바이트 |
+| DC-Nunchaku | 필터, HP 필터, `00`, `00` | 동축, 밸런스, 게인, `00` | 회전, 키 잠금, 꺼짐 시간, Work Mode | 웹앱과 같은 바이트 |
+
+- Tonfa와 Elite는 실기기에서 "모든 필드 보존"으로 확인했고, 관찰된 조회 값에서는 웹앱과 같은 바이트가 나갔습니다. 그래서 그대로 둡니다.
+- 실기기로 확인하지 않은 모델은 웹앱과 바이트 단위로 같게 보냅니다. 장치가 `00` 자리에 다른 값을 보고해도 `00`으로 씁니다.
+
 ## 연결 절차
 
 1. HID 장치를 엽니다.
@@ -175,6 +200,7 @@ iBasso의 최신 동글 DAC 일부가 쓰는 **8바이트 HID 출력 리포트**
    - Tonfa: FPGA 버전 → Filter → Volume → Codec(`0x60`) → Screen.
      공식 웹앱은 FPGA 버전을 **두 번 연속** 조회합니다. 연결 직후 첫 조회가 유실될 수 있어서로 보이므로, 구현에서는 1회 재시도로 대신합니다.
    - Elite: FPGA 버전 → Filter → Codec(`0x62`).
+   - DC07 Pro, DC07 Ultra, DC-Nunchaku: Tonfa와 같은 순서. 공식 웹앱은 FPGA 버전을 한 번만 조회합니다 (dacctl은 1회 재시도).
 4. 초기 조회가 끝나면 모든 그룹의 현재 값을 알게 되므로 쓰기가 가능합니다.
 
 ## 타이밍과 견고성
@@ -182,7 +208,8 @@ iBasso의 최신 동글 DAC 일부가 쓰는 **8바이트 HID 출력 리포트**
 - 명령은 **하나씩** 보냅니다. 조회는 응답(또는 타임아웃)을 받은 뒤 다음 명령으로 넘어갑니다.
 - 공식 웹앱은 밸런스 슬라이더를 100ms 디바운스합니다. 연속으로 바뀌는 값(볼륨, 밸런스)은 디바운스하거나 마지막 값만 보내는 것을 권장합니다.
 - 공식 웹앱은 2초마다 장치가 연결되어 있는지 확인합니다 (`navigator.hid.getDevices()`).
-- 두 모델 모두 설정이 **장치에 저장됩니다** (웹앱 `persistsSettings: true`). 다시 연결할 때 값을 다시 보낼 필요가 없습니다.
+- Tonfa와 Elite는 설정이 **장치에 저장됩니다** (웹앱 `persistsSettings: true`). 다시 연결할 때 값을 다시 보낼 필요가 없습니다.
+  DC07 Pro, DC07 Ultra, DC-Nunchaku도 웹앱 값은 `persistsSettings: true`입니다 (실기기 미확인).
 
 ## 안전 수칙
 
