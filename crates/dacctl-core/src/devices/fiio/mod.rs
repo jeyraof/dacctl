@@ -27,6 +27,11 @@ pub mod fx25;
 pub mod ls_tc2;
 pub mod oak_nano;
 // fiio-desktop-legacy
+pub mod air_amp;
+pub mod br15_r2r;
+mod desktop;
+pub mod k13;
+pub mod k13_r2r;
 // fiio-adapter-hid
 
 use crate::model::DeviceModel;
@@ -78,6 +83,10 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &oak_nano::OAK_NANO,
     &fx25::FX25,
     // fiio-desktop-legacy
+    &k13::K13,
+    &k13_r2r::K13_R2R,
+    &br15_r2r::BR15_R2R,
+    &air_amp::AIR_AMP,
     // fiio-adapter-hid
 ];
 

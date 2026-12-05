@@ -20,3 +20,7 @@
 | `ls-tc2.webp` | FiiO LS-TC2 | https://fiiocontrol.fiio.com/static/png/FIIO%20LS-TC2-CazcYFjI.png (같은 웹앱, 222×151 투명 PNG) |
 | `oak-nano.webp` | FiiO OAK NANO | https://fiiocontrol.fiio.com/static/png/OAK%20NANO-CgzyRWHg.png (같은 웹앱, 222×151 투명 PNG) |
 | `fx25.webp` | FiiO FX25 | https://fiiocontrol.fiio.com/static/png/FIIO%20FX25-BkqsByY3.png (같은 웹앱, 222×151 투명 PNG) |
+| `k13.webp` | FiiO K13 | https://fiiocontrol.fiio.com/static/png/FIIO%20K13-Cu6hXHKN.png (공식 FiiO Control 웹앱의 제품 사진, 222×151 투명 배경) |
+| `k13-r2r.webp` | FiiO K13 R2R | https://fiiocontrol.fiio.com/static/png/FIIO%20K13%20R2R-BU9qQjDg.png (공식 FiiO Control 웹앱, 402×229 투명 배경) |
+| `br15-r2r.webp` | FiiO BR15 R2R | https://fiiocontrol.fiio.com/static/png/FIIO%20BR15%20R2R-Rr-JasQE.png (공식 FiiO Control 웹앱, 222×151 투명 배경) |
+| `air-amp.webp` | FiiO AIR AMP | https://fiiocontrol.fiio.com/static/png/FIIO%20AIR%20AMP-CpsT_Heq.png (공식 FiiO Control 웹앱, 222×151 투명 배경) |

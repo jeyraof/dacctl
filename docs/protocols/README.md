@@ -51,6 +51,10 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | LS-TC2 | USB HID | [fiio/ls-tc2.md](fiio/ls-tc2.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ, 전체 게인) | Unverified |
 | OAK NANO | USB HID | [fiio/oak-nano.md](fiio/oak-nano.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ, 전체 게인) | Unverified |
 | FX25 | USB HID | [fiio/fx25.md](fiio/fx25.md) | L2 구현 (EQ 켬/끔, 프리셋, 8밴드 PEQ(밴드 수 추정), 전체 게인) | Unverified |
+| K13 | USB HID | [fiio/k13.md](fiio/k13.md) | L2 구현 (공식 웹앱 4.5.2 기준: EQ 켬/끔, 프리셋, 10밴드 PEQ, 전체 게인, 저장) | Unverified |
+| K13 R2R | USB HID | [fiio/k13-r2r.md](fiio/k13-r2r.md) | L2 구현 (공식 웹앱 4.5.2 기준: EQ 켬/끔, 프리셋, 10밴드 PEQ, 전체 게인, 저장) | Unverified |
+| BR15 R2R | USB HID | [fiio/br15-r2r.md](fiio/br15-r2r.md) | L2 구현 (공식 웹앱 4.5.2 기준: EQ 켬/끔, 프리셋, 10밴드 PEQ (밴드 패스 없음), 전체 게인, 저장) | Unverified |
+| AIR AMP | USB HID | [fiio/air-amp.md](fiio/air-amp.md) | L2 구현 (공식 웹앱 4.5.2 기준: EQ 켬/끔, 프리셋, 10밴드 PEQ, 전체 게인, 저장) | Unverified |
 
 ## 공통 프로토콜 문서
 

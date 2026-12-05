@@ -462,3 +462,103 @@ describe("Session with FiiO IEMs and DSP cables (FX17, FP3, LS-TC2, OAK NANO, FX
     expect(session.driver.eq()!.bands[7]).toEqual({ freqHz: 8000, q: 0.7, gainDb: -12, filter: "high_shelf" });
   }, 15_000);
 });
+
+// fiio-desktop-legacy
+// Frames as the official app 4.5.2 sends them to these models (not checked on any of them); the simulators'
+// replies are assumed (src/mocks/fiio.ts). They wait 200 ms after every frame, so the tests run concurrently.
+describe.concurrent("Session with a FiiO desktop model (K13, K13 R2R, BR15 R2R, AIR AMP; unverified)", () => {
+  const MODELS = ["fiio.k13", "fiio.k13-r2r", "fiio.br15-r2r", "fiio.air-amp"];
+
+  /** The model's registered simulator (`?demo=<model id>`) and a session with it. */
+  function connect(modelId: string) {
+    const link = SIMULATORS[modelId].create() as MockFiioLink;
+    const session = new Session(link, new Driver(modelId));
+    return { link, session };
+  }
+
+  /** A frame as the official app builds it, unpadded. */
+  function official(head: [number, number], seq: number, cmd: number, payload: number[] = []): string {
+    const body = [...head, seq >> 8, seq & 0xff, cmd, payload.length, ...payload];
+    return hex(Uint8Array.from([...body, crc(body), 0xee]));
+  }
+
+  /** Command of each frame, `w` for writes, with the band for band frames. */
+  const commands = (frames: Uint8Array[]) => frames.map((f) => `${f[0] === 0xaa ? "w" : "r"}${f[4].toString(16)}${f[4] === 0x15 ? `.${f[6]}` : ""}`);
+  const bands = (head: "r" | "w") => [...Array(10).keys()].map((i) => `${head}15.${i}`);
+  const eqReads = ["r18", ...bands("r"), "r16", "r17"];
+
+  it.each(MODELS)("%s: reads the switch, then the EQ, in frames of their own length", async (modelId) => {
+    const { link, session } = connect(modelId);
+    expect(await session.init()).toBe(0);
+    expect(commands(link.sent)).toEqual(["r1a", ...eqReads]);
+    expect(link.sent.map((f) => f.length)).toEqual([8, 8, ...Array<number>(10).fill(9), 8, 8]);
+    expect(link.sent.map((f) => hex(f))).toEqual([
+      "BB 0B 00 00 1A 00 84 EE",
+      official([0xbb, 0x0b], 1, 0x18),
+      ...[...Array(10).keys()].map((i) => official([0xbb, 0x0b], 2 + i, 0x15, [i])),
+      official([0xbb, 0x0b], 12, 0x16),
+      official([0xbb, 0x0b], 13, 0x17),
+    ]);
+    expect([session.driver.value("eq_enabled"), session.driver.value("eq_preset")]).toEqual([1, 0xa0]);
+    expect(session.driver.eq()!.bands.map((b) => [b.freqHz, b.q, b.gainDb, b.filter])[0]).toEqual([32, 1, 0, "peaking"]);
+  });
+
+  it.each(MODELS)("%s: switches the EQ, chooses presets, applies and saves last", async (modelId) => {
+    const { link, session } = connect(modelId);
+    await session.init();
+    let before = link.sent.length;
+    await session.set("eq_enabled", 0);
+    expect(link.sent.slice(before).map((f) => hex(f))).toEqual([official([0xaa, 0x0a], 14, 0x1a, [0]), official([0xbb, 0x0b], 15, 0x1a)]);
+    expect(link.eqOn).toBe(0);
+    await expect(session.set("eq_preset", 0xa1)).rejects.toThrow("turn the EQ on");
+
+    // Turning the EQ on reads the whole EQ again, as the official app does.
+    before = link.sent.length;
+    await session.set("eq_enabled", 1);
+    expect(commands(link.sent.slice(before))).toEqual(["w1a", "r1a", ...eqReads]);
+    expect(hex(link.sent[before])).toBe(official([0xaa, 0x0a], 16, 0x1a, [1]));
+
+    before = link.sent.length;
+    await session.set("eq_preset", 0xf0);
+    expect(commands(link.sent.slice(before))).toEqual(["w16", "r16", ...bands("r"), "r17"]);
+    expect(hex(link.sent[before])).toBe(official([0xaa, 0x0a], before, 0x16, [0xf0]));
+    expect([link.preset, session.driver.value("eq_preset")]).toEqual([0xf0, 0xf0]);
+    await expect(session.setEq(session.driver.eq()!)).rejects.toThrow("built-in");
+
+    await session.set("eq_preset", 0xa1);
+    const eq = session.driver.eq()!;
+    eq.bands[2] = { freqHz: 1000, q: 1.41, gainDb: -3.5, filter: "low_shelf" };
+    eq.preampDb = -6;
+    before = link.sent.length;
+    await session.setEq(eq);
+    const applied = link.sent.slice(before);
+    expect(commands(applied)).toEqual([...bands("w"), "w17", ...bands("r"), "r17", "w19"]);
+    expect(hex(applied[2])).toBe(official([0xaa, 0x0a], before + 2, 0x15, [2, 0xff, 0xdd, 0x03, 0xe8, 0x00, 0x8d, 0x01]));
+    expect(hex(applied[10])).toBe(official([0xaa, 0x0a], before + 10, 0x17, [0xff, 0xc4]));
+    expect(hex(applied[22])).toBe(official([0xaa, 0x0a], before + 22, 0x19, [0xa1]));
+    expect(link.saved).toEqual([0xa1]);
+    expect(link.bands[2]).toEqual({ gain: -35, freq: 1000, q: 141, type: 1 });
+    expect(session.driver.eq()!.bands[2]).toEqual(eq.bands[2]);
+    // Nothing but the EQ commands, never a band count write, always report 7 and unpadded.
+    expect(link.sent.every((f) => [0x1a, 0x18, 0x15, 0x16, 0x17, 0x19].includes(f[4]) && f.length === 8 + f[5])).toBe(true);
+    expect(link.sent.some((f) => f[0] === 0xaa && f[4] === 0x18)).toBe(false);
+  }, 40_000);
+
+  it("refuses a band pass filter on the BR15 R2R before sending anything", async () => {
+    const { link, session } = connect("fiio.br15-r2r");
+    await session.init();
+    const eq = session.driver.eq()!;
+    eq.bands[4] = { ...eq.bands[4], filter: "band_pass" };
+    const before = link.sent.length;
+    await expect(session.setEq(eq)).rejects.toThrow("band pass");
+    expect(link.sent.length).toBe(before);
+  });
+
+  it("refuses the AIR AMP a preset its official table does not have", async () => {
+    const { link, session } = connect("fiio.air-amp");
+    await session.init();
+    const before = link.sent.length;
+    await expect(session.set("eq_preset", 7)).rejects.toThrow("not a valid value");
+    expect(link.sent.length).toBe(before);
+  });
+});
