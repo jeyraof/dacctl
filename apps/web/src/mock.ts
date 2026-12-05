@@ -119,7 +119,7 @@ const WALKPLAY_REPORT_ID = 0x4b;
  * Simulated NiceHCK Octave (WalkPlay HID), for UI work without hardware and for tests.
  *
  * It answers the queries in docs/protocols/walkplay/hid.md with the reply layouts captured from a real
- * Octave, and applies digital filter, balance and EQ writes. It is not a reference for the real
+ * Octave, and applies digital filter, balance, mic gain and EQ writes. It is not a reference for the real
  * device's behaviour.
  */
 export class MockWalkplayLink implements HidLink {
@@ -137,6 +137,8 @@ export class MockWalkplayLink implements HidLink {
   preamp: [number, number] = [0, 0];
   /** Preset number stored with the bands (1 is the official "Balanced"). */
   preset = 1;
+  /** Microphone gain, dB × 256 as int16 LE bytes. */
+  micGain: [number, number] = [0, 0];
   /** Every EQ commit frame received (`01 0A`, `01 01`, `01 04`). */
   readonly commits: number[][] = [];
   /** Channel gain bytes (left, right), dB × 256 as int16 LE. */
@@ -178,6 +180,7 @@ export class MockWalkplayLink implements HidLink {
         this.preset = frame[35];
       }
       if (cmd === 0x03) this.preamp = [b3, b4];
+      if (cmd === 0x02) this.micGain = [b3, b4];
       if (cmd === 0x0a || cmd === 0x01 || cmd === 0x04) this.commits.push(frame);
       return;
     }
@@ -198,7 +201,7 @@ export class MockWalkplayLink implements HidLink {
       case 0x11:
         return this.reply([0x80, 0x11, 0x02, this.digitalFilter, 0x00]);
       case 0x02:
-        return this.reply([0x80, 0x02, 0x02, 0x00, 0x00]);
+        return this.reply([0x80, 0x02, 0x02, ...this.micGain]);
       case 0x16:
         return this.reply([0x80, 0x16, 0x04, b3, ...(this.channelGain[b3] ?? [0, 0]), 0x00]);
     }

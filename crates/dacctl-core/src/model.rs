@@ -22,10 +22,12 @@ pub enum SettingId {
     ScreenOffKeyLock,
     ScreenRotation,
     ScreenTimeout,
+    /// Microphone input gain in dB.
+    MicGain,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 11] = [
+    pub const ALL: [SettingId; 12] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -37,6 +39,7 @@ impl SettingId {
         SettingId::ScreenOffKeyLock,
         SettingId::ScreenRotation,
         SettingId::ScreenTimeout,
+        SettingId::MicGain,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -53,6 +56,7 @@ impl SettingId {
             SettingId::ScreenOffKeyLock => "screen_off_key_lock",
             SettingId::ScreenRotation => "screen_rotation",
             SettingId::ScreenTimeout => "screen_timeout",
+            SettingId::MicGain => "mic_gain",
         }
     }
 

@@ -13,6 +13,9 @@ type OnChange = (value: number) => void;
 /** Minimum gap between writes while a slider is being dragged (docs/protocols/ibasso/hid8.md). */
 const SLIDER_INTERVAL_MS = 100;
 
+/** Sliders written only when released, as the vendor app does (each write also commits the DAC). */
+const COMMIT_ON_RELEASE = new Set(["mic_gain"]);
+
 /** Choices whose labels add up to at most this many characters render as buttons, others as a menu. */
 const SEGMENTED_MAX_CHARS = 30;
 
@@ -50,6 +53,7 @@ function row(spec: SettingSpec, id: string, wide = false): HTMLElement {
 
 function formatRange(key: string, value: number): string {
   if (key === "balance") return value === 0 ? "Centre" : `${value < 0 ? "L" : "R"} ${Math.abs(value)}`;
+  if (key === "mic_gain") return `${value > 0 ? "+" : ""}${value} dB`;
   return String(value);
 }
 
@@ -82,6 +86,7 @@ function rangeControl(
   input.addEventListener("input", () => {
     dragging = true;
     output.value = formatRange(spec.key, Number(input.value));
+    if (COMMIT_ON_RELEASE.has(spec.key)) return;
     if (timer === undefined) timer = setTimeout(flush, Math.max(0, lastSent + SLIDER_INTERVAL_MS - Date.now()));
   });
   input.addEventListener("change", () => {

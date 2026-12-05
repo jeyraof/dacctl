@@ -199,6 +199,17 @@ describe("Session with a WalkPlay device (Octave)", () => {
     expect(sent()).toHaveLength(before);
   });
 
+  it("writes the mic gain with a DAC commit and reads it back", async () => {
+    const { link, session, sent } = connectOctave();
+    await session.init();
+    expect(session.driver.value("mic_gain")).toBe(0);
+    await session.set("mic_gain", 6);
+    expect(sent().slice(-2)).toEqual(["01 02 02 00 06", "01 04"]);
+    expect(link.micGain).toEqual([0x00, 0x06]);
+    await session.init();
+    expect(session.driver.value("mic_gain")).toBe(6);
+  });
+
   it("ignores the media key report", async () => {
     const { link, session, updates } = connectOctave();
     await session.init();

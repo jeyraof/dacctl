@@ -192,6 +192,8 @@ pub struct WalkplayDriver {
     profile: &'static Profile,
     firmware: Option<String>,
     digital_filter: Option<u8>,
+    /// Microphone gain from the `MIC_GAIN` reply, in dB × 256.
+    mic_gain: Option<i16>,
     /// Channel gains from `CHANNEL_BALANCE` replies, in dB × 256 (left, right).
     channel_gain: [Option<i16>; 2],
     eq_bands: Vec<Option<RawBand>>,
@@ -209,6 +211,7 @@ impl WalkplayDriver {
             profile,
             firmware: None,
             digital_filter: None,
+            mic_gain: None,
             channel_gain: [None; 2],
             eq_bands: vec![None; bands],
             preamp: None,
@@ -233,6 +236,14 @@ impl WalkplayDriver {
         let SettingKind::Range { min, max, .. } = spec.kind else { return None };
         let db = (f64::from(right) - f64::from(left)) / 256.0;
         Some((db.round() as i32).clamp(min, max))
+    }
+
+    /// Microphone gain in whole dB, clamped to the model's range.
+    fn mic_gain_db(&self) -> Option<i32> {
+        let spec = self.profile.model.setting(SettingId::MicGain)?;
+        let SettingKind::Range { min, max, .. } = spec.kind else { return None };
+        let db = (f64::from(self.mic_gain?) / 256.0).round() as i32;
+        Some(db.clamp(min, max))
     }
 
     fn supports(&self, id: SettingId) -> bool {
@@ -297,7 +308,10 @@ impl Driver for WalkplayDriver {
                 self.preamp = Some(i16::from_le_bytes([r[3], r[4]]));
                 self.eq_updates()
             }
-            // Mic gain replies are not exposed yet.
+            CMD_MIC_GAIN if self.supports(SettingId::MicGain) && r.len() >= 5 => {
+                self.mic_gain = Some(i16::from_le_bytes([r[3], r[4]]));
+                self.mic_gain_db().map(|value| Update::Setting { id: SettingId::MicGain, value }).into_iter().collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -312,6 +326,16 @@ impl Driver for WalkplayDriver {
                 let v = value as u8;
                 self.digital_filter = Some(v);
                 Ok(vec![write(vec![WRITE, CMD_FILTER_TYPE, 1, v], DAC_SETTLE_MS)])
+            }
+            // As the official tool writes it: dB × 256, then `DAC_DONE`. The unit is unverified on
+            // hardware (devicePEQ scales differently).
+            SettingId::MicGain => {
+                self.mic_gain = Some((value * 256) as i16);
+                let [lo, hi] = db_bytes(value);
+                Ok(vec![
+                    write(vec![WRITE, CMD_MIC_GAIN, 2, lo, hi], FRAME_GAP_MS),
+                    write(vec![WRITE, CMD_DAC_DONE], FRAME_GAP_MS),
+                ])
             }
             SettingId::Balance => {
                 let gains = balance_gains(value);
@@ -333,6 +357,7 @@ impl Driver for WalkplayDriver {
         match id {
             SettingId::DigitalFilter => self.digital_filter.map(i32::from),
             SettingId::Balance => self.balance(),
+            SettingId::MicGain => self.mic_gain_db(),
             _ => None,
         }
     }
@@ -718,8 +743,24 @@ mod tests {
     }
 
     #[test]
-    fn mic_gain_replies_are_not_exposed_yet() {
+    fn mic_gain_read_and_write() {
         let mut d = OCTAVE.open();
-        assert!(d.handle_input(REPORT_ID, &report(&[0x80, 0x02, 2, 0, 0])).is_empty());
+        // Real reply at 0 dB (dacctl log).
+        assert_eq!(
+            d.handle_input(REPORT_ID, &report(&[0x80, 0x02, 0x02, 0x00, 0x00])),
+            vec![Update::Setting { id: SettingId::MicGain, value: 0 }]
+        );
+        // dB × 256, as the official tool writes and reads it.
+        d.handle_input(REPORT_ID, &report(&[0x80, 0x02, 0x02, 0x00, 0x06]));
+        assert_eq!(d.value(SettingId::MicGain), Some(6));
+        d.handle_input(REPORT_ID, &report(&[0x80, 0x02, 0x02, 0x00, 0xF4]));
+        assert_eq!(d.value(SettingId::MicGain), Some(-12));
+
+        let requests = d.set(SettingId::MicGain, 6).unwrap();
+        assert_eq!(data(&requests), vec![vec![0x01, 0x02, 0x02, 0x00, 0x06], vec![0x01, 0x04]]);
+        assert!(requests.iter().all(|r| r.reply.is_none() && r.settle_ms == 20));
+        assert_eq!(data(&d.set(SettingId::MicGain, -12).unwrap())[0], vec![0x01, 0x02, 0x02, 0x00, 0xF4]);
+        assert_eq!(d.value(SettingId::MicGain), Some(-12));
+        assert_eq!(d.set(SettingId::MicGain, 13), Err(Error::OutOfRange { id: SettingId::MicGain, value: 13 }));
     }
 }

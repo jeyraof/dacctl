@@ -33,6 +33,12 @@ const OCTAVE_SETTINGS: &[SettingSpec] = &[
         label: "Channel Balance",
         kind: SettingKind::Range { min: -47, max: 47, step: 1 },
     },
+    // Range as in the official web tool.
+    SettingSpec {
+        id: SettingId::MicGain,
+        label: "Microphone Gain",
+        kind: SettingKind::Range { min: -12, max: 12, step: 1 },
+    },
 ];
 
 const fn band(freq_hz: f64) -> EqBand {
@@ -117,8 +123,7 @@ const VOCAL: &[EqBand] = &[
 
 static OCTAVE_PROFILE: Profile = Profile {
     model: &OCTAVE,
-    // Same order as the official tool. Mic gain is queried so its reply shows up in the log; it is not
-    // exposed until its encoding is confirmed.
+    // Same order as the official tool.
     queries: &[Query::GlobalGain, Query::DigitalFilter, Query::MicGain, Query::ChannelBalance],
 };
 
