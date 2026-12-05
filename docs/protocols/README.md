@@ -7,7 +7,7 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 
 | 제조사 | 모델 | 전송 | 문서 | 단계 |
 | --- | --- | --- | --- | --- |
-| iBasso | DC-Tonfa | USB HID | [ibasso/dc-tonfa.md](ibasso/dc-tonfa.md) | L3 실기기 검증 (동축 출력·Volume Key Control·화면 꺼짐 시간 쓰기 미시험) |
+| iBasso | DC-Tonfa | USB HID | [ibasso/dc-tonfa.md](ibasso/dc-tonfa.md) | L3 실기기 검증 |
 | iBasso | DC-Elite | USB HID | [ibasso/dc-elite.md](ibasso/dc-elite.md) | L3 실기기 검증 (동축 출력 쓰기 미시험) |
 | NiceHCK | Octave | 미조사 | — | L0 예정 |
 | FiiO | BTR25 | 미조사 | — | L0 예정 |

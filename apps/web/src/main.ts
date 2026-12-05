@@ -24,6 +24,7 @@ const ui = {
   device: byId("device"),
   deviceName: byId("device-name"),
   firmware: byId("firmware"),
+  reread: byId<HTMLButtonElement>("reread"),
   settings: byId("settings"),
   log: byId("log"),
   logCount: byId("log-count"),
@@ -61,19 +62,34 @@ function hex4(n: number): string {
   return `0x${n.toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
-// Protocol log
+// Protocol log. Kept in sessionStorage so a reload or reconnect does not lose the evidence.
 
 const LOG_LIMIT = 1000;
-const logLines: string[] = [];
+const LOG_STORAGE_KEY = "dacctl.log";
 
-function appendLog({ time, kind, text }: LogEntry): void {
-  const d = new Date(time);
-  const stamp = `${d.toTimeString().slice(0, 8)}.${String(d.getMilliseconds()).padStart(3, "0")}`;
-  const line = `${stamp}  ${kind.toUpperCase().padEnd(5)} ${text}`;
+interface LogLine {
+  kind: LogEntry["kind"];
+  text: string;
+}
+
+const logLines: LogLine[] = [];
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+function saveLog(): void {
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+  try {
+    sessionStorage.setItem(LOG_STORAGE_KEY, JSON.stringify(logLines));
+  } catch {
+    // Storage full or unavailable: the on-screen log still works.
+  }
+}
+
+function pushLine(line: LogLine): void {
   logLines.push(line);
   const div = document.createElement("div");
-  div.className = `log-${kind}`;
-  div.textContent = line;
+  div.className = `log-${line.kind}`;
+  div.textContent = line.text;
   ui.log.append(div);
   if (logLines.length > LOG_LIMIT) {
     logLines.shift();
@@ -81,17 +97,39 @@ function appendLog({ time, kind, text }: LogEntry): void {
   }
   ui.logCount.textContent = `(${logLines.length})`;
   ui.log.scrollTop = ui.log.scrollHeight;
+  saveTimer ??= setTimeout(saveLog, 200);
+}
+
+function appendLog({ time, kind, text }: LogEntry): void {
+  const d = new Date(time);
+  const stamp = `${d.toTimeString().slice(0, 8)}.${String(d.getMilliseconds()).padStart(3, "0")}`;
+  pushLine({ kind, text: `${stamp}  ${kind.toUpperCase().padEnd(5)} ${text}` });
 }
 
 function logInfo(kind: LogEntry["kind"], text: string): void {
   appendLog({ time: Date.now(), kind, text });
 }
 
-ui.logCopy.addEventListener("click", () => void navigator.clipboard.writeText(logLines.join("\n")));
+function restoreLog(): void {
+  let saved: LogLine[] = [];
+  try {
+    saved = JSON.parse(sessionStorage.getItem(LOG_STORAGE_KEY) ?? "[]") as LogLine[];
+  } catch {
+    // Ignore a corrupt entry.
+  }
+  if (saved.length === 0) return;
+  for (const line of saved) pushLine(line);
+  logInfo("info", "page reloaded");
+}
+
+restoreLog();
+addEventListener("pagehide", saveLog);
+ui.logCopy.addEventListener("click", () => void navigator.clipboard.writeText(logLines.map((l) => l.text).join("\n")));
 ui.logClear.addEventListener("click", () => {
   logLines.length = 0;
   ui.log.replaceChildren();
   ui.logCount.textContent = "";
+  saveLog();
 });
 
 // Session lifecycle
@@ -139,13 +177,18 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
   ui.device.hidden = false;
   ui.connect.hidden = true;
   ui.disconnect.hidden = false;
-  setStatus(hid ? "Reading settings…" : "Reading settings… (simulated)", "busy");
   logInfo("info", `opened ${model.vendor} ${model.name}${hid ? "" : " (simulated)"}`);
+  await readSettings(current);
+}
 
+/** Runs the driver's status queries and reports the outcome. Used on connect and by "Re-read". */
+async function readSettings(current: Active): Promise<void> {
+  const suffix = current.hid ? "" : " (simulated)";
+  setStatus(`Reading settings…${suffix}`, "busy");
+  ui.reread.disabled = true;
   try {
-    const unanswered = await session.init();
+    const unanswered = await current.session.init();
     if (active !== current) return;
-    const suffix = hid ? "" : " (simulated)";
     if (unanswered > 0) {
       setStatus(`Connected${suffix}`, "warn");
       showNotice(
@@ -160,6 +203,8 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
     logInfo("error", message(error));
     await stop("Connection lost");
     showNotice(`Lost the device while reading its settings: ${message(error)}`);
+  } finally {
+    ui.reread.disabled = false;
   }
 }
 
@@ -245,6 +290,12 @@ ui.demoLinks.append(
 );
 
 ui.disconnect.addEventListener("click", () => void stop());
+ui.reread.addEventListener("click", () => {
+  if (!active) return;
+  showNotice(null);
+  logInfo("info", "re-reading settings");
+  void readSettings(active);
+});
 
 const demo = new URLSearchParams(location.search).get("demo");
 const hasHid = "hid" in navigator;

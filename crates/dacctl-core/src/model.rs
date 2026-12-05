@@ -17,7 +17,8 @@ pub enum SettingId {
     PcmDsdVolumeMatch,
     /// Coaxial S/PDIF output.
     CoaxialOutput,
-    VolumeKeyControl,
+    /// `1` ignores the device's volume keys or knob while its screen is off.
+    ScreenOffKeyLock,
     ScreenRotation,
     ScreenTimeout,
 }
@@ -32,7 +33,7 @@ impl SettingId {
         SettingId::PcmTrim,
         SettingId::PcmDsdVolumeMatch,
         SettingId::CoaxialOutput,
-        SettingId::VolumeKeyControl,
+        SettingId::ScreenOffKeyLock,
         SettingId::ScreenRotation,
         SettingId::ScreenTimeout,
     ];
@@ -48,7 +49,7 @@ impl SettingId {
             SettingId::PcmTrim => "pcm_trim",
             SettingId::PcmDsdVolumeMatch => "pcm_dsd_volume_match",
             SettingId::CoaxialOutput => "coaxial_output",
-            SettingId::VolumeKeyControl => "volume_key_control",
+            SettingId::ScreenOffKeyLock => "screen_off_key_lock",
             SettingId::ScreenRotation => "screen_rotation",
             SettingId::ScreenTimeout => "screen_timeout",
         }

@@ -129,7 +129,7 @@ impl Variant {
             (Variant::Tonfa, Balance) => Slot::Field { group: Group::Codec, index: 1, offset: BALANCE_CENTRE },
             (Variant::Tonfa, Gain) => field(Group::Codec, 2),
             (Variant::Tonfa, ScreenRotation) => field(Group::Screen, 0),
-            (Variant::Tonfa, VolumeKeyControl) => field(Group::Screen, 1),
+            (Variant::Tonfa, ScreenOffKeyLock) => field(Group::Screen, 1),
             (Variant::Tonfa, ScreenTimeout) => field(Group::Screen, 2),
             (Variant::Elite, DigitalFilter) => field(Group::Filter, 0),
             (Variant::Elite, DsdFilter) => field(Group::Filter, 1),
@@ -313,7 +313,7 @@ const TONFA_SETTINGS: &[SettingSpec] = &[
     spec(SettingId::Gain, "Gain", SettingKind::Choice(GAIN_2)),
     spec(SettingId::DigitalFilter, "Digital Filter", SettingKind::Choice(TONFA_FILTERS)),
     spec(SettingId::CoaxialOutput, "Coaxial Output", SettingKind::Toggle),
-    spec(SettingId::VolumeKeyControl, "Volume Key Control", SettingKind::Toggle),
+    spec(SettingId::ScreenOffKeyLock, "Lock Volume Knob When Screen Off", SettingKind::Toggle),
     spec(SettingId::ScreenRotation, "Screen Rotation", SettingKind::Choice(SCREEN_ROTATION)),
     spec(SettingId::ScreenTimeout, "Screen Timeout", SettingKind::Choice(SCREEN_TIMEOUT)),
 ];
@@ -449,7 +449,7 @@ mod tests {
         d.handle_input(&[97, 0, 0, 0, 0, 0, 2, 0]);
         assert_eq!(only(d.set(ScreenTimeout, 3)), vec![25, 64, 191, 0, 0, 0, 3, 0]);
         assert_eq!(only(d.set(ScreenRotation, 1)), vec![25, 64, 191, 0, 1, 0, 3, 0]);
-        assert_eq!(only(d.set(VolumeKeyControl, 1)), vec![25, 64, 191, 0, 1, 1, 3, 0]);
+        assert_eq!(only(d.set(ScreenOffKeyLock, 1)), vec![25, 64, 191, 0, 1, 1, 3, 0]);
     }
 
     #[test]
@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(d.handle_input(&[0x42, 0x11, 0xEE, 0, 0x28, 0x28, 0, 0]), vec![setting(Volume, 40)]);
         d.handle_input(&[0x60, 0x31, 0xCE, 0, 0, 0x0A, 0, 0]);
         d.handle_input(&[0x61, 0x41, 0xBE, 0, 0, 1, 0, 0]);
-        assert_eq!(d.value(VolumeKeyControl), Some(1));
+        assert_eq!(d.value(ScreenOffKeyLock), Some(1));
         // Pressing the volume buttons on the device.
         assert_eq!(d.handle_input(&[0x00, 0x12, 0xED, 0, 0x27, 0x27, 0, 0]), vec![setting(Volume, 39)]);
         // Writes the device accepted.
@@ -544,6 +544,17 @@ mod tests {
         assert_eq!(only(d.set(Balance, -10)), vec![0x19, 0x30, 0xCF, 0, 0, 0x00, 0, 0]);
         assert_eq!(only(d.set(Balance, 10)), vec![0x19, 0x30, 0xCF, 0, 0, 0x14, 0, 0]);
         assert_eq!(only(d.set(ScreenRotation, 1)), vec![0x19, 0x40, 0xBF, 0, 1, 1, 0, 0]);
+        assert_eq!(only(d.set(ScreenRotation, 0)), vec![0x19, 0x40, 0xBF, 0, 0, 1, 0, 0]);
+        assert_eq!(only(d.set(ScreenOffKeyLock, 0)), vec![0x19, 0x40, 0xBF, 0, 0, 0, 0, 0]);
+        assert_eq!(only(d.set(ScreenOffKeyLock, 1)), vec![0x19, 0x40, 0xBF, 0, 0, 1, 0, 0]);
+        assert_eq!(only(d.set(Balance, 0)), vec![0x19, 0x30, 0xCF, 0, 0, 0x0A, 0, 0]);
+        assert_eq!(only(d.set(CoaxialOutput, 1)), vec![0x19, 0x30, 0xCF, 0, 1, 0x0A, 0, 0]);
+        assert_eq!(only(d.set(CoaxialOutput, 0)), vec![0x19, 0x30, 0xCF, 0, 0, 0x0A, 0, 0]);
+        // Switching the gain on the device.
+        assert_eq!(
+            d.handle_input(&[0x00, 0x32, 0xCD, 0, 0, 0x0A, 1, 0]),
+            vec![setting(Balance, 0), setting(Gain, 1), setting(CoaxialOutput, 0)]
+        );
     }
 
     #[test]

@@ -151,6 +151,15 @@ main {
   font-size: 17px;
 }
 
+.device-head h2 {
+  flex: 1;
+}
+
+.device-head button {
+  padding: 3px 10px;
+  font-size: 13px;
+}
+
 .settings {
   display: grid;
 }
