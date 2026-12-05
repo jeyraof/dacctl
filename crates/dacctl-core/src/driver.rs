@@ -1,13 +1,19 @@
 use std::fmt;
 
+use crate::eq::Eq;
 use crate::model::{DeviceModel, SettingId};
 use crate::transport::Request;
 
 /// A state change learned from the device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Update {
-    Setting { id: SettingId, value: i32 },
+    Setting {
+        id: SettingId,
+        value: i32,
+    },
     Firmware(String),
+    /// The EQ changed or became known. Read it with [`Driver::eq`].
+    Eq,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +27,12 @@ pub enum Error {
     /// The setting shares a packet with other settings whose current values are not known yet.
     /// Finish the init requests first.
     NotReady(SettingId),
+    /// The device has no EQ.
+    NoEq,
+    /// The EQ write needs device state that is not known yet. Finish the init requests first.
+    EqNotReady,
+    /// The EQ is outside what the device accepts.
+    InvalidEq(String),
 }
 
 impl fmt::Display for Error {
@@ -33,6 +45,9 @@ impl fmt::Display for Error {
             Error::NotReady(id) => {
                 write!(f, "current state for `{}` is not known yet", id.key())
             }
+            Error::NoEq => write!(f, "device has no EQ"),
+            Error::EqNotReady => write!(f, "current EQ state is not known yet"),
+            Error::InvalidEq(reason) => write!(f, "invalid EQ: {reason}"),
         }
     }
 }
@@ -57,4 +72,14 @@ pub trait Driver: Send {
     fn value(&self, id: SettingId) -> Option<i32>;
 
     fn firmware(&self) -> Option<&str>;
+
+    /// Last known EQ, once the device has reported all of it. `None` for devices without EQ.
+    fn eq(&self) -> Option<Eq> {
+        None
+    }
+
+    /// Builds the requests that apply a whole EQ. The new EQ is assumed to apply.
+    fn set_eq(&mut self, _eq: &Eq) -> Result<Vec<Request>, Error> {
+        Err(Error::NoEq)
+    }
 }

@@ -337,3 +337,104 @@ input:disabled {
 a {
   color: var(--accent);
 }
+
+.eq {
+  display: grid;
+  gap: 12px;
+}
+
+.eq-curve {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.eq-curve .grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.eq-curve .grid.zero {
+  stroke: var(--muted);
+  stroke-dasharray: 3 3;
+}
+
+.eq-curve .axis {
+  fill: var(--muted);
+  font-size: 10px;
+}
+
+.eq-curve .curve {
+  fill: none;
+  stroke-width: 2;
+}
+
+.eq-curve .device {
+  stroke: var(--accent);
+}
+
+.eq-curve.edited .device {
+  stroke: var(--muted);
+  stroke-dasharray: 4 3;
+}
+
+.eq-curve .draft {
+  stroke: var(--accent);
+}
+
+.eq-bands {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.eq-bands th {
+  font-weight: 500;
+  text-align: left;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 4px;
+}
+
+.eq-bands td {
+  padding: 3px 4px;
+  border-top: 1px solid var(--line);
+}
+
+.eq-bands input[type="number"] {
+  width: 76px;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+}
+
+.eq-bands td.gain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.eq-bands td.gain input[type="range"],
+.eq-preamp input[type="range"] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.eq-preamp {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.eq-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.eq-message {
+  font-size: 13px;
+}

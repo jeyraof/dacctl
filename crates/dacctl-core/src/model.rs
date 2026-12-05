@@ -1,4 +1,5 @@
 use crate::driver::Driver;
+use crate::eq::EqSpec;
 use crate::transport::HidId;
 
 /// Vendor-neutral identifier of a user-facing setting.
@@ -113,6 +114,8 @@ pub struct DeviceModel {
     /// USB product strings that select this model when the PID is unknown (case-insensitive).
     pub product_names: &'static [&'static str],
     pub settings: &'static [SettingSpec],
+    /// Parametric EQ, for devices that have one. See [`Driver::eq`].
+    pub eq: Option<&'static EqSpec>,
     pub(crate) open: fn() -> Box<dyn Driver>,
 }
 

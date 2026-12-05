@@ -13,7 +13,7 @@
 | --- | --- | --- | --- |
 | iBasso | DC-Tonfa | USB HID | L3 실기기 검증 |
 | iBasso | DC-Elite | USB HID | L3 실기기 검증 |
-| NiceHCK | Octave | USB HID | L2 일부 구현 (PEQ 제외) |
+| NiceHCK | Octave | USB HID | L3 실기기 검증 |
 | FiiO | BTR25 | 미조사 | 예정 |
 
 단계: L0 조사 → L1 문서화 → L2 코어 구현 → L3 실기기 검증. 자세한 정의는 [아키텍처](docs/architecture.md#장비-지원-단계)를 보세요.

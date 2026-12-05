@@ -342,6 +342,7 @@ pub static DC_TONFA: DeviceModel = DeviceModel {
     hid_ids: &[HidId { vendor_id: VENDOR_ID, product_id: PRODUCT_ID_DC_TONFA }],
     product_names: &["iBasso DC-Tonfa"],
     settings: TONFA_SETTINGS,
+    eq: None,
     open: open_tonfa,
 };
 
@@ -352,6 +353,7 @@ pub static DC_ELITE: DeviceModel = DeviceModel {
     hid_ids: &[HidId { vendor_id: VENDOR_ID, product_id: PRODUCT_ID_DC_ELITE }],
     product_names: &["iBasso DC-Elite"],
     settings: ELITE_SETTINGS,
+    eq: None,
     open: open_elite,
 };
 

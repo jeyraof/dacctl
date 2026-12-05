@@ -38,6 +38,7 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | `Driver::init_requests()` | 연결 직후 보낼 조회 목록 |
 | `Driver::set(id, value)` | 설정 변경에 필요한 요청 목록 |
 | `Driver::handle_input(report_id, bytes)` | 입력 리포트를 해석해 상태 갱신 목록을 돌려줌. 번호 없는 리포트의 `report_id`는 0 |
+| `DeviceModel.eq`, `Driver::eq()`, `Driver::set_eq(eq)` | 파라메트릭 EQ가 있는 장비의 범위, 현재 값, 적용 요청. 밴드 계산과 응답 곡선은 `eq` 모듈 |
 | `Request` | 보낼 바이트, 응답 판별 규칙, 타임아웃, 재시도 횟수, 다음 요청까지 기다릴 시간(`settle_ms`) |
 
 설정은 제조사와 상관없이 같은 `SettingId`(예: `volume`, `digital_filter`, `balance`)로 표현합니다.
@@ -65,9 +66,9 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
 
 | 경로 | 역할 | 상태 |
 | --- | --- | --- |
-| `crates/dacctl-core` | 프로토콜 코어 | **구현됨** (iBasso HID8: DC-Tonfa, DC-Elite. WalkPlay HID: NiceHCK Octave 일부) |
+| `crates/dacctl-core` | 프로토콜 코어 | **구현됨** (iBasso HID8: DC-Tonfa, DC-Elite. WalkPlay HID: NiceHCK Octave) |
 | `crates/dacctl-wasm` | `wasm-bindgen` 바인딩. JS에 코어 API 노출 | **구현됨** |
-| `apps/web` | Chrome 웹앱 (WebHID 러너 + UI) | **구현됨** (DC-Tonfa, DC-Elite 실기기 확인) |
+| `apps/web` | Chrome 웹앱 (WebHID 러너 + UI, PEQ 편집기) | **구현됨** (DC-Tonfa, DC-Elite, NiceHCK Octave 실기기 확인) |
 | `crates/dacctl-native` | 데스크톱 러너 (hidapi, btleplug) + 테스트용 CLI | 필요 시 |
 | `crates/dacctl-ffi` | UniFFI 바인딩 (Kotlin/Swift) | 필요 시 |
 | `apps/desktop` | 데스크톱 앱 (Tauri 등) | 필요 시 |
@@ -141,5 +142,5 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 
 | 장비 | 전송 | 상태 |
 | --- | --- | --- |
-| NiceHCK Octave | USB HID, 리포트 ID `0x4B` ([WalkPlay HID](protocols/walkplay/hid.md)) | L2 일부 구현 (디지털 필터, 채널 밸런스, 펌웨어 버전). PEQ는 다음 단계 |
+| NiceHCK Octave | USB HID, 리포트 ID `0x4B` ([WalkPlay HID](protocols/walkplay/hid.md)) | L3 실기기 검증 (디지털 필터, 채널 밸런스, 10밴드 PEQ) |
 | FiiO BTR25 | 미조사 (Bluetooth 수신기라 BLE 제어 가능성이 있으나 미확인) | L0 예정 |

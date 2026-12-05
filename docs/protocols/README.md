@@ -9,7 +9,7 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | --- | --- | --- | --- | --- |
 | iBasso | DC-Tonfa | USB HID | [ibasso/dc-tonfa.md](ibasso/dc-tonfa.md) | L3 실기기 검증 |
 | iBasso | DC-Elite | USB HID | [ibasso/dc-elite.md](ibasso/dc-elite.md) | L3 실기기 검증 (동축 출력 쓰기 미시험) |
-| NiceHCK | Octave | USB HID | [nicehck/octave.md](nicehck/octave.md) | L2 일부 구현 (디지털 필터, 채널 밸런스, 펌웨어 버전) |
+| NiceHCK | Octave | USB HID | [nicehck/octave.md](nicehck/octave.md) | L3 실기기 검증 (디지털 필터, 채널 밸런스, 10밴드 PEQ) |
 | FiiO | BTR25 | 미조사 | — | L0 예정 |
 
 공통 프로토콜 문서:

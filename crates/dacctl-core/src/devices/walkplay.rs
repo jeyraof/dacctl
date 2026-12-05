@@ -8,6 +8,7 @@
 //! defined for each reply are read.
 
 use crate::driver::{Driver, Error, Update};
+use crate::eq::{Biquad, Eq, EqBand, EqSpec};
 use crate::model::{DeviceModel, SettingId, SettingKind};
 use crate::transport::{Packet, ReplyMatch, Request};
 
@@ -17,9 +18,13 @@ const READ: u8 = 0x80;
 const WRITE: u8 = 0x01;
 
 // Commands, named as in the official NiceHCK web tool.
+const CMD_SET_EQ_TO_FLASH: u8 = 0x01;
 const CMD_MIC_GAIN: u8 = 0x02;
+/// EQ global gain (preamp).
 const CMD_DAC: u8 = 0x03;
+const CMD_DAC_DONE: u8 = 0x04;
 const CMD_EQ: u8 = 0x09;
+const CMD_EQ_DONE: u8 = 0x0A;
 const CMD_VERSION: u8 = 0x0C;
 const CMD_FILTER_TYPE: u8 = 0x11;
 const CMD_CHANNEL_BALANCE: u8 = 0x16;
@@ -30,6 +35,13 @@ const QUERY_RETRIES: u8 = 1;
 const FRAME_GAP_MS: u32 = 20;
 /// Other WalkPlay devices drop writes for up to ~600 ms after a digital filter change (devicePEQ).
 const DAC_SETTLE_MS: u32 = 700;
+
+/// EQ band frames and replies are 36 bytes.
+const EQ_BAND_LEN: usize = 36;
+/// Filter type byte for a peaking band, the only type the official tool writes.
+const PEAKING: u8 = 2;
+/// Biquad coefficients are sent as signed Q2.30 fixed point.
+const Q30: f64 = (1u64 << 30) as f64;
 
 /// Digital filter values the protocol defines.
 const FILTER_TYPES: std::ops::RangeInclusive<u8> = 1..=5;
@@ -45,11 +57,10 @@ pub enum Query {
     ChannelBalance,
 }
 
-/// What differs between WalkPlay models.
+/// What differs between WalkPlay models. The EQ layout comes from [`DeviceModel::eq`].
 #[derive(Debug)]
 pub struct Profile {
     pub model: &'static DeviceModel,
-    pub eq_bands: u8,
     /// Sent in this order after the version and EQ band queries, as the official tool does.
     pub queries: &'static [Query],
 }
@@ -95,6 +106,73 @@ fn balance_gains(balance: i32) -> [i32; 2] {
     if balance > 0 { [-balance, 0] } else { [0, balance] }
 }
 
+/// `Math.round` as the official tool uses it: halves round up, also for negative numbers.
+fn js_round(x: f64) -> f64 {
+    (x + 0.5).floor()
+}
+
+/// One EQ band as the device stores it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RawBand {
+    freq_hz: u16,
+    /// Q × 256.
+    q: u16,
+    /// dB × 256.
+    gain: i16,
+}
+
+impl RawBand {
+    fn from_reply(r: &[u8]) -> RawBand {
+        RawBand {
+            freq_hz: u16::from_le_bytes([r[27], r[28]]),
+            q: u16::from_le_bytes([r[29], r[30]]),
+            gain: i16::from_le_bytes([r[31], r[32]]),
+        }
+    }
+
+    fn band(self) -> EqBand {
+        EqBand { freq_hz: f64::from(self.freq_hz), q: f64::from(self.q) / 256.0, gain_db: f64::from(self.gain) / 256.0 }
+    }
+}
+
+/// The 36-byte frame that writes one band, as the official tool builds it. `band` must already be
+/// quantized to the device's resolution. Fails when a coefficient does not fit in Q2.30: such a
+/// filter would wrap around on the device.
+fn band_frame(
+    index: u8,
+    band: &EqBand,
+    preset: u8,
+    preamp_db: i8,
+    sample_rate_hz: f64,
+) -> Result<(Vec<u8>, RawBand), String> {
+    let filter = Biquad::peaking(band, sample_rate_hz);
+    let coefficients = [filter.b[0], filter.b[1], filter.b[2], -filter.a[1], -filter.a[2]];
+    let mut out = vec![0u8; EQ_BAND_LEN];
+    out[..7].copy_from_slice(&[WRITE, CMD_EQ, 33, 0, index, 0, 0]);
+    for (k, c) in coefficients.into_iter().enumerate() {
+        let v = js_round(c * Q30);
+        if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&v) {
+            return Err(format!(
+                "band {}: filter is too strong for the device (lower the gain or raise the Q)",
+                index + 1
+            ));
+        }
+        out[7 + 4 * k..11 + 4 * k].copy_from_slice(&(v as i32).to_le_bytes());
+    }
+    let raw = RawBand {
+        freq_hz: band.freq_hz as u16,
+        q: js_round(band.q * 256.0) as u16,
+        gain: js_round(band.gain_db * 256.0) as i16,
+    };
+    out[27..29].copy_from_slice(&raw.freq_hz.to_le_bytes());
+    out[29..31].copy_from_slice(&raw.q.to_le_bytes());
+    out[31..33].copy_from_slice(&raw.gain.to_le_bytes());
+    out[33] = PEAKING;
+    out[34] = preamp_db as u8;
+    out[35] = preset;
+    Ok((out, raw))
+}
+
 /// Firmware version: ASCII from byte 3 up to the first `00` or `FF`, keeping only digits and dots.
 ///
 /// The official tool takes `byte2` as the string length, but the device does not write that byte in
@@ -112,11 +190,34 @@ pub struct WalkplayDriver {
     digital_filter: Option<u8>,
     /// Channel gains from `CHANNEL_BALANCE` replies, in dB × 256 (left, right).
     channel_gain: [Option<i16>; 2],
+    eq_bands: Vec<Option<RawBand>>,
+    /// EQ global gain from the `DAC` reply, in dB × 256.
+    preamp: Option<i16>,
+    /// Preset number the device reports in every band reply. Written back unchanged.
+    preset: Option<u8>,
 }
 
 impl WalkplayDriver {
     pub fn new(profile: &'static Profile) -> Self {
-        WalkplayDriver { profile, firmware: None, digital_filter: None, channel_gain: [None; 2] }
+        let bands = profile.model.eq.map_or(0, |eq| eq.bands);
+        WalkplayDriver {
+            profile,
+            firmware: None,
+            digital_filter: None,
+            channel_gain: [None; 2],
+            eq_bands: vec![None; bands],
+            preamp: None,
+            preset: None,
+        }
+    }
+
+    fn eq_spec(&self) -> Option<&'static EqSpec> {
+        self.profile.model.eq
+    }
+
+    /// `[Update::Eq]` once the whole EQ is known.
+    fn eq_updates(&self) -> Vec<Update> {
+        if self.eq().is_some() { vec![Update::Eq] } else { Vec::new() }
     }
 
     /// Balance from both channel gains: `right - left` in whole dB, so a quieter left channel leans
@@ -141,7 +242,7 @@ impl Driver for WalkplayDriver {
 
     fn init_requests(&self) -> Vec<Request> {
         let mut out = vec![read(vec![READ, CMD_VERSION], &[])];
-        for band in 0..self.profile.eq_bands {
+        for band in 0..self.eq_bands.len() as u8 {
             out.push(read(vec![READ, CMD_EQ, 0, 0, band], &[(4, band)]));
         }
         for query in self.profile.queries {
@@ -182,7 +283,16 @@ impl Driver for WalkplayDriver {
                 self.channel_gain[r[3] as usize] = Some(i16::from_le_bytes([r[4], r[5]]));
                 self.balance().map(|value| Update::Setting { id: SettingId::Balance, value }).into_iter().collect()
             }
-            // EQ, global gain and mic gain replies are not exposed yet.
+            CMD_EQ if r.len() >= EQ_BAND_LEN && (r[4] as usize) < self.eq_bands.len() => {
+                self.eq_bands[r[4] as usize] = Some(RawBand::from_reply(r));
+                self.preset = Some(r[35]);
+                self.eq_updates()
+            }
+            CMD_DAC if self.eq_spec().is_some() && r.len() >= 5 => {
+                self.preamp = Some(i16::from_le_bytes([r[3], r[4]]));
+                self.eq_updates()
+            }
+            // Mic gain replies are not exposed yet.
             _ => Vec::new(),
         }
     }
@@ -224,6 +334,41 @@ impl Driver for WalkplayDriver {
 
     fn firmware(&self) -> Option<&str> {
         self.firmware.as_deref()
+    }
+
+    fn eq(&self) -> Option<Eq> {
+        self.eq_spec()?;
+        let bands = self.eq_bands.iter().map(|b| b.map(RawBand::band)).collect::<Option<Vec<_>>>()?;
+        Some(Eq { preamp_db: f64::from(self.preamp?) / 256.0, bands })
+    }
+
+    /// Writes every band, then commits them the way the official tool does: `EQ_DONE`,
+    /// `SET_EQ_TO_FLASH`, the global gain, `DAC_DONE`. This writes the device's flash every time.
+    fn set_eq(&mut self, eq: &Eq) -> Result<Vec<Request>, Error> {
+        let spec = self.eq_spec().ok_or(Error::NoEq)?;
+        spec.validate(eq).map_err(Error::InvalidEq)?;
+        let preset = self.preset.ok_or(Error::EqNotReady)?;
+        let eq = spec.quantize(eq);
+        let preamp = eq.preamp_db as i32;
+
+        let mut requests = Vec::new();
+        let mut raw = Vec::new();
+        for (i, band) in eq.bands.iter().enumerate() {
+            let (frame, stored) =
+                band_frame(i as u8, band, preset, preamp as i8, spec.sample_rate_hz).map_err(Error::InvalidEq)?;
+            requests.push(write(frame, FRAME_GAP_MS));
+            raw.push(Some(stored));
+        }
+        let [lo, hi] = db_bytes(preamp);
+        requests.extend([
+            write(vec![WRITE, CMD_EQ_DONE, 4, 0, 0, 0xFF, 0xFF], FRAME_GAP_MS),
+            write(vec![WRITE, CMD_SET_EQ_TO_FLASH], FRAME_GAP_MS),
+            write(vec![WRITE, CMD_DAC, 2, lo, hi], FRAME_GAP_MS),
+            write(vec![WRITE, CMD_DAC_DONE], FRAME_GAP_MS),
+        ]);
+        self.eq_bands = raw;
+        self.preamp = Some((preamp * 256) as i16);
+        Ok(requests)
     }
 }
 
@@ -371,11 +516,109 @@ mod tests {
         assert_eq!(d.set(SettingId::Balance, 48), Err(Error::OutOfRange { id: SettingId::Balance, value: 48 }));
     }
 
-    #[test]
-    fn eq_and_status_replies_are_not_exposed_yet() {
+    fn hex(s: &str) -> Vec<u8> {
+        s.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()).collect()
+    }
+
+    /// EQ band replies from a real Octave (dacctl log, 2026-12-06): the flat default setting.
+    const REAL_BANDS: [&str; 10] = [
+        "80 09 00 00 00 36 00 00 00 00 40 3D 99 1C 80 F1 6D E3 3F C3 66 E3 7F 0F 92 1C C0 14 00 C0 00 00 00 02 00 01",
+        "80 09 00 00 01 36 00 00 00 00 40 0D 82 47 80 C5 AA B8 3F F3 7D B8 7F 3B 55 47 C0 32 00 C0 00 00 00 02 00 01",
+        "80 09 00 00 02 36 00 00 00 00 40 D3 0D 8F 80 11 A5 71 3F 2D F2 70 7F EF 5A 8E C0 64 00 C0 00 00 00 02 00 01",
+        "80 09 00 00 03 36 00 00 00 00 40 83 41 1E 81 F1 86 E4 3E 7D BE E1 7E 0F 79 1B C1 C8 00 C0 00 00 00 02 00 01",
+        "80 09 00 00 04 36 00 00 00 00 40 5D 58 5F 99 FD D9 3E 2B A3 A7 A0 66 03 26 C1 D4 94 11 C0 00 00 00 02 00 01",
+        "80 09 00 00 05 36 00 00 00 00 40 BC 88 57 A7 4F 3A DA 22 44 77 A8 58 B1 C5 25 DD 58 1B C0 00 00 00 02 00 01",
+        "80 09 00 00 06 36 00 00 00 00 40 47 8F DC AC 00 00 00 20 B9 70 23 53 00 00 00 E0 40 1F C0 00 00 00 02 00 01",
+        "80 09 00 00 07 36 00 00 00 00 40 50 D9 23 C5 64 99 1A 16 B0 26 DC 3A 9C 66 E5 E9 D4 30 C0 00 00 00 02 00 01",
+        "80 09 00 00 08 36 00 00 00 00 40 7B 7A 3F D2 59 FB 59 12 85 85 C0 2D A7 04 A6 ED 98 3A C0 00 00 00 02 00 01",
+        "80 09 00 00 09 36 00 00 00 00 40 F1 DA AF E1 4A 3C 36 0F 0F 25 50 1E B6 C3 C9 F0 50 46 C0 00 00 00 02 00 01",
+    ];
+
+    fn octave_with_real_eq() -> Box<dyn Driver> {
         let mut d = OCTAVE.open();
-        let band0 = report(&[0x80, 0x09, 0, 0, 0, 0, 0xFF]);
-        assert!(d.handle_input(REPORT_ID, &band0).is_empty());
-        assert!(d.handle_input(REPORT_ID, &report(&[0x80, 0x03, 2, 0, 0])).is_empty());
+        for band in REAL_BANDS {
+            d.handle_input(REPORT_ID, &report(&hex(band)));
+        }
+        d.handle_input(REPORT_ID, &report(&hex("80 03 02 00 00")));
+        d
+    }
+
+    #[test]
+    fn eq_is_known_after_every_band_and_the_preamp() {
+        let mut d = OCTAVE.open();
+        for band in &REAL_BANDS[..9] {
+            assert!(d.handle_input(REPORT_ID, &report(&hex(band))).is_empty());
+        }
+        assert!(d.handle_input(REPORT_ID, &report(&hex(REAL_BANDS[9]))).is_empty());
+        assert_eq!(d.handle_input(REPORT_ID, &report(&hex("80 03 02 00 00"))), vec![Update::Eq]);
+        assert_eq!(d.eq(), Some(OCTAVE.eq.unwrap().default_eq()));
+    }
+
+    #[test]
+    fn band_frames_reproduce_the_real_coefficients() {
+        let mut d = octave_with_real_eq();
+        let requests = d.set_eq(&d.eq().unwrap()).unwrap();
+        for (i, band) in REAL_BANDS.iter().enumerate() {
+            let frame = requests[i].packet.data();
+            let real = hex(band);
+            assert_eq!(&frame[..7], &[0x01, 0x09, 0x21, 0x00, i as u8, 0x00, 0x00]);
+            // Coefficients, frequency, Q, gain and filter type as the device stores them.
+            assert_eq!(&frame[7..34], &real[7..34], "band {i}");
+            assert_eq!((frame[34], frame[35]), (0x00, 0x01), "preamp and preset");
+        }
+    }
+
+    #[test]
+    fn eq_commit_sequence_matches_the_vendor_tool() {
+        let mut d = octave_with_real_eq();
+        let mut eq = d.eq().unwrap();
+        eq.preamp_db = -3.0;
+        eq.bands[4].gain_db = 2.5;
+        let requests = d.set_eq(&eq).unwrap();
+        assert_eq!(requests.len(), 14);
+        assert!(requests.iter().all(|r| r.reply.is_none() && r.settle_ms == 20));
+        assert_eq!(requests[4].packet.data()[31..36], [0x80, 0x02, 0x02, 0xFD, 0x01]);
+        assert_eq!(
+            data(&requests[10..]),
+            vec![
+                vec![0x01, 0x0A, 0x04, 0x00, 0x00, 0xFF, 0xFF],
+                vec![0x01, 0x01],
+                vec![0x01, 0x03, 0x02, 0x00, 0xFD],
+                vec![0x01, 0x04],
+            ]
+        );
+        assert_eq!(d.eq().unwrap().preamp_db, -3.0);
+        assert_eq!(d.eq().unwrap().bands[4].gain_db, 2.5);
+    }
+
+    #[test]
+    fn eq_writes_are_checked() {
+        let mut d = OCTAVE.open();
+        let flat = OCTAVE.eq.unwrap().default_eq();
+        assert_eq!(d.set_eq(&flat), Err(Error::EqNotReady));
+
+        let mut d = octave_with_real_eq();
+        let mut eq = flat.clone();
+        eq.bands.pop();
+        assert!(matches!(d.set_eq(&eq), Err(Error::InvalidEq(_))));
+        let mut eq = flat.clone();
+        eq.bands[0].gain_db = 12.5;
+        assert!(matches!(d.set_eq(&eq), Err(Error::InvalidEq(_))));
+        // In range, but the coefficients would not fit in Q2.30 and wrap around on the device.
+        let mut eq = flat.clone();
+        eq.bands[9] = EqBand { freq_hz: 20_000.0, q: 0.2, gain_db: 12.0 };
+        let err = d.set_eq(&eq).unwrap_err();
+        assert_eq!(
+            err,
+            Error::InvalidEq("band 10: filter is too strong for the device (lower the gain or raise the Q)".into())
+        );
+        // A rejected write leaves the known state alone.
+        assert_eq!(d.eq(), Some(flat));
+    }
+
+    #[test]
+    fn mic_gain_replies_are_not_exposed_yet() {
+        let mut d = OCTAVE.open();
+        assert!(d.handle_input(REPORT_ID, &report(&[0x80, 0x02, 2, 0, 0])).is_empty());
     }
 }

@@ -4,6 +4,7 @@
 
 use crate::devices::walkplay::{Profile, Query, WalkplayDriver};
 use crate::driver::Driver;
+use crate::eq::{EqBand, EqSpec, Limits};
 use crate::model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec};
 use crate::transport::HidId;
 
@@ -34,9 +35,34 @@ const OCTAVE_SETTINGS: &[SettingSpec] = &[
     },
 ];
 
+const fn band(freq_hz: f64) -> EqBand {
+    EqBand { freq_hz, q: 0.75, gain_db: 0.0 }
+}
+
+/// From the official web tool's settings for PID 14787. The default bands match a real device.
+static OCTAVE_EQ: EqSpec = EqSpec {
+    bands: 10,
+    freq_hz: Limits { min: 20.0, max: 20_000.0, step: 1.0 },
+    gain_db: Limits { min: -12.0, max: 12.0, step: 1.0 / 256.0 },
+    q: Limits { min: 0.2, max: 12.0, step: 1.0 / 256.0 },
+    preamp_db: Limits { min: -12.0, max: 0.0, step: 1.0 },
+    sample_rate_hz: 96_000.0,
+    default_bands: &[
+        band(20.0),
+        band(50.0),
+        band(100.0),
+        band(200.0),
+        band(4500.0),
+        band(7000.0),
+        band(8000.0),
+        band(12_500.0),
+        band(15_000.0),
+        band(18_000.0),
+    ],
+};
+
 static OCTAVE_PROFILE: Profile = Profile {
     model: &OCTAVE,
-    eq_bands: 10,
     // Same order as the official tool. Mic gain is queried so its reply shows up in the log; it is not
     // exposed until its encoding is confirmed.
     queries: &[Query::GlobalGain, Query::DigitalFilter, Query::MicGain, Query::ChannelBalance],
@@ -53,5 +79,6 @@ pub static OCTAVE: DeviceModel = DeviceModel {
     hid_ids: &[HidId { vendor_id: VENDOR_ID, product_id: PRODUCT_ID_OCTAVE }],
     product_names: &["Octave"],
     settings: OCTAVE_SETTINGS,
+    eq: Some(&OCTAVE_EQ),
     open: open_octave,
 };

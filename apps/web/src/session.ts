@@ -1,4 +1,4 @@
-import type { DeviceRequest, Driver, Update } from "../wasm/dacctl_wasm.js";
+import type { DeviceRequest, Driver, Eq, Update } from "../wasm/dacctl_wasm.js";
 import type { HidLink } from "./link.ts";
 
 export type LogKind = "tx" | "rx" | "info" | "warn" | "error";
@@ -91,6 +91,17 @@ export class Session {
       }
     });
     return entry.done;
+  }
+
+  /** Applies a whole EQ. The driver builds the frames when its turn comes. */
+  setEq(eq: Eq): Promise<void> {
+    return this.enqueue(async () => {
+      const requests = this.driver.setEq(eq);
+      this.log("info", `set EQ (${requests.length} frames)`);
+      for (const request of requests) {
+        if (!(await this.run(request))) throw new Error(`no reply to ${hex(request.data)}`);
+      }
+    });
   }
 
   async close(): Promise<void> {

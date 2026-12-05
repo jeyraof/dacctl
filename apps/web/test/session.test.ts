@@ -161,6 +161,34 @@ describe("Session with a WalkPlay device (Octave)", () => {
     expect(session.driver.value("balance")).toBe(25);
   });
 
+  it("applies an EQ with the vendor commit sequence and reads it back", async () => {
+    const { link, session, sent } = connectOctave();
+    await session.init();
+    const eq = session.driver.eq()!;
+    expect(eq.bands.map((b) => b.freqHz)).toEqual([20, 50, 100, 200, 4500, 7000, 8000, 12500, 15000, 18000]);
+    eq.bands[4].gainDb = 2.5;
+    eq.preampDb = -3;
+    await session.setEq(eq);
+    const frames = sent().slice(-14);
+    expect(frames[4]).toMatch(/^01 09 21 00 04 00 00 /);
+    expect(frames[4]).toMatch(/ 94 11 C0 00 80 02 02 FD 01$/);
+    expect(frames.slice(10)).toEqual(["01 0A 04 00 00 FF FF", "01 01", "01 03 02 00 FD", "01 04"]);
+    expect(link.commits).toHaveLength(3);
+    await session.init();
+    expect(session.driver.eq()!.bands[4].gainDb).toBe(2.5);
+    expect(session.driver.eq()!.preampDb).toBe(-3);
+  });
+
+  it("rejects an EQ whose filter the device cannot represent", async () => {
+    const { session, sent } = connectOctave();
+    await session.init();
+    const before = sent().length;
+    const eq = session.driver.eq()!;
+    eq.bands[9] = { freqHz: 20000, q: 0.2, gainDb: 12 };
+    await expect(session.setEq(eq)).rejects.toThrow(/too strong/);
+    expect(sent()).toHaveLength(before);
+  });
+
   it("ignores the media key report", async () => {
     const { link, session, updates } = connectOctave();
     await session.init();

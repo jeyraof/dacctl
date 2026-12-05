@@ -1,6 +1,7 @@
 import "./style.css";
 import init, { Driver, hidVendorIds, identify, models, type Update } from "../wasm/dacctl_wasm.js";
 import { type Control, createControl } from "./controls.ts";
+import { createEqPanel, type EqPanel } from "./eq.ts";
 import { type HidLink, WebHidLink } from "./link.ts";
 import { createMock, MOCK_MODEL_IDS, type MockModel } from "./mock.ts";
 import { type LogEntry, Session } from "./session.ts";
@@ -26,6 +27,7 @@ const ui = {
   firmware: byId("firmware"),
   reread: byId<HTMLButtonElement>("reread"),
   settings: byId("settings"),
+  eqSlot: byId("eq-slot"),
   log: byId("log"),
   logCount: byId("log-count"),
   logCopy: byId<HTMLButtonElement>("log-copy"),
@@ -37,6 +39,7 @@ interface Active {
   /** `null` for a simulated device. */
   hid: HIDDevice | null;
   controls: Map<string, Control>;
+  eq: EqPanel | null;
 }
 
 let active: Active | null = null;
@@ -138,7 +141,8 @@ function applyUpdates(updates: Update[]): void {
   if (!active) return;
   for (const update of updates) {
     if (update.type === "setting") active.controls.get(update.key)?.show(update.value);
-    else ui.firmware.textContent = `Firmware ${update.version}`;
+    else if (update.type === "firmware") ui.firmware.textContent = `Firmware ${update.version}`;
+    else active.eq?.show(active.session.driver.eq());
   }
 }
 
@@ -160,7 +164,8 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
   const model = driver.model;
   const controls = new Map<string, Control>();
   const session = new Session(link, driver, { onUpdates: applyUpdates, onLog: appendLog });
-  const current: Active = { session, hid, controls };
+  const eq = model.eq ? createEqPanel(model.eq, { apply: (value) => session.setEq(value) }) : null;
+  const current: Active = { session, hid, controls, eq };
   active = current;
 
   ui.deviceName.textContent = `${model.vendor} ${model.name}`;
@@ -173,6 +178,7 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
       return control.root;
     }),
   );
+  ui.eqSlot.replaceChildren(...(eq ? [eq.root] : []));
   ui.intro.hidden = true;
   ui.device.hidden = false;
   ui.connect.hidden = true;
@@ -214,6 +220,7 @@ async function stop(status = "Not connected"): Promise<void> {
   active = null;
   await current.session.close().catch(() => undefined);
   ui.device.hidden = true;
+  ui.eqSlot.replaceChildren();
   ui.intro.hidden = false;
   ui.connect.hidden = false;
   ui.disconnect.hidden = true;

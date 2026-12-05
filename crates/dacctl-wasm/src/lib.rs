@@ -5,8 +5,9 @@
 //!
 //! Settings are addressed by their stable string key (`SettingId::key`), for example `"gain"`.
 
-use dacctl_core::{self as core, DeviceModel, HidDeviceInfo, SettingId, SettingKind, Update};
-use serde::Serialize;
+use dacctl_core::eq::{self, Limits};
+use dacctl_core::{self as core, DeviceModel, EqBand, EqSpec, HidDeviceInfo, SettingId, SettingKind, Update};
+use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -45,11 +46,45 @@ export interface ModelInfo {
   hidIds: HidId[];
   productNames: string[];
   settings: SettingSpec[];
+  /** Parametric EQ, or null when the device has none. */
+  eq: EqSpec | null;
+}
+
+export interface Limits {
+  min: number;
+  max: number;
+  /** Smallest step the device stores. */
+  step: number;
+}
+
+/** One peaking band. */
+export interface EqBand {
+  freqHz: number;
+  q: number;
+  gainDb: number;
+}
+
+export interface Eq {
+  preampDb: number;
+  bands: EqBand[];
+}
+
+export interface EqSpec {
+  bands: number;
+  freqHz: Limits;
+  gainDb: Limits;
+  q: Limits;
+  preampDb: Limits;
+  sampleRateHz: number;
+  /** The device's flat setting. */
+  defaultBands: EqBand[];
 }
 
 export type Update =
   | { type: "setting"; key: string; value: number }
-  | { type: "firmware"; version: string };
+  | { type: "firmware"; version: string }
+  /** The EQ changed or became known; read it with `Driver.eq()`. */
+  | { type: "eq" };
 "#;
 
 #[derive(Serialize)]
@@ -90,6 +125,87 @@ struct ModelInfoJs {
     hid_ids: Vec<HidIdJs>,
     product_names: &'static [&'static str],
     settings: Vec<SettingSpecJs>,
+    eq: Option<EqSpecJs>,
+}
+
+#[derive(Serialize)]
+struct LimitsJs {
+    min: f64,
+    max: f64,
+    step: f64,
+}
+
+impl From<Limits> for LimitsJs {
+    fn from(l: Limits) -> Self {
+        LimitsJs { min: l.min, max: l.max, step: l.step }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EqBandJs {
+    freq_hz: f64,
+    q: f64,
+    gain_db: f64,
+}
+
+impl From<&EqBand> for EqBandJs {
+    fn from(b: &EqBand) -> Self {
+        EqBandJs { freq_hz: b.freq_hz, q: b.q, gain_db: b.gain_db }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EqJs {
+    preamp_db: f64,
+    bands: Vec<EqBandJs>,
+}
+
+impl From<&core::Eq> for EqJs {
+    fn from(e: &core::Eq) -> Self {
+        EqJs { preamp_db: e.preamp_db, bands: e.bands.iter().map(EqBandJs::from).collect() }
+    }
+}
+
+impl From<EqJs> for core::Eq {
+    fn from(e: EqJs) -> Self {
+        core::Eq {
+            preamp_db: e.preamp_db,
+            bands: e.bands.into_iter().map(|b| EqBand { freq_hz: b.freq_hz, q: b.q, gain_db: b.gain_db }).collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EqSpecJs {
+    bands: usize,
+    freq_hz: LimitsJs,
+    gain_db: LimitsJs,
+    q: LimitsJs,
+    preamp_db: LimitsJs,
+    sample_rate_hz: f64,
+    default_bands: Vec<EqBandJs>,
+}
+
+impl From<&EqSpec> for EqSpecJs {
+    fn from(s: &EqSpec) -> Self {
+        EqSpecJs {
+            bands: s.bands,
+            freq_hz: s.freq_hz.into(),
+            gain_db: s.gain_db.into(),
+            q: s.q.into(),
+            preamp_db: s.preamp_db.into(),
+            sample_rate_hz: s.sample_rate_hz,
+            default_bands: s.default_bands.iter().map(EqBandJs::from).collect(),
+        }
+    }
+}
+
+fn eq_from_js(value: JsValue) -> Result<core::Eq, JsError> {
+    let eq: EqJs = serde_wasm_bindgen::from_value(value).map_err(|e| JsError::new(&e.to_string()))?;
+    Ok(eq.into())
 }
 
 #[derive(Serialize)]
@@ -97,6 +213,7 @@ struct ModelInfoJs {
 enum UpdateJs {
     Setting { key: &'static str, value: i32 },
     Firmware { version: String },
+    Eq,
 }
 
 fn model_info(model: &DeviceModel) -> ModelInfoJs {
@@ -124,6 +241,7 @@ fn model_info(model: &DeviceModel) -> ModelInfoJs {
                 },
             })
             .collect(),
+        eq: model.eq.map(EqSpecJs::from),
     }
 }
 
@@ -131,6 +249,7 @@ fn update_js(update: Update) -> UpdateJs {
     match update {
         Update::Setting { id, value } => UpdateJs::Setting { key: id.key(), value },
         Update::Firmware(version) => UpdateJs::Firmware { version },
+        Update::Eq => UpdateJs::Eq,
     }
 }
 
@@ -156,6 +275,16 @@ pub fn models() -> Result<JsValue, JsError> {
 #[wasm_bindgen(js_name = hidVendorIds, unchecked_return_type = "number[]")]
 pub fn hid_vendor_ids() -> Result<JsValue, JsError> {
     to_js(&core::hid_vendor_ids())
+}
+
+/// Total EQ response in dB (preamp plus every band) at each frequency, for drawing the curve.
+#[wasm_bindgen(js_name = eqResponse)]
+pub fn eq_response(
+    #[wasm_bindgen(unchecked_param_type = "Eq")] eq: JsValue,
+    sample_rate_hz: f64,
+    freqs_hz: &[f64],
+) -> Result<Vec<f64>, JsError> {
+    Ok(eq::response_db(&eq_from_js(eq)?, sample_rate_hz, freqs_hz))
 }
 
 /// Model id for a HID device, or `undefined` when it is not supported.
@@ -212,6 +341,26 @@ impl JsDriver {
     #[wasm_bindgen(getter)]
     pub fn firmware(&self) -> Option<String> {
         self.inner.firmware().map(str::to_owned)
+    }
+
+    /// Last known EQ, or `undefined` before the device reported all of it (or has no EQ).
+    #[wasm_bindgen(unchecked_return_type = "Eq | undefined")]
+    pub fn eq(&self) -> Result<JsValue, JsError> {
+        match self.inner.eq() {
+            Some(eq) => to_js(&EqJs::from(&eq)),
+            None => Ok(JsValue::UNDEFINED),
+        }
+    }
+
+    /// Builds the requests that apply a whole EQ. Throws when it is invalid or the device state it
+    /// needs is not known yet. Applying writes the device's flash.
+    #[wasm_bindgen(js_name = setEq)]
+    pub fn set_eq(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "Eq")] eq: JsValue,
+    ) -> Result<Vec<DeviceRequest>, JsError> {
+        let requests = self.inner.set_eq(&eq_from_js(eq)?)?;
+        Ok(requests.into_iter().map(DeviceRequest::from).collect())
     }
 }
 
