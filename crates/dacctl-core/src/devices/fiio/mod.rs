@@ -12,6 +12,13 @@ pub mod btr17;
 pub mod ka15;
 pub mod ka17;
 // snowsky-jade-legacy
+pub mod jadeaudio_ja11;
+pub mod jadeaudio_jiezi;
+mod snowsky_jade;
+pub mod snowsky_melody;
+pub mod snowsky_retro_nano;
+pub mod snowsky_tiny_a;
+pub mod snowsky_tiny_b;
 // fiio-dsp-cables
 // fiio-desktop-legacy
 // fiio-adapter-hid
@@ -52,6 +59,12 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &btr13::BTR13,
     &btr17::BTR17,
     // snowsky-jade-legacy
+    &snowsky_melody::MELODY,
+    &snowsky_tiny_a::TINY_A,
+    &snowsky_tiny_b::TINY_B,
+    &snowsky_retro_nano::RETRO_NANO,
+    &jadeaudio_jiezi::JIEZI,
+    &jadeaudio_ja11::JA11,
     // fiio-dsp-cables
     // fiio-desktop-legacy
     // fiio-adapter-hid

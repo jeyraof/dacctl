@@ -14,6 +14,21 @@ export const SIMULATORS: Simulators = {
   "fiio.btr13": { create: () => new MockFiioLink({ padded: false, replyStyle: "echoSeq", hasSwitch: false, eqOn: 1, bandQ: 100, preset: 7, presetValues: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11] }) },
   "fiio.btr17": { create: () => new MockFiioLink({ padded: false, replyStyle: "echoSeq", hasSwitch: false, eqOn: 1, bandQ: 100, preset: 0xa0, presetValues: [0, 1, 2, 3, 4, 5, 6, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xf0] }) },
   // snowsky-jade-legacy
+  // Official presets and band counts; reply styles and echoes assumed (see SNOWSKY_SIM).
+  "fiio.snowsky-melody": { create: () => new MockFiioLink({ ...SNOWSKY_SIM, presetValues: SNOWSKY_PRESETS }) },
+  "fiio.snowsky-tiny-a": { create: () => new MockFiioLink({ ...SNOWSKY_SIM, presetValues: SNOWSKY_PRESETS }) },
+  "fiio.snowsky-tiny-b": { create: () => new MockFiioLink({ ...SNOWSKY_SIM, presetValues: SNOWSKY_PRESETS }) },
+  "fiio.snowsky-retro-nano": {
+    // 0–6, Retro, De-essing 1 and 2, USER1–USER3, Close EQ (11). Its band count (10) is a guess.
+    create: () => new MockFiioLink({ ...SNOWSKY_SIM, presetValues: [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 0xa0, 0xa1, 0xa2, 11] }),
+  },
+  "fiio.jadeaudio-jiezi": { create: () => new MockFiioLink({ ...SNOWSKY_SIM, presetValues: SNOWSKY_PRESETS }) },
+  "fiio.jadeaudio-ja11": {
+    // Report 2, 5 bands, Vocal, Classic, Bass, USER1 (3), Close EQ (4). Assumed: replies with sequence and CRC
+    // zero, no write echoes (KT firmware family; nothing captured).
+    create: () =>
+      new MockFiioLink({ ...SNOWSKY_SIM, reportId: 0x02, replyStyle: "zero", echoWrites: false, bands: 5, preset: 3, presetValues: [0, 1, 2, 3, 4] }),
+  },
   // fiio-dsp-cables
   // fiio-desktop-legacy
   // fiio-adapter-hid
@@ -234,3 +249,26 @@ function be16(value: number): [number, number] {
   const v = value & 0xffff;
   return [v >> 8, v & 0xff];
 }
+
+// snowsky-jade-legacy
+
+/**
+ * The SNOWSKY and JadeAudio models on the official app's legacy path (docs/protocols/fiio/snowsky-melody.md
+ * and its siblings): unpadded frames on report 0x07, no EQ switch (the EQ counts as on), 10 bands at the
+ * official flat values, starting on USER1. The reply style and the write echoes are assumed: they are those a
+ * real KA15 (same SPV40V2 firmware family as the Melody, TINY and JIEZI) sent in a devicePEQ capture.
+ */
+const SNOWSKY_SIM: FiioSimOptions = {
+  padded: false,
+  replyStyle: "echoSeq",
+  echoWrites: true,
+  hasSwitch: false,
+  eqOn: 1,
+  bands: 10,
+  bandQ: 100,
+  preset: 0xa0,
+  knownPresets: {},
+};
+
+/** The official preset table of the SNOWSKY Melody, TINY A, TINY B and JadeAudio JIEZI: 0–6, USER1–USER3, Close EQ. */
+const SNOWSKY_PRESETS = [0, 1, 2, 3, 4, 5, 6, 0xa0, 0xa1, 0xa2, 0xf0];

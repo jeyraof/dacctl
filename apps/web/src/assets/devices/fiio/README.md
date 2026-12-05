@@ -9,3 +9,9 @@
 | `ka15.webp` | FiiO KA15 | https://fiiocontrol.fiio.com/static/png/FIIO%20KA15-BwvFqeOd.png (같음) |
 | `btr13.webp` | FiiO BTR13 | https://fiiocontrol.fiio.com/static/png/FIIO%20BTR13-m-Zvg9NZ.png (같음) |
 | `btr17.webp` | FiiO BTR17 | https://fiiocontrol.fiio.com/static/png/FIIO%20BTR17-DVGn1GBS.png (같음) |
+| `snowsky-melody.webp` | SNOWSKY Melody | https://fiiocontrol.fiio.com/static/png/SNOWSKY%20Melody-B9QP4u8e.png (공식 FiiO Control 웹앱의 제품 사진, 222×151, 배경 투명. 2026-12-06 받음) |
+| `snowsky-tiny-a.webp` | SNOWSKY TINY A | https://fiiocontrol.fiio.com/static/png/SNOWSKY%20TINY%20A-CSkvTAUF.png (공식 웹앱, 222×151) |
+| `snowsky-tiny-b.webp` | SNOWSKY TINY B | https://fiiocontrol.fiio.com/static/png/SNOWSKY%20TINY%20B-vUL9bNlV.png (공식 웹앱, 227×151) |
+| `snowsky-retro-nano.webp` | SNOWSKY RETRO NANO | https://fiiocontrol.fiio.com/static/png/RETRO%20NANO-Bf3pBk3N.png (공식 웹앱, 222×151) |
+| `jadeaudio-jiezi.webp` | JadeAudio JIEZI | https://fiiocontrol.fiio.com/static/png/JadeAudio%20JIEZI-CahtdnZ3.png (공식 웹앱, 222×151) |
+| `jadeaudio-ja11.webp` | JadeAudio JA11 | https://fiiocontrol.fiio.com/static/png/JadeAudio%20JA11-C3k6OMYt.png (공식 웹앱, 222×151) |
