@@ -7,6 +7,10 @@ pub mod hid;
 pub(crate) mod testing;
 // Model files of the groups being added, each group under its own comment.
 // fiio-legacy-dongles
+pub mod btr13;
+pub mod btr17;
+pub mod ka15;
+pub mod ka17;
 // snowsky-jade-legacy
 pub mod jadeaudio_ja11;
 pub mod jadeaudio_jiezi;
@@ -50,6 +54,10 @@ pub const NEVER_OPEN: &[HidId] =
 pub(crate) static MODELS: &[&DeviceModel] = &[
     &btr25::BTR25,
     // fiio-legacy-dongles
+    &ka17::KA17,
+    &ka15::KA15,
+    &btr13::BTR13,
+    &btr17::BTR17,
     // snowsky-jade-legacy
     &snowsky_melody::MELODY,
     &snowsky_tiny_a::TINY_A,

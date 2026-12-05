@@ -5,6 +5,14 @@ import type { Simulators } from "./index.ts";
 export const SIMULATORS: Simulators = {
   "fiio.btr25": { alias: "btr25", create: () => new MockFiioLink() },
   // fiio-legacy-dongles
+  // The official app's legacy path: unpadded frames, no EQ switch. The KA17 and KA15 answer as in devicePEQ
+  // captures (2026-05-03): a KA17 on report 1 in 32-byte reports with sequence 00 00 and CRC 00 and no write
+  // echo, a KA15 with sequence numbers, CRCs and write echoes; they start on the captured presets. The flat
+  // starting bands are invented. No BTR13 or BTR17 capture is known: they are assumed to answer like a KA15.
+  "fiio.ka17": { create: () => new MockFiioLink({ reportId: 0x01, inputLength: 32, padded: false, echoWrites: false, hasSwitch: false, eqOn: 1, bandQ: 100, preset: 4, presetValues: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }) },
+  "fiio.ka15": { create: () => new MockFiioLink({ padded: false, replyStyle: "echoSeq", hasSwitch: false, eqOn: 1, bandQ: 100, preset: 9, presetValues: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }) },
+  "fiio.btr13": { create: () => new MockFiioLink({ padded: false, replyStyle: "echoSeq", hasSwitch: false, eqOn: 1, bandQ: 100, preset: 7, presetValues: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11] }) },
+  "fiio.btr17": { create: () => new MockFiioLink({ padded: false, replyStyle: "echoSeq", hasSwitch: false, eqOn: 1, bandQ: 100, preset: 0xa0, presetValues: [0, 1, 2, 3, 4, 5, 6, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xf0] }) },
   // snowsky-jade-legacy
   // Official presets and band counts; reply styles and echoes assumed (see SNOWSKY_SIM).
   "fiio.snowsky-melody": { create: () => new MockFiioLink({ ...SNOWSKY_SIM, presetValues: SNOWSKY_PRESETS }) },

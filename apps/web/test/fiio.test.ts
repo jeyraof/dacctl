@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { Driver, type Update } from "../wasm/dacctl_wasm.js";
 import { MockFiioLink, SIMULATORS } from "../src/mocks/fiio.ts";
+import { findSimulator } from "../src/mocks/index.ts";
 import { hex, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
 
@@ -145,6 +146,101 @@ describe("FiiO simulator options", () => {
     expect((await exchange(link, 7, frame([0xbb, 0x0b], 2, 0x18))).map((r) => trimmed(r.data))).toEqual(["BB 0B 00 00 18 01 08 00 EE"]);
     expect(link.outputReportLength(7)).toBe(63);
   });
+});
+
+/**
+ * The official app's legacy path (KA17, KA15, BTR13, BTR17): unpadded frames, no EQ switch, writes not
+ * awaited, "Save to device" (0x19) at the end of an apply. Expected frames are the official app's (FiiO
+ * Control 4.5.2); nothing here was checked on a device.
+ */
+describe("Session with a FiiO legacy dongle", () => {
+  function connect(modelId: string) {
+    const link = findSimulator(modelId)!.create() as MockFiioLink;
+    const session = new Session(link, new Driver(modelId));
+    return { link, session };
+  }
+
+  /** A read or write frame as the official app builds it. */
+  function official(head: [number, number], seq: number, cmd: number, payload: number[] = []): string {
+    const body = [...head, seq >> 8, seq & 0xff, cmd, payload.length, ...payload];
+    return hex(Uint8Array.from([...body, crc(body), 0xee]));
+  }
+
+  /** Command bytes sent, as `w15` for a band write and `r15` for a band read. */
+  const commands = (frames: Uint8Array[]) => frames.map((f) => `${f[0] === 0xaa ? "w" : "r"}${f[4].toString(16)}`);
+  const reads = (cmd: string, n: number) => Array<string>(n).fill(`r${cmd}`);
+
+  it("KA17: reads in unpadded frames, changes preset, applies to USER2 and saves it last", async () => {
+    const { link, session } = connect("fiio.ka17");
+    expect(await session.init()).toBe(0);
+    expect(commands(link.sent)).toEqual(["r18", ...reads("15", 10), "r16", "r17"]);
+    expect(link.sent.every((f) => f.length === 8 + f[5])).toBe(true);
+    expect(hex(link.sent[0])).toBe("BB 0B 00 00 18 00 15 EE");
+    expect([session.driver.value("eq_preset"), session.driver.value("eq_enabled")]).toEqual([4, undefined]);
+
+    let before = link.sent.length;
+    await session.set("eq_preset", 8);
+    expect(hex(link.sent[before])).toBe(official([0xaa, 0x0a], 13, 0x16, [8]));
+    expect(commands(link.sent.slice(before))).toEqual(["w16", "r16", ...reads("15", 10), "r17"]);
+
+    const eq = session.driver.eq()!;
+    eq.bands[2] = { freqHz: 1000, q: 1.41, gainDb: -3.5, filter: "low_shelf" };
+    eq.preampDb = -6;
+    before = link.sent.length;
+    await session.setEq(eq);
+    const sent = link.sent.slice(before);
+    expect(commands(sent)).toEqual([...Array<string>(10).fill("w15"), "w17", ...reads("15", 10), "r17", "w19"]);
+    const seq = link.sent.length - sent.length;
+    expect(hex(sent[2])).toBe(official([0xaa, 0x0a], seq + 2, 0x15, [2, 0xff, 0xdd, 0x03, 0xe8, 0x00, 0x8d, 0x01]));
+    expect(hex(sent[10])).toBe(official([0xaa, 0x0a], seq + 10, 0x17, [0xff, 0xc4]));
+    expect(hex(sent[22])).toBe(official([0xaa, 0x0a], seq + 22, 0x19, [8]));
+    expect(link.saved).toEqual([8]);
+    expect(link.bands[2]).toEqual({ gain: -35, freq: 1000, q: 141, type: 1 });
+    expect(session.driver.eq()!.bands[2]).toEqual(eq.bands[2]);
+  }, 25_000);
+
+  it("KA15: ignores its write echoes and saves the selected user preset", async () => {
+    const { link, session } = connect("fiio.ka15");
+    expect(await session.init()).toBe(0);
+    expect(session.driver.value("eq_preset")).toBe(9);
+    const eq = session.driver.eq()!;
+    eq.bands[0] = { ...eq.bands[0], gainDb: 4.2 };
+    eq.preampDb = 3;
+    await session.setEq(eq);
+    expect(link.saved).toEqual([9]);
+    expect(link.globalGain).toBe(30);
+    expect(session.driver.eq()!.bands[0].gainDb).toBe(4.2);
+    await session.set("eq_preset", 10);
+    await expect(session.setEq(session.driver.eq()!)).rejects.toThrow("built-in");
+    expect(link.saved).toEqual([9]);
+  }, 15_000);
+
+  it("BTR13: takes peaking filters only", async () => {
+    const { link, session } = connect("fiio.btr13");
+    await session.init();
+    const eq = session.driver.eq()!;
+    await expect(session.setEq({ ...eq, bands: eq.bands.map((b, i) => (i === 3 ? { ...b, filter: "low_shelf" } : b)) })).rejects.toThrow(
+      "no low shelf filter",
+    );
+    eq.bands[3] = { ...eq.bands[3], gainDb: -2 };
+    await session.setEq(eq);
+    expect([link.bands[3].type, link.bands[3].gain, link.saved]).toEqual([0, -20, [7]]);
+  }, 15_000);
+
+  it("BTR17: reads the EQ switch once and never writes it", async () => {
+    const { link, session } = connect("fiio.btr17");
+    expect(await session.init()).toBe(0);
+    expect(commands(link.sent)).toEqual(["r1a", "r18", ...reads("15", 10), "r16", "r17"]);
+    expect(session.driver.value("eq_enabled")).toBeUndefined();
+    await expect(session.set("eq_enabled", 0)).rejects.toThrow();
+    await session.set("eq_preset", 0xa9);
+    const eq = session.driver.eq()!;
+    eq.bands[9] = { freqHz: 8000, q: 0.71, gainDb: -24, filter: "high_shelf" };
+    await session.setEq(eq);
+    expect(link.saved).toEqual([0xa9]);
+    expect(link.sent.filter((f) => f[4] === 0x1a).map((f) => f[0])).toEqual([0xbb]);
+    expect(link.eqOn).toBe(1);
+  }, 15_000);
 });
 
 // Each test waits out the official 100 ms between frames, so these run side by side (with their own `expect`).
