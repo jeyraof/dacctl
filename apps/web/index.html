@@ -48,17 +48,11 @@
         </div>
       </aside>
 
-      <main class="content">
+      <main id="content" class="content">
         <p id="notice" class="notice" role="alert" aria-atomic="true" hidden></p>
 
-        <section id="intro" class="card intro">
-          <h1>No device connected</h1>
-          <p id="intro-text">
-            Plug in your DAC over USB, then pick it in the list or press <strong>Connect device</strong>. DACctl reads
-            the current settings first and writes nothing until you change something.
-          </p>
-          <p id="demo-links" class="muted"></p>
-        </section>
+        <!-- The start screen (src/start.ts), shown while no device is open. -->
+        <div id="start"></div>
 
         <section id="device" class="device" hidden>
           <header class="device-hero">

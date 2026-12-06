@@ -1,5 +1,8 @@
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+/** A two-pin plug on its cable: connecting a device. */
+export const PLUG = ["M9 2v5", "M15 2v5", "M6 7h12v4a6 6 0 0 1-12 0Z", "M12 17v5"];
+
 /** A 24×24 icon from paths, each with an optional class for styling. */
 export function svgIcon(...paths: { d: string; className?: string }[]): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");

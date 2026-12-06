@@ -17,10 +17,11 @@ import { type HidLink, WebHidLink } from "./link.ts";
 import { demoName, findSimulator } from "./mocks/index.ts";
 import { type LogEntry, Session } from "./session.ts";
 import { setupShell } from "./shell.ts";
+import { createStartScreen } from "./start.ts";
 import { HID_BLOCKER_TEXT, type HidBlocker, hidBlocker } from "./support.ts";
 
 // The sidebar and theme buttons work while the wasm core is still loading.
-setupShell();
+const shell = setupShell();
 await init();
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -32,10 +33,9 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 const ui = {
   connect: byId<HTMLButtonElement>("connect"),
   notice: byId("notice"),
-  intro: byId("intro"),
-  introText: byId("intro-text"),
+  content: byId("content"),
+  start: byId("start"),
   deviceList: byId("device-list"),
-  demoLinks: byId("demo-links"),
   device: byId("device"),
   deviceImage: byId<HTMLImageElement>("device-image"),
   deviceVendor: byId("device-vendor"),
@@ -322,9 +322,11 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
     }),
   );
   ui.eqSlot.replaceChildren(...(eq ? [eq.root] : []));
-  ui.intro.hidden = true;
+  ui.start.hidden = true;
   ui.device.hidden = false;
   ui.connect.hidden = true;
+  // The start screen may have been scrolled far down; the device page starts at its top.
+  ui.content.scrollTop = 0;
   logInfo("info", `opened ${model.vendor} ${model.name}${hid ? "" : " (simulated)"}`);
   await readSettings(current);
 }
@@ -363,8 +365,9 @@ async function stop(): Promise<void> {
   ui.device.hidden = true;
   ui.eqSlot.replaceChildren();
   deviceList.setActive(null);
-  ui.intro.hidden = false;
+  ui.start.hidden = false;
   ui.connect.hidden = false;
+  ui.content.scrollTop = 0;
   logInfo("info", "closed");
 }
 
@@ -475,21 +478,24 @@ const deviceList = createDeviceList({
 });
 ui.deviceList.replaceChildren(deviceList.root);
 
-// The intro offers verified models' simulators only. The others open with `?demo=<model id>`, or from the
-// sidebar while simulating.
-const demos = models().flatMap((m) => {
-  const name = m.verified ? demoName(m.id) : undefined;
-  return name ? [{ name, label: m.name }] : [];
+/** Connect device: Chrome's picker for every supported device. Without WebHID, says why it can't connect. */
+function connectDevice(): void {
+  if (blocker) explainBlocker(blocker);
+  else void requestDevice();
+}
+
+// Its model cards and tiles connect as the sidebar's rows do; every model also offers its simulator.
+const startScreen = createStartScreen({
+  models: models(),
+  unsupported,
+  blocker: blocker && HID_BLOCKER_TEXT[blocker],
+  onConnect: (model) => (model ? void openModel(model) : connectDevice()),
+  onShowUnsupported: () => {
+    shell.expandSidebar();
+    deviceList.revealSection("unsupported");
+  },
 });
-ui.demoLinks.hidden = demos.length === 0;
-ui.demoLinks.append(
-  blocker ? "You can still try a simulated " : "No device at hand? Try a simulated ",
-  ...demos.flatMap(({ name, label }, i, all) => [
-    i === 0 ? "" : i === all.length - 1 ? " or " : ", ",
-    Object.assign(document.createElement("a"), { href: `?demo=${name}`, textContent: label }),
-  ]),
-  ".",
-);
+ui.start.append(startScreen.root);
 
 deviceList.disconnect.addEventListener("click", () => void stop());
 deviceList.reread.addEventListener("click", () => {
@@ -501,13 +507,11 @@ deviceList.reread.addEventListener("click", () => {
 
 ui.notice.addEventListener("animationend", () => ui.notice.classList.remove("flash"));
 // Without WebHID, Connect stays clickable but is marked unavailable, and says why on every click.
-ui.connect.addEventListener("click", () => (blocker ? explainBlocker(blocker) : void requestDevice()));
+ui.connect.addEventListener("click", connectDevice);
 
 if (blocker) {
-  const text = HID_BLOCKER_TEXT[blocker];
   ui.connect.setAttribute("aria-disabled", "true");
-  setTip(ui.connect, text.tip);
-  ui.introText.textContent = text.intro;
+  setTip(ui.connect, HID_BLOCKER_TEXT[blocker].tip);
 } else {
   navigator.hid.addEventListener("connect", ({ device }) => {
     const picked = active ? null : pickDevice([device]);
