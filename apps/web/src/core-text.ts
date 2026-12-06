@@ -20,7 +20,7 @@ type Label = string | Readonly<Record<string, string>>;
 const SETTINGS_KO: Readonly<Record<string, Label>> = {
   volume: "볼륨",
   balance: "채널 밸런스",
-  gain: { Gain: "게인", "Gain Level": "게인 레벨", "AMP Gain": "앰프 게인", "Headphone Gain": "헤드폰 게인" },
+  gain: { Gain: "게인", "Gain Level": "게인 레벨", "AMP Gain": "앰프 게인", "Headphone Gain": "헤드폰 게인", "Output Level": "출력 레벨" },
   dac_gain: "DAC 게인",
   digital_filter: "디지털 필터",
   dsd_filter: "DSD 필터",
@@ -43,6 +43,8 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   mute: "음소거",
   polarity: "극성",
   crossfeed: "크로스피드",
+  resident_display: "상시 표시",
+  auto_standby: "자동 대기",
   device_language: "장치 언어",
   theme_color: "장치 테마 색상",
   theme_mode: "테마 모드",
@@ -72,6 +74,11 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   "20s": "20초",
   "30s": "30초",
   "60s": "60초",
+  "5s": "5초",
+  "1min": "1분",
+  "5min": "5분",
+  "10min": "10분",
+  never: "사용 안 함",
   always_on: "항상 켜짐",
   tube: "진공관",
   class_ab: "AB급",
@@ -100,6 +107,12 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   "polarity.normal": "정상",
   vu: "VU 미터",
   fft: "스펙트럼(FFT)",
+  usb: "USB 오디오",
+  optical: "광",
+  coaxial: "동축",
+  bluetooth: "블루투스",
+  volume: "볼륨",
+  sample_rate: "샘플레이트",
   static: "정적",
   dynamic: "동적",
 };
@@ -156,6 +169,22 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
     pattern:
       /^The DX5 II's PEQ config EQ(\d+) has separate left and right channels or fewer than 11 bands, so dacctl only shows its name\. Edit it in the official app\.$/,
     ko: (n) => `DX5 II의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로이거나 밴드가 11개보다 적어서 dacctl은 이름만 보여 줘요. 공식 앱에서 편집해 주세요.`,
+  },
+  {
+    pattern: /^This E50 II runs firmware V(.+); its official app controls it from V1\.52 on, so dacctl leaves it alone\. Update the firmware first\.$/,
+    ko: (version) => `이 E50 II의 펌웨어는 V${version}이에요. 공식 앱은 V1.52부터 제어하므로 dacctl은 장치를 건드리지 않아요. 먼저 펌웨어를 업데이트해 주세요.`,
+  },
+  {
+    pattern: /^The E50 II's settings did not read as its official app expects, so dacctl leaves it alone\. Please report this\.$/,
+    ko: () => "E50 II의 설정이 공식 앱이 예상하는 형식으로 읽히지 않아서 dacctl은 장치를 건드리지 않아요. 이 내용을 보고해 주세요.",
+  },
+  {
+    pattern: /^The E50 II's PEQ config EQ(\d+) did not arrive in full\. Re-read to try again\.$/,
+    ko: (n) => `E50 II의 PEQ 설정 EQ${n}을 다 받지 못했어요. 다시 읽어 보세요.`,
+  },
+  {
+    pattern: /^The E50 II's PEQ config EQ(\d+) has separate left and right channels, so dacctl only shows its name\. Edit it in the official app\.$/,
+    ko: (n) => `E50 II의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로라서 dacctl은 이름만 보여 줘요. 공식 앱에서 편집해 주세요.`,
   },
 ];
 
