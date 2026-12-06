@@ -9,6 +9,7 @@
 
 pub mod d900;
 pub mod dx5_ii;
+pub mod dx9_discrete;
 pub mod e50_ii;
 pub mod hid;
 pub mod peq;
@@ -38,6 +39,7 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &dx5_ii::DX5_II,
     &e50_ii::E50_II,
     &d900::D900,
+    &dx9_discrete::DX9_DISCRETE,
 ];
 
 /// TOPPING models dacctl does not support, with the reason.
@@ -100,6 +102,11 @@ mod tests {
         for name in ["DX5 II", "TOPPING DX5 II", "TOPPING DX5Ⅱ", "dx5ii", "DX52", "TOPPING-DX5"] {
             assert_eq!(found(PRODUCT_ID, name), Some("topping.dx5-ii"), "{name}");
         }
+        for name in ["DX9 Discrete", "TOPPING DX9 Discrete", "TOPPING DX9-Discrete", "DX9D", "dx9d"] {
+            assert_eq!(found(PRODUCT_ID, name), Some("topping.dx9-discrete"), "{name}");
+        }
+        // The DX9 (not Discrete) is not one of the official app's models.
+        assert_eq!(found(PRODUCT_ID, "TOPPING DX9"), None);
         // Another PID, another vendor, or another model's name.
         assert_eq!(found(0x8752, "DX5 II"), None);
         assert!(

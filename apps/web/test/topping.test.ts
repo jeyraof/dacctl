@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Driver, hidFilters, identify, type Update } from "../wasm/dacctl_wasm.js";
 import { findSimulator } from "../src/mocks/index.ts";
-import { MockD900Link, MockDx5IiLink, MockE50IiLink, parseToppingFrame, SIMULATORS } from "../src/mocks/topping.ts";
+import { MockD900Link, MockDx5IiLink, MockDx9DiscreteLink, MockE50IiLink, parseToppingFrame, SIMULATORS } from "../src/mocks/topping.ts";
 import { hex, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
 
@@ -324,6 +324,81 @@ describe("Session with a TOPPING D900", () => {
   });
 });
 
+function connectDx9Discrete() {
+  const link = new MockDx9DiscreteLink();
+  const updates: Update[] = [];
+  const session = new Session(link, new Driver("topping.dx9-discrete"), { onUpdates: (u) => updates.push(...u) });
+  const commands = () => link.sent.map((data) => parseToppingFrame(data)?.cmd);
+  const sent = () => link.sent.filter((data) => parseToppingFrame(data)?.cmd !== HEARTBEAT);
+  return { link, session, updates, commands, sent };
+}
+
+describe("Session with a TOPPING DX9 Discrete", () => {
+  it("connects in the official order and reads the settings block and the PEQ configs", async () => {
+    const { link, session, commands, updates } = connectDx9Discrete();
+    expect(await settle(session.init())).toBe(0);
+    expect(commands().filter((c) => c !== HEARTBEAT)).toEqual([0x1101, 0x1120, 0x710c, 0x710f]);
+    expect(hex(link.sent[1])).toBe("22 33 20 01 01 11 20 00 00 00 01 00 00 66 77 00");
+    expect(hex(link.sent[2])).toBe("22 33 10 01 01 71 0C 00 00 00 00 00 00 66 77 00");
+    const d = session.driver;
+    expect(d.firmware).toBe("0.46");
+    for (const spec of d.model.settings) expect(d.value(spec.key), spec.key).toBeDefined();
+    expect([d.value("input"), d.value("crossfeed"), d.value("ambient_light")]).toEqual([0, 0, 1]);
+    expect([d.value("eq_enabled"), d.value("eq_preset")]).toEqual([1, 1]);
+    expect(d.eq()).toMatchObject({ preset: 1, preampDb: -4 });
+    expect(updates.some((u) => u.type === "warning")).toBe(false);
+  });
+
+  it("keeps a heartbeat every 5 s", async () => {
+    const { link, session } = connectDx9Discrete();
+    await settle(session.init());
+    const before = link.heartbeats;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(link.heartbeats - before).toBe(2);
+    await session.close();
+  });
+
+  it("writes settings and the crossfeed as the official app does", async () => {
+    const { link, session, sent } = connectDx9Discrete();
+    await settle(session.init());
+    await settle(session.set("ambient_light", 3));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 01 71 27 00 00 00 03 00 00 66 77 00");
+    expect(link.words[51]).toBe(3);
+    await settle(session.set("crossfeed", 5));
+    expect(sent().slice(-2).map(hex)).toEqual(["22 33 20 01 01 71 2B 00 00 00 01 00 00 66 77 00", "22 33 20 01 01 71 2D 00 00 00 02 00 00 66 77 00"]);
+    expect([link.words[42], link.words[44]]).toEqual([1, 2]);
+    await settle(session.set("input", 6));
+    expect(link.words[11]).toBe(6);
+  });
+
+  it("applies an EQ to the selected config with the official writer's frames", async () => {
+    const { link, session, sent } = connectDx9Discrete();
+    await settle(session.init());
+    const eq = session.driver.eq()!;
+    eq.bands[2] = { freqHz: 800, q: 2, gainDb: -3.5 };
+    eq.preampDb = -6;
+    const sentBefore = sent().length;
+    await settle(session.setEq(eq));
+    const frames = sent().slice(sentBefore).map((data) => parseToppingFrame(data)!);
+    // No config switch first: the selected config is written.
+    expect(frames).toHaveLength(4 + 110);
+    expect([frames[0].cmd, frames[0].data]).toEqual([0x9c01, 0x1009b95]);
+    const stored = link.configs[1];
+    expect(stored.bandsL[2]).toEqual({ enabled: true, type: 1, gain: -35, freq: 800, q: 20000 });
+    expect(stored.bandsR[2]).toEqual(stored.bandsL[2]);
+    expect(stored.bandsL[0]).toEqual({ enabled: true, type: 4, gain: 40, freq: 105, q: 7070 });
+  });
+
+  it("switches the PEQ config and reads it back as the official app does", async () => {
+    const { link, session, sent } = connectDx9Discrete();
+    await settle(session.init());
+    await settle(session.set("eq_preset", 2));
+    expect(sent().slice(-3).map((data) => parseToppingFrame(data)!.cmd)).toEqual([0x110e, 0x1206, 0x1204]);
+    expect(link.current).toBe(2);
+    expect(session.driver.eq()).toMatchObject({ preset: 2, preampDb: -2.5 });
+  });
+});
+
 describe("TOPPING identification", () => {
   it("identifies the DX5 II by product name on 152A:8750 only", () => {
     expect(identify(0x152a, 0x8750, "TOPPING DX5Ⅱ")).toBe("topping.dx5-ii");
@@ -336,6 +411,7 @@ describe("TOPPING identification", () => {
     expect(identify(0x152a, 0x8750, "TOPPING D900")).toBe("topping.d900");
     expect(identify(0x152a, 0x8750, "D900")).toBe("topping.d900");
     expect(identify(0x152a, 0x8750, "D900 Pro")).toBeUndefined();
+    expect(identify(0x152a, 0x8750, "TOPPING DX9 Discrete")).toBe("topping.dx9-discrete");
     expect(hidFilters()).toContainEqual({ vendorId: 0x152a, productId: 0x8750 });
     expect(hidFilters()).not.toContainEqual({ vendorId: 0x152a });
   });

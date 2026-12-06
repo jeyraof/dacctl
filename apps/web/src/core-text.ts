@@ -102,11 +102,20 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   dark_khaki: "다크 카키",
   rosy_brown: "로지 브라운",
   purple_magic: "퍼플 매직",
+  bean_green: "빈 그린",
+  rose_brown: "로즈 브라운",
+  fantasy_purple: "판타지 퍼플",
   white: "흰색",
+  "crossfeed.c1": "C1 · 작은 방",
+  "crossfeed.c2": "C2 · 스튜디오 룸",
+  "crossfeed.s1": "S1 · Improved 방식",
+  "crossfeed.s2": "S2 · Default 방식",
+  "crossfeed.s3": "S3 · ChuMoy 방식",
+  "crossfeed.s4": "S4 · JanMeier 방식",
   inverted: "반전",
   "polarity.normal": "정상",
   vu: "VU 미터",
-  fft: "스펙트럼(FFT)",
+  fft: "스펙트럼",
   usb: "USB 오디오",
   optical: "광",
   coaxial: "동축",
@@ -223,6 +232,19 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
   {
     pattern: /^The D900's PEQ config EQ(\d+) has separate left and right channels, so dacctl only shows its name\. Edit it in the official app\.$/,
     ko: (n) => `D900의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로라서 dacctl은 이름만 보여 줘요. 공식 앱에서 편집해 주세요.`,
+  },
+  {
+    pattern: /^The DX9 Discrete sent settings dacctl does not recognise, so it changes nothing\. Its official app needs firmware V0\.46 or later\.$/,
+    ko: () => "DX9 Discrete가 dacctl이 알아볼 수 없는 설정을 보내서 아무것도 바꾸지 않아요. 공식 앱은 펌웨어 V0.46 이상이 필요해요.",
+  },
+  {
+    pattern: /^The DX9 Discrete's PEQ config EQ(\d+) did not arrive in full\. Re-read to try again\.$/,
+    ko: (n) => `DX9 Discrete의 PEQ 설정 EQ${n}을 다 받지 못했어요. 다시 읽어 보세요.`,
+  },
+  {
+    pattern:
+      /^The DX9 Discrete's PEQ config EQ(\d+) has separate left and right channels or fewer than 11 bands, so dacctl only shows its name\. Edit it in the official app\.$/,
+    ko: (n) => `DX9 Discrete의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로이거나 밴드가 11개보다 적어서 dacctl은 이름만 보여 줘요. 공식 앱에서 편집해 주세요.`,
   },
 ];
 
