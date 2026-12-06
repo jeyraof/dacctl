@@ -117,13 +117,23 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   `wasm-bindgen` 버전과 정확히 같아야 합니다: `cargo install wasm-bindgen-cli --version <버전> --locked`.
 - **JS API:** `models()`, `hidFilters()`, `identify(vid, pid, name)`, `new Driver(modelId)`.
   설정은 `SettingId::key()` 문자열(`"gain"` 등)로 다룹니다. 타입은 생성된 `wasm/dacctl_wasm.d.ts`에 있습니다.
-- **화면 구성:** 왼쪽 사이드바에 로고와 지원 장비 목록(제조사 이름별, 제품 사진), 오른쪽에 연결한 장치의 설정과 EQ,
-  본문 맨 아래에 Protocol log를 여닫는 줄이 있습니다. 열린 장비는 목록 맨 위 "Connected" 묶음으로 올라가고 상태("Reading settings…",
+- **화면 구성:** 왼쪽 사이드바 맨 위에 로고와 접기 버튼, 그 아래 지원 장비 목록(제조사 이름별, 제품 사진), 맨 아래에 "Connect device"와 테마 버튼이 있고,
+  오른쪽에 연결한 장치의 설정과 EQ, 본문 맨 아래에 Protocol log를 여닫는 줄이 있습니다. 장비 목록은 사이드바 안에서 따로 스크롤되므로 로고 줄과 아래 버튼은 늘 보입니다. 열린 장비는 목록 맨 위 "Connected" 묶음으로 올라가고 상태("Reading settings…",
   "Connected", "Simulated")를 보여 주며, 나머지는 제조사별로 흐리게 보입니다.
   나머지 중 Verified 모델은 "Supported", Unverified 모델은 "Unverified" 묶음에 있습니다 (빈 묶음은 숨김).
   Verified 모델은 사이드바와 장치 헤더의 이름 오른쪽에 확인 표시가 있고, 마우스를 올리거나 키보드로 초점을 주면 "Verified" 풍선 도움말이 나옵니다.
   Unverified 모델을 열면 장치 헤더 아래에 아직 실기기로 확인하지 않았다는 안내와 GitHub 장비 보고 링크(`.github/ISSUE_TEMPLATE/device-report.yml`, 모델 id가 채워짐)가 나옵니다.
   둘 다 동작은 같습니다 (장치 선택 창 필터, 사이드바에서 열기, 모든 설정).
+- **사이드바 접기:** 로고 오른쪽 버튼("Collapse sidebar"/"Expand sidebar")으로 사이드바를 56px 너비의 레일로 접고 폅니다. 레일에는 접기 버튼, 연결된 장비의 사진
+  (마우스를 올리거나 초점을 주면 이름과 상태가 풍선 도움말로 나옴), 아이콘으로 바뀐 "Connect device"와 테마 버튼만 남고, Supported·Unverified 목록과 다시 읽기·연결 끊기 아이콘은 숨깁니다.
+  좁은 화면(760px 이하, 사이드바가 본문 위에 놓임)에서 접으면 같은 버튼들이 한 줄짜리 머리줄이 됩니다.
+  접힘 여부는 브라우저 localStorage `dacctl.sidebarCollapsed`("1"/"0")에 저장하고, 처음에는 펼쳐져 있습니다. 여닫을 때 너비가 짧게 바뀌는 효과는 `prefers-reduced-motion`이면 끕니다.
+- **테마:** 사이드바 아래 테마 버튼으로 밝은 테마와 어두운 테마를 오갑니다. 아이콘은 바꿀 테마를 보여 줍니다(밝을 때 달, 어두울 때 해).
+  고른 적이 없으면 시스템 설정을 따르고, 고르면 localStorage `dacctl.theme`("light"/"dark")에 저장합니다.
+  색은 `style.css` 맨 위의 팔레트 하나에서 옵니다: 색마다 `light-dark(밝은 색, 어두운 색)`이고, 고른 테마는 `<html data-theme>`로 `color-scheme`을 고정하므로
+  Chrome 기본 컨트롤(select, 슬라이더, 스크롤바)도 같이 바뀝니다. 빌드(lightningcss)는 `light-dark()`를 오래된 Chrome용 변수 조합으로 바꿔 내보내지만 동작은 같습니다.
+  두 설정(`data-sidebar`, `data-theme`)은 `index.html` `<head>`의 인라인 스크립트가 첫 그리기 전에 적용하므로 새로고침해도 기본값이 잠깐 보이지 않습니다.
+  그 뒤는 [`src/shell.ts`](../apps/web/src/shell.ts)가 맡고, 키와 값은 [`src/prefs.ts`](../apps/web/src/prefs.ts)와 같아야 합니다 (`test/prefs.test.ts`가 인라인 스크립트를 실행해 확인).
 - **제품 사진:** `src/assets/devices/<brand>/<model>.webp`가 모델 id `<brand>.<model>`의 사진입니다. `src/devices.ts`가 `import.meta.glob`으로 모두 읽으므로 사진만 넣으면 됩니다.
   원본 주소는 제조사 폴더의 `README.md`에 적습니다.
 - **장치 선택:** "Connect device"의 `requestDevice` 필터는 `hidFilters()`입니다: 모델들의 VID 전체와 `nameFilters`(FiiO는 공식 웹앱의 필터에서 부트로더·복구 장치를 뺀 것). 목록에서 장비를 누르면

@@ -1,19 +1,25 @@
+/*
+ * One palette, each colour as light-dark(light, dark). The theme follows the system unless the theme
+ * button set `data-theme` on <html> (shell.ts); color-scheme also makes Chrome's own controls (selects,
+ * sliders, scrollbars) match.
+ */
 :root {
+  color-scheme: light dark;
   --q: #10a37f;
-  --bg: #f6f7f9;
-  --card: #ffffff;
-  --text: #1c1f24;
-  --muted: #6b7280;
+  --bg: light-dark(#f6f7f9, #111317);
+  --card: light-dark(#ffffff, #1a1d23);
+  --text: light-dark(#1c1f24, #e6e8eb);
+  --muted: light-dark(#6b7280, #9aa1ab);
   /* Fainter than --muted, for labels that only mark sections. */
-  --faint: #a3a9b1;
-  --line: #e3e6ea;
-  --accent: #2563eb;
+  --faint: light-dark(#a3a9b1, #6e757f);
+  --line: light-dark(#e3e6ea, #2c3038);
+  --accent: light-dark(#2563eb, #3b82f6);
   --accent-text: #ffffff;
-  --track: #efefef;
-  --track-border: #b2b2b2;
-  --ok: #15803d;
-  --warn: #b45309;
-  --error: #b91c1c;
+  --track: light-dark(#efefef, #3b3b3b);
+  --track-border: light-dark(#b2b2b2, #858585);
+  --ok: light-dark(#15803d, #4ade80);
+  --warn: light-dark(#b45309, #fbbf24);
+  --error: light-dark(#b91c1c, #f87171);
   --radius: 10px;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 15px;
@@ -22,21 +28,12 @@
   background: var(--bg);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #111317;
-    --card: #1a1d23;
-    --text: #e6e8eb;
-    --muted: #9aa1ab;
-    --faint: #6e757f;
-    --line: #2c3038;
-    --accent: #3b82f6;
-    --track: #3b3b3b;
-    --track-border: #858585;
-    --ok: #4ade80;
-    --warn: #fbbf24;
-    --error: #f87171;
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 * {
@@ -78,32 +75,69 @@ button:disabled {
   cursor: not-allowed;
 }
 
-/* App shell: sidebar and content scroll on their own; the log bar stays at the bottom of the content. */
+/*
+ * App shell: the device list and the content scroll on their own; the log bar stays at the bottom of the
+ * content. The sidebar has the logo and collapse button on top, the device list, and the Connect and theme
+ * buttons at the bottom. Collapsed (`data-sidebar="collapsed"` on <html>, see shell.ts) it is a thin rail.
+ */
 .app {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   height: 100vh;
   height: 100dvh;
 }
 
 .sidebar {
+  --sidebar-width: 280px;
   grid-row: 1 / -1;
   display: flex;
   flex-direction: column;
   gap: 28px;
+  width: var(--sidebar-width);
   padding: 24px 14px 16px;
-  overflow-y: auto;
+  overflow: hidden;
   border-right: 1px solid var(--line);
   background: var(--card);
+  transition: width 0.18s ease;
 }
 
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Clipped, rather than pushing the collapse button out, while the sidebar opens. */
 .logo {
+  min-width: 0;
+  overflow-x: clip;
   padding: 0 10px;
   font-size: 30px;
   line-height: 1;
   letter-spacing: -0.02em;
+  white-space: nowrap;
   text-decoration: none;
+}
+
+/* Its negative margins keep the row as tall as the logo. */
+.sidebar-toggle {
+  flex: none;
+  margin: -2px 0 -2px auto;
+}
+
+/*
+ * The list scrolls between the logo row and the buttons. It reaches to the sidebar's edges, so focus
+ * rings and the scrollbar sit where they would in a scrolling sidebar. It keeps its full width (less the
+ * sidebar's border) while the sidebar opens, so it is uncovered rather than reflowed.
+ */
+.device-nav {
+  flex: 1 1 auto;
+  min-width: calc(var(--sidebar-width) - 1px);
+  min-height: 0;
+  margin: -4px -14px;
+  padding: 4px 14px;
+  overflow-y: auto;
 }
 
 .logo-dac {
@@ -244,7 +278,8 @@ button:disabled {
   color: var(--text);
 }
 
-.icon-button svg {
+.icon-button svg,
+.connect svg {
   width: 18px;
   height: 18px;
   fill: none;
@@ -267,6 +302,10 @@ button:disabled {
 @media (prefers-reduced-motion: reduce) {
   .icon-button.spinning svg {
     animation: none;
+  }
+
+  .sidebar {
+    transition: none;
   }
 }
 
@@ -386,14 +425,134 @@ button:disabled {
   color: var(--ok);
 }
 
+/* Connect device and the theme button. Keeps its width while the sidebar opens, like the list. */
 .sidebar-foot {
-  display: grid;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: calc(var(--sidebar-width) - 29px);
   margin-top: auto;
 }
 
-.sidebar-foot button {
+.connect {
+  position: relative;
+  flex: 1;
   padding: 10px 14px;
   font-weight: 600;
+}
+
+/* The plug replaces the label in the rail. */
+.connect svg {
+  display: none;
+}
+
+/* As tall as Connect beside it, and kept right when Connect is hidden (a device is open). */
+.theme-toggle {
+  align-self: stretch;
+  width: 44px;
+  height: auto;
+  min-height: 34px;
+  margin-left: auto;
+}
+
+/* Tooltips at the bottom of the sidebar open upwards. */
+.sidebar-foot [data-tip]::after {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+/* The full sidebar shows these names as text; only the rail needs them as tooltips. */
+:root:not([data-sidebar="collapsed"]) :is(.connect, .device-item)[data-tip]::after {
+  content: none;
+}
+
+/*
+ * The collapsed sidebar: a rail with the collapse button, the open device's thumbnail, and Connect and
+ * the theme button as icons. Its items keep their place while it closes; only the collapse button rides
+ * the closing edge.
+ */
+:root[data-sidebar="collapsed"] .sidebar {
+  --rail-width: 56px;
+  gap: 16px;
+  width: var(--rail-width);
+  padding-inline: 0;
+  /* Lets the tooltips out, to the right. */
+  overflow: visible;
+}
+
+:root[data-sidebar="collapsed"] .sidebar-head {
+  padding-inline: 11px;
+}
+
+:root[data-sidebar="collapsed"] :is(.logo, .device-section:not(.connected), .nav-title, .vendor-name, .device-actions) {
+  display: none;
+}
+
+:root[data-sidebar="collapsed"] :is(.device-nav, .sidebar-foot) {
+  flex-direction: column;
+  width: var(--rail-width);
+  min-width: 0;
+}
+
+:root[data-sidebar="collapsed"] .device-nav {
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+:root[data-sidebar="collapsed"] .vendor ul {
+  justify-items: center;
+}
+
+:root[data-sidebar="collapsed"] .device-item {
+  position: relative;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 4px;
+}
+
+:root[data-sidebar="collapsed"] .device-thumb {
+  width: 36px;
+  height: 36px;
+}
+
+/* Hidden from view but kept as the buttons' accessible names. */
+:root[data-sidebar="collapsed"] :is(.device-item-text, .connect-label) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:root[data-sidebar="collapsed"] .connect {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+}
+
+:root[data-sidebar="collapsed"] .connect svg {
+  display: block;
+}
+
+:root[data-sidebar="collapsed"] .theme-toggle {
+  align-self: auto;
+  width: 34px;
+  height: 34px;
+  margin-left: 0;
+}
+
+:root[data-sidebar="collapsed"] .sidebar [data-tip]::after {
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  left: calc(100% + 8px);
+  translate: 0 -50%;
 }
 
 .content {
@@ -791,8 +950,49 @@ a {
   }
 
   .sidebar {
+    width: auto;
     border-right: 0;
     border-bottom: 1px solid var(--line);
+    transition: none;
+  }
+
+  .device-nav,
+  .sidebar-foot {
+    min-width: 0;
+  }
+
+  /* Collapsed: the rail on its side, one row over the content. */
+  :root[data-sidebar="collapsed"] .sidebar {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    width: auto;
+    padding: 8px 12px;
+  }
+
+  :root[data-sidebar="collapsed"] .sidebar-head {
+    padding-inline: 0;
+  }
+
+  :root[data-sidebar="collapsed"] :is(.device-nav, .sidebar-foot) {
+    flex-direction: row;
+    width: auto;
+  }
+
+  :root[data-sidebar="collapsed"] .sidebar-foot {
+    margin-top: 0;
+  }
+
+  /* Tooltips below, kept on screen: left-aligned on the left, right-aligned for the buttons on the right. */
+  :root[data-sidebar="collapsed"] .sidebar [data-tip]::after {
+    top: calc(100% + 6px);
+    left: 0;
+    translate: none;
+  }
+
+  :root[data-sidebar="collapsed"] .sidebar-foot [data-tip]::after {
+    right: 0;
+    left: auto;
   }
 
   .content {

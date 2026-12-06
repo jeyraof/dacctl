@@ -1,0 +1,101 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+  loadSidebarCollapsed,
+  loadTheme,
+  otherTheme,
+  SIDEBAR_COLLAPSED_KEY,
+  saveSidebarCollapsed,
+  saveTheme,
+  THEME_KEY,
+} from "../src/prefs.ts";
+
+function memoryStore(initial: Record<string, string> = {}) {
+  const items = new Map(Object.entries(initial));
+  return {
+    items,
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+  };
+}
+
+describe("sidebar preference", () => {
+  it("is expanded unless stored as collapsed", () => {
+    expect(loadSidebarCollapsed(memoryStore())).toBe(false);
+    expect(loadSidebarCollapsed(memoryStore({ [SIDEBAR_COLLAPSED_KEY]: "0" }))).toBe(false);
+    expect(loadSidebarCollapsed(memoryStore({ [SIDEBAR_COLLAPSED_KEY]: "yes" }))).toBe(false);
+    expect(loadSidebarCollapsed(memoryStore({ [SIDEBAR_COLLAPSED_KEY]: "1" }))).toBe(true);
+  });
+
+  it("is stored as 1 or 0 under dacctl.sidebarCollapsed", () => {
+    const store = memoryStore();
+    saveSidebarCollapsed(store, true);
+    expect(store.items.get("dacctl.sidebarCollapsed")).toBe("1");
+    saveSidebarCollapsed(store, false);
+    expect(store.items.get("dacctl.sidebarCollapsed")).toBe("0");
+  });
+});
+
+describe("theme preference", () => {
+  it("follows the system (null) unless light or dark is stored", () => {
+    expect(loadTheme(memoryStore())).toBeNull();
+    expect(loadTheme(memoryStore({ [THEME_KEY]: "sepia" }))).toBeNull();
+    expect(loadTheme(memoryStore({ [THEME_KEY]: "light" }))).toBe("light");
+    expect(loadTheme(memoryStore({ [THEME_KEY]: "dark" }))).toBe("dark");
+  });
+
+  it("is stored under dacctl.theme and toggles between light and dark", () => {
+    const store = memoryStore();
+    saveTheme(store, otherTheme("light"));
+    expect(store.items.get("dacctl.theme")).toBe("dark");
+    expect(otherTheme("dark")).toBe("light");
+  });
+});
+
+/**
+ * The inline script in index.html's <head> applies the stored choices before the first paint. It is run
+ * here against stand-ins for `document` and `localStorage`.
+ */
+describe("index.html head script", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const head = html.slice(0, html.indexOf("</head>"));
+  const code = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+
+  function run(stored: Record<string, string> | "throws") {
+    const dataset: Record<string, string> = {};
+    const meta = { content: "light dark" };
+    const document = { documentElement: { dataset }, querySelector: () => meta };
+    const localStorage =
+      stored === "throws"
+        ? {
+            getItem: () => {
+              throw new Error("SecurityError");
+            },
+          }
+        : memoryStore(stored);
+    new Function("document", "localStorage", code[0])(document, localStorage);
+    return { dataset, colorScheme: meta.content };
+  }
+
+  it("is the only inline script there", () => {
+    expect(code).toHaveLength(1);
+  });
+
+  it("applies the stored sidebar and theme to <html> and the color-scheme meta", () => {
+    expect(run({ [SIDEBAR_COLLAPSED_KEY]: "1", [THEME_KEY]: "dark" })).toEqual({
+      dataset: { sidebar: "collapsed", theme: "dark" },
+      colorScheme: "dark",
+    });
+    expect(run({ [SIDEBAR_COLLAPSED_KEY]: "0", [THEME_KEY]: "light" })).toEqual({
+      dataset: { theme: "light" },
+      colorScheme: "light",
+    });
+  });
+
+  it("leaves the defaults with nothing or junk stored, or no storage", () => {
+    const defaults = { dataset: {}, colorScheme: "light dark" };
+    expect(run({})).toEqual(defaults);
+    expect(run({ [THEME_KEY]: "sepia" })).toEqual(defaults);
+    expect(run("throws")).toEqual(defaults);
+  });
+});

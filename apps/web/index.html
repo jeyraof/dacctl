@@ -6,14 +6,42 @@
     <meta name="color-scheme" content="light dark" />
     <title>DACctl</title>
     <link rel="icon" href="data:," />
+    <script>
+      // The remembered sidebar and theme choices, applied before the first paint so the page does not
+      // flash the defaults. Same keys and values as src/prefs.ts; src/shell.ts takes over from here.
+      try {
+        const root = document.documentElement;
+        if (localStorage.getItem("dacctl.sidebarCollapsed") === "1") root.dataset.sidebar = "collapsed";
+        const theme = localStorage.getItem("dacctl.theme");
+        if (theme === "light" || theme === "dark") {
+          root.dataset.theme = theme;
+          document.querySelector('meta[name="color-scheme"]').content = theme;
+        }
+      } catch {
+        // No storage: the defaults (expanded, system theme).
+      }
+    </script>
   </head>
   <body>
     <div class="app">
-      <aside class="sidebar">
-        <a class="logo" href="./" aria-label="DACctl home"><span class="logo-dac">DAC</span><span class="logo-ctl">ctl</span></a>
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-head">
+          <a class="logo" href="./" aria-label="DACctl home"><span class="logo-dac">DAC</span><span class="logo-ctl">ctl</span></a>
+          <button
+            id="sidebar-toggle"
+            class="icon-button sidebar-toggle"
+            type="button"
+            aria-controls="sidebar"
+            aria-expanded="true"
+            aria-label="Collapse sidebar"
+          ></button>
+        </div>
         <nav id="device-list" class="device-nav" aria-label="Devices"></nav>
         <div class="sidebar-foot">
-          <button id="connect" class="primary" type="button">Connect device</button>
+          <button id="connect" class="primary connect" type="button" data-tip="Connect device">
+            <span class="connect-label">Connect device</span>
+          </button>
+          <button id="theme-toggle" class="icon-button theme-toggle" type="button" aria-label="Switch theme"></button>
         </div>
       </aside>
 

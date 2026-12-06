@@ -1,4 +1,5 @@
 import type { ModelInfo } from "../wasm/dacctl_wasm.js";
+import { icon, iconButton, svgIcon } from "./icons.ts";
 
 /**
  * Product pictures, by model id: `assets/devices/<brand>/<model>.webp` is the picture of `<brand>.<model>`.
@@ -21,34 +22,6 @@ export interface DeviceList {
   readonly disconnect: HTMLButtonElement;
   /** Marks `modelId` as the open device (`null`: none). `label` is its status text. */
   setActive(modelId: string | null, label?: string): void;
-}
-
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-function svgIcon(...paths: { d: string; className?: string }[]): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  for (const { d, className } of paths) {
-    const path = document.createElementNS(SVG_NS, "path");
-    path.setAttribute("d", d);
-    if (className) path.setAttribute("class", className);
-    svg.append(path);
-  }
-  return svg;
-}
-
-/** A 24×24 stroke icon drawn in the text colour. */
-function icon(...paths: string[]): SVGSVGElement {
-  return svgIcon(...paths.map((d) => ({ d })));
-}
-
-/** An icon-only button; `tip` is its accessible name and the tooltip shown on hover or focus. */
-function iconButton(tip: string, svg: SVGSVGElement): HTMLButtonElement {
-  const button = el("button", { type: "button", className: "icon-button" }, svg);
-  button.setAttribute("aria-label", tip);
-  button.dataset.tip = tip;
-  return button;
 }
 
 /** An eight-lobed seal. */
@@ -119,7 +92,8 @@ function vendorSection(title: string, items: readonly Item[]) {
 /**
  * The sidebar list of supported devices. The open device sits under "Connected" at the top, under its
  * vendor's name; the others stay grouped by vendor, dimmed: verified models under "Supported", models
- * not yet tested on a real device under "Unverified".
+ * not yet tested on a real device under "Unverified". A collapsed sidebar shows the open device's
+ * thumbnail only, with its name and status as a tooltip.
  */
 export function createDeviceList(models: readonly ModelInfo[], onPick: (model: ModelInfo) => void): DeviceList {
   const items: Item[] = models.map((model) => {
@@ -152,7 +126,7 @@ export function createDeviceList(models: readonly ModelInfo[], onPick: (model: M
   const connectedVendor = el("h3", { className: "vendor-name" });
   const connected = el(
     "section",
-    { className: "device-section" },
+    { className: "device-section connected" },
     el("h2", { className: "nav-title" }, "Connected"),
     el("section", { className: "vendor" }, connectedVendor, connectedList),
   );
@@ -166,6 +140,8 @@ export function createDeviceList(models: readonly ModelInfo[], onPick: (model: M
       const active = item === open;
       item.button.dataset.state = active ? "active" : "idle";
       item.status.textContent = active ? label : "Not connected";
+      // Shown only when the sidebar is collapsed to its thumbnail (see style.css).
+      item.button.dataset.tip = `${item.model.name} · ${item.status.textContent}`;
       if (active) item.button.setAttribute("aria-current", "true");
       else item.button.removeAttribute("aria-current");
     }

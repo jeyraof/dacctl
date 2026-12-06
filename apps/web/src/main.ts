@@ -6,7 +6,10 @@ import { createEqPanel, EQ_PANEL_SETTINGS, type EqPanel } from "./eq.ts";
 import { type HidLink, WebHidLink } from "./link.ts";
 import { demoName, findSimulator } from "./mocks/index.ts";
 import { type LogEntry, Session } from "./session.ts";
+import { setupShell } from "./shell.ts";
 
+// The sidebar and theme buttons work while the wasm core is still loading.
+setupShell();
 await init();
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
