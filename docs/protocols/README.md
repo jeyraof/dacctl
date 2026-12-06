@@ -99,12 +99,25 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | BT11, Air Link | USB 블루투스 송신기. 공식 웹앱은 블루투스 설정(코덱, 페어링, 이름, LED)만 바꾸고 EQ 화면이 없습니다. 그 설정은 dacctl이 보내지 않는 블루투스 명령(`0x40`–`0x51`)으로 씁니다 | 같음 |
 | FG3, JD1 GAMING, GAME ENGINE, GAME ENGINE MINI, SNOWSKY MAGE, KG13, QX11 (게임 모드, PID `0x4014`) | 게이밍 화면: 게임·시네마 프리셋 번호가 1바이트를 넘어(257–260 등) dacctl의 프리셋 표현에 맞지 않고, 장치가 먼저 보내는 상태 보고, 마이크·잔향·7.1 같은 모델별 기능이 많습니다. 따로 조사하고 코어를 바꿔야 합니다 | 같음 |
 
+### MOONDROP
+
+프로토콜: [MOONDROP HID](moondrop/hid.md) (`hid.rs`, 리포트 `0x4B`, 공식 웹앱 MOONDROP HUB). 코어: `crates/dacctl-core/src/devices/moondrop/`.
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| MOONRIVER3 | USB HID | [moondrop/moonriver-3.md](moondrop/moonriver-3.md) | L2 구현 (공식 웹앱 1.11.2 기준: 8밴드 PEQ와 필터 종류, 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| DAWN PRO 2 | USB HID | [moondrop/dawn-pro-2.md](moondrop/dawn-pro-2.md) | L2 구현 (공식 웹앱 1.11.2 기준: 8밴드 PEQ와 필터 종류, 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| FREEDSP PRO | USB HID | [moondrop/freedsp-pro.md](moondrop/freedsp-pro.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 5개, 8밴드 PEQ와 필터 종류, 전체 게인, 펌웨어 0.6부터 자동 프리게인, 장치에 저장) | Unverified |
+| FreeDSP Mini | USB HID | [moondrop/freedsp-mini.md](moondrop/freedsp-mini.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 5개, 8밴드 PEQ와 필터 종류, 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| DHA15 | USB HID | [moondrop/dha15.md](moondrop/dha15.md) | L2 구현 (공식 웹앱 1.11.2 기준: 8밴드 PEQ와 필터 종류, 전체 게인, 자동 프리게인(쓰기만), 장치에 저장) | Unverified |
+
 ## 공통 프로토콜 문서
 
 - [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite, DC07 Pro, DC07 Ultra, DC-Nunchaku가 쓰는 8바이트 HID 프로토콜
 - [iBasso HID64](ibasso/hid64.md): DC04 Ultra, Macchiato, D18이 쓰는 리포트 `0x4B` 프로토콜 (63바이트, 명령 `0x3F`가 HID8 그룹 명령을 실어 나름)
 - [WalkPlay HID](walkplay/hid.md): NiceHCK Octave 등 여러 브랜드의 DSP 동글이 쓰는 리포트 `0x4B` 프로토콜
 - [FiiO HID](fiio/hid.md): FiiO BTR25 등 FiiO·JadeAudio·SNOWSKY 장비가 쓰는 프로토콜 (`AA 0A` / `BB 0B` 프레임, CRC-8, 리포트 `0x07` 등). 장치는 product string으로 식별
+- [MOONDROP HID](moondrop/hid.md): MOONDROP HUB가 MOONRIVER3, DAWN PRO 2, FREEDSP PRO, FreeDSP Mini, DHA15 등에 쓰는 리포트 `0x4B` 프로토콜 (WalkPlay HID에서 갈라진 형태, 패딩한 프레임, EQ 번호와 자동 프리게인)
 
 ## 작성 규칙
 
