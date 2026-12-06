@@ -290,6 +290,9 @@ async function change(key: string, value: number): Promise<void> {
       const value = current.session.driver.value(key);
       current.controls.get(key)?.show(value);
       current.eq?.showSetting(key, value);
+      // A device whose driver reads nothing back after choosing a preset (TOPPING) shows the new preset's
+      // EQ from what the driver already knows.
+      if (key === "eq_preset") current.eq?.show(current.session.driver.eq());
     }
   }
 }

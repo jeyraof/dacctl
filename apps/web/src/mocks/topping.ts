@@ -1,0 +1,281 @@
+import type { HidLink, InputListener } from "../link.ts";
+import type { Simulators } from "./index.ts";
+
+/** TOPPING simulators, by model id. Each model adds one line. */
+export const SIMULATORS: Simulators = {
+  "topping.dx5-ii": { create: () => new MockDx5IiLink() },
+};
+
+// TOPPING HID frames (docs/protocols/topping/hid.md), shared by the simulators of every TOPPING model.
+
+/** Protocol types. */
+export const READ_NACK = 0x10;
+export const READ_ACK = 0x11;
+export const WRITE_NACK = 0x20;
+
+export const CONNECT_STATE = 0x1101;
+export const UPLOAD = 0x1106;
+export const SWITCH_MCU_CONFIG = 0x110e;
+export const AGREEMENT_CONFIG = 0x1120;
+export const SOFTWARE_VERSION = 0x1202;
+export const MCU_EQ_CURRENT_CONFIG = 0x1206;
+
+export interface ToppingFrame {
+  type: number;
+  total: number;
+  cur: number;
+  cmd: number;
+  data: number;
+}
+
+/** A frame in the shifted layout every `152A:8750` model uses: `22 33 type total cur cmd data 00 00 66 77 00`. */
+export function toppingFrame({ type, total, cur, cmd, data }: ToppingFrame): number[] {
+  return [0x22, 0x33, type, total, cur, (cmd >> 8) & 0xff, cmd & 0xff, (data >>> 24) & 0xff, (data >>> 16) & 0xff, (data >>> 8) & 0xff, data & 0xff, 0, 0, 0x66, 0x77, 0];
+}
+
+/** The frame in a report in the shifted layout, or `undefined`. */
+export function parseToppingFrame(bytes: ArrayLike<number>): ToppingFrame | undefined {
+  if (bytes.length < 15 || bytes[0] !== 0x22 || bytes[1] !== 0x33 || bytes[13] !== 0x66 || bytes[14] !== 0x77) return undefined;
+  const data = ((bytes[7] << 24) | (bytes[8] << 16) | (bytes[9] << 8) | bytes[10]) >>> 0;
+  return { type: bytes[2], total: bytes[3], cur: bytes[4], cmd: (bytes[5] << 8) | bytes[6], data };
+}
+
+/**
+ * Base for simulated TOPPING devices: unnumbered 16-byte reports, replies in the shifted layout with the
+ * protocol type `11` (assumed; no real device has been seen) and frames numbered from 0.
+ */
+export abstract class MockToppingLink implements HidLink {
+  readonly sent: Uint8Array[] = [];
+  latencyMs = 1;
+  private listeners = new Set<InputListener>();
+
+  async sendReport(reportId: number, data: Uint8Array<ArrayBuffer>): Promise<void> {
+    if (reportId !== 0) throw new Error("TOPPING devices use unnumbered reports");
+    this.sent.push(data.slice());
+    const frame = parseToppingFrame(data);
+    if (frame) setTimeout(() => this.handle(frame), this.latencyMs);
+  }
+
+  onInput(listener: InputListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** The official app accepts only 16-byte input and output reports. */
+  outputReportLength(reportId: number): number | null {
+    return reportId === 0 ? 16 : null;
+  }
+
+  async close(): Promise<void> {
+    this.listeners.clear();
+  }
+
+  /** Sends one device frame. */
+  protected reply(cmd: number, data: number, total = 1, cur = 0): void {
+    const bytes = Uint8Array.from(toppingFrame({ type: READ_ACK, total, cur, cmd, data }));
+    for (const listener of this.listeners) listener(0, bytes);
+  }
+
+  /** Sends a multi-frame value, numbered from 0. */
+  protected replyWords(cmd: number, words: readonly number[]): void {
+    words.forEach((word, i) => this.reply(cmd, word >>> 0, words.length, i));
+  }
+
+  protected abstract handle(frame: ToppingFrame): void;
+}
+
+// DX5 II (docs/protocols/topping/dx5-ii.md).
+
+const DX5II = {
+  power: 0x7101,
+  getSettings: 0x710c,
+  getSampling: 0x710f,
+  peqState: 0x7132,
+  heartbeat: 0x7134,
+  peqPreviewState: 0x7137,
+} as const;
+
+/** Settings block words written by these commands. */
+const DX5II_FIELDS: Readonly<Record<number, number>> = {
+  0x7103: 10, // mute
+  0x7117: 13, // headphone gain
+  0x7113: 14, // home screen
+  0x7114: 15, // theme
+  0x7116: 17, // balance
+  0x710d: 18, // PCM filter
+  0x710a: 25, // screen brightness
+  0x7119: 26, // language
+  0x711d: 33, // polarity
+  0x713a: 48, // auto screen-off time
+};
+
+/** One band of one channel, as a DX5 II stores it. */
+interface RawBand {
+  enabled: boolean;
+  /** 1 peaking, 2 low pass, 3 high pass, 4 low shelf, 5 high shelf. */
+  type: number;
+  /** Tenths of a dB. */
+  gain: number;
+  freq: number;
+  /** Q × 10000. */
+  q: number;
+}
+
+interface Config {
+  name: string;
+  preampL: number;
+  preampR: number;
+  enabledL: boolean;
+  enabledR: boolean;
+  bandsL: RawBand[];
+  bandsR: RawBand[];
+}
+
+/** Preamp values for 0 dB and the few levels the invented configs use (official table). */
+const PREAMP = { "0": 0x2000000, "-2.5": 0x17ff21b, "-4": 0x1430ccb } as const;
+
+/** Invented: the flat bands of the simulated configs are spread over the range (a real device's empty band sits at 632 Hz). */
+const FLAT_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 12000, 16000];
+
+function config(name: string, preamp: number, shaped: Partial<Record<number, RawBand>>): Config {
+  const bands = FLAT_FREQS.map((freq, i): RawBand => shaped[i] ?? { enabled: false, type: 1, gain: 0, freq, q: 7070 });
+  return { name, preampL: preamp, preampR: preamp, enabledL: true, enabledR: true, bandsL: bands, bandsR: bands.map((b) => ({ ...b })) };
+}
+
+/** The 78 words of a config (official layout: name and band count, flags and preamps, 11 + 11 bands, 4 zeros). */
+function configWords(c: Config): number[] {
+  const head = new Uint8Array(16);
+  head.set(new TextEncoder().encode(c.name).slice(0, 15));
+  head[15] = 11;
+  const view = new DataView(head.buffer);
+  const words = [0, 4, 8, 12].map((i) => view.getUint32(i, true));
+  words.push(Number(c.enabledL), c.preampL, Number(c.enabledR), c.preampR);
+  for (const bands of [c.bandsL, c.bandsR]) {
+    for (const b of bands) words.push((Number(b.enabled) | (b.type << 8) | ((b.gain & 0xff) << 16)) >>> 0, b.freq, b.q);
+  }
+  return [...words, 0, 0, 0, 0];
+}
+
+/**
+ * Simulated TOPPING DX5 II. It answers the reads in docs/protocols/topping/dx5-ii.md in the layouts the
+ * official app parses and applies the writes dacctl sends. Its settings and PEQ configs are invented, and
+ * when it reports the PEQ switch (with the settings block) is an assumption: the official app never asks.
+ */
+export class MockDx5IiLink extends MockToppingLink {
+  /** Firmware 2.40 (decimal digits in nibbles). */
+  version = 0x0240;
+  /** The settings block (52 words, firmware 2.40). Invented values. */
+  readonly words: number[] = (() => {
+    const w = Array<number>(52).fill(0);
+    w[0] = 1; // on
+    w[9] = 118; // volume −59 dB in 0.5 dB steps (not exposed)
+    w[11] = 0; // input USB
+    w[13] = 0; // low gain
+    w[14] = 2; // home screen FFT
+    w[15] = 0; // theme Aurora
+    w[17] = 0; // balance centre
+    w[18] = 0; // F-1
+    w[24] = 1; // UAC 2.0
+    w[25] = 1; // medium brightness
+    w[26] = 0; // English
+    w[27] = 48000;
+    w[48] = 60; // auto screen-off 60 s
+    return w;
+  })();
+  peqOn = 1;
+  current = 1;
+  /** Invented configs. */
+  readonly configs: Config[] = [
+    config("devconfig1", PREAMP["0"], {}),
+    config("Bass Boost", PREAMP["-4"], {
+      0: { enabled: true, type: 4, gain: 40, freq: 105, q: 7070 },
+      1: { enabled: true, type: 1, gain: -15, freq: 250, q: 10000 },
+      6: { enabled: true, type: 1, gain: 15, freq: 3000, q: 14000 },
+      9: { enabled: true, type: 5, gain: 20, freq: 10000, q: 7070 },
+    }),
+    config("Vocal", PREAMP["-2.5"], { 6: { enabled: true, type: 1, gain: 25, freq: 2500, q: 12000 } }),
+  ];
+  heartbeats = 0;
+  /** Sends the configs by itself after the settings block, which the official app waits 1.2 s for. */
+  passiveUpload = false;
+  /** Every write frame received: command and value. */
+  readonly writes: [number, number][] = [];
+
+  protected handle(f: ToppingFrame): void {
+    if (f.type === WRITE_NACK) this.writes.push([f.cmd, f.data]);
+    const current = this.configs[this.current];
+    switch (f.cmd) {
+      case SOFTWARE_VERSION:
+        this.reply(SOFTWARE_VERSION, this.version);
+        return;
+      case DX5II.getSettings:
+        this.replyWords(DX5II.getSettings, this.words);
+        this.reply(DX5II.peqState, this.peqOn);
+        if (this.passiveUpload && this.words[0] === 1) this.upload();
+        return;
+      case DX5II.getSampling:
+        this.reply(DX5II.getSampling, this.words[27]);
+        return;
+      case DX5II.peqPreviewState:
+        // Not previewing; no config selected before a preview (255).
+        this.replyWords(DX5II.peqPreviewState, [0x0000ff00, 0, 0]);
+        return;
+      case AGREEMENT_CONFIG:
+        if (f.data === 1) this.upload();
+        return;
+      case DX5II.heartbeat:
+        this.heartbeats++;
+        return;
+      case DX5II.peqState:
+        this.peqOn = f.data;
+        return;
+      case SWITCH_MCU_CONFIG:
+        if (f.data < this.configs.length) this.current = f.data;
+        return;
+      case 0x9c01:
+        current.preampL = f.data;
+        return;
+      case 0x9c02:
+        current.enabledL = f.data === 1;
+        return;
+      case 0x9c03:
+        current.preampR = f.data;
+        return;
+      case 0x9c04:
+        current.enabledR = f.data === 1;
+        return;
+    }
+    if (f.cmd >= 0x9101 && f.cmd <= 0x9b0a && f.type === WRITE_NACK) {
+      const band = ((f.cmd >> 8) & 0x0f) - 1;
+      const param = f.cmd & 0xff;
+      const b = (param <= 5 ? current.bandsL : current.bandsR)[band];
+      const value = f.data | 0;
+      switch ((param - 1) % 5) {
+        case 0:
+          b.type = value;
+          break;
+        case 1:
+          b.freq = value;
+          break;
+        case 2:
+          b.gain = value;
+          break;
+        case 3:
+          b.q = value;
+          break;
+        default:
+          b.enabled = value === 1;
+      }
+      return;
+    }
+    const word = DX5II_FIELDS[f.cmd];
+    if (word !== undefined && f.type === WRITE_NACK) this.words[word] = f.data;
+  }
+
+  /** The PEQ config upload: count, index in use, then 78 frames per config. */
+  private upload(): void {
+    this.reply(UPLOAD, this.configs.length, 2, 0);
+    this.reply(UPLOAD, this.current, 2, 1);
+    for (const c of this.configs) this.replyWords(UPLOAD, configWords(c));
+  }
+}
