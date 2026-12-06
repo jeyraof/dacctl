@@ -244,6 +244,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   주소는 https://dac.leejaeyoung.org 입니다 (저장소 Pages 설정의 사용자 도메인, DNS는 Cloudflare의 CNAME `dac` → `jeyraof.github.io`).
   WebHID는 HTTPS에서만 동작하므로 Pages의 "Enforce HTTPS"를 켜 둡니다. 워크플로의 `wasm-bindgen` CLI 버전은 `Cargo.lock`에서 읽습니다.
   방문 통계: `index.html` `<head>`의 두 번째 인라인 스크립트가 `location.hostname`이 `dac.leejaeyoung.org`일 때만 Google Tag Manager(`GTM-WXPJJ742`)를 불러옵니다. 개발 서버, `vite preview`, 테스트에서는 아무것도 하지 않습니다 (`test/gtm.test.ts`).
+  사용 통계: [`src/analytics.ts`](../apps/web/src/analytics.ts)의 `track()`이 장비 연결, 미지원 장비 선택, 시뮬레이터 시작을 `dataLayer`에 넣습니다 (`dataLayer`가 없는 주소에서는 아무것도 하지 않음). 이벤트와 GTM·GA4 설정은 [`docs/analytics.md`](analytics.md).
 
 ## 전송 방식별 플랫폼 지원
 

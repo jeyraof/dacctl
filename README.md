@@ -11,6 +11,7 @@
 Firefox, Safari, 모바일 브라우저에는 WebHID가 없어 연결할 수 없고, 시뮬레이터만 써 볼 수 있습니다)
 
 dac.leejaeyoung.org의 웹앱은 Google Tag Manager로 방문 통계를 수집합니다.
+장비 연결(모델과 펌웨어 버전만), 지원하지 않는 장비를 고른 일, 시뮬레이터 사용도 셉니다. 무엇을 보내고 무엇을 보내지 않는지는 [사용 통계](docs/analytics.md)에 있습니다.
 
 ## 지원 장비
 
@@ -30,6 +31,7 @@ Verified 모델의 문제도 같은 양식으로 알려 주세요.
 docs/
   architecture.md        계층 구조, 플랫폼별 제약, 새 장비 추가 절차
   adding-a-device.md     새 장비 추가 안내서 (조사부터 실기기 검증까지, 만난 함정 목록)
+  analytics.md           사용 통계 (웹앱이 보내는 이벤트, GTM·GA4 설정)
   protocols/             장비별 프로토콜 문서 (기준 문서)
 crates/
   dacctl-core/           sans-IO 프로토콜 코어 (Rust)

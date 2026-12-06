@@ -44,6 +44,7 @@
     <script>
       // Google Tag Manager (visit statistics), loaded only on the production host, so dev servers,
       // `vite preview` and the tests load and send nothing. The host and container id live here only.
+      // src/analytics.ts pushes the app's events to the dataLayer made here, and does nothing without it.
       (function () {
         const GTM_HOST = "dac.leejaeyoung.org";
         const GTM_ID = "GTM-WXPJJ742";
