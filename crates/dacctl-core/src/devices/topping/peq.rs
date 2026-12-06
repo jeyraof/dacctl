@@ -160,11 +160,17 @@ impl RawBand {
     /// sounds the same. Values are clamped to what the official editor shows (±12 dB, 20 Hz–20 kHz,
     /// Q 0.1–20). `None` for a filter type outside [`FILTER_CODES`].
     pub fn eq_band(&self) -> Option<EqBand> {
+        self.eq_band_within(MAX_FREQ_HZ, MAX_Q)
+    }
+
+    /// [`RawBand::eq_band`] for a model whose official editor goes up to `max_freq_hz` and `max_q` (the
+    /// D900: 22 kHz, Q 15).
+    pub fn eq_band_within(&self, max_freq_hz: u32, max_q: f64) -> Option<EqBand> {
         let filter = if self.enabled { filter_type(self.filter)? } else { FilterType::Peaking };
         let gain_db = if self.enabled { f64::from(self.gain.clamp(-120, 120)) / 10.0 } else { 0.0 };
         Some(EqBand {
-            freq_hz: f64::from(self.freq_hz.clamp(20, 20_000)),
-            q: f64::from(self.q.clamp(1000, 200_000)) / 10_000.0,
+            freq_hz: f64::from(self.freq_hz.clamp(20, max_freq_hz)),
+            q: f64::from(self.q.clamp(1000, (max_q * 10_000.0).round() as u32)) / 10_000.0,
             gain_db,
             filter,
         })
@@ -173,16 +179,43 @@ impl RawBand {
     /// A band from dacctl's terms, at the device's resolution. A peaking band of 0 dB is stored off, as the
     /// official app's empty bands are. `None` for a filter type the device does not have.
     pub fn from_eq_band(band: &EqBand) -> Option<RawBand> {
+        RawBand::from_eq_band_within(band, MAX_FREQ_HZ, MAX_Q)
+    }
+
+    /// [`RawBand::from_eq_band`] for a model whose official editor goes up to `max_freq_hz` and `max_q`.
+    pub fn from_eq_band_within(band: &EqBand, max_freq_hz: u32, max_q: f64) -> Option<RawBand> {
         let filter = filter_code(band.filter)?;
         let gain = (band.gain_db.clamp(-12.0, 12.0) * 10.0).round() as i8;
         Some(RawBand {
             enabled: !(band.filter == FilterType::Peaking && gain == 0),
             filter,
             gain,
-            freq_hz: band.freq_hz.round().clamp(20.0, 20_000.0) as u32,
-            q: (band.q.clamp(0.1, 20.0) * 10_000.0).round() as u32,
+            freq_hz: band.freq_hz.round().clamp(20.0, f64::from(max_freq_hz)) as u32,
+            q: (band.q.clamp(0.1, max_q) * 10_000.0).round() as u32,
         })
     }
+}
+
+/// Highest band frequency and Q of the official editor for most models (the D900's goes to 22 kHz, Q 15).
+pub const MAX_FREQ_HZ: u32 = 20_000;
+pub const MAX_Q: f64 = 20.0;
+
+/// The band dacctl stores at `index` (from 0) when the user's EQ asks for `new`, of type `filter`, where the
+/// device had `old`. A band that is not peaking must be the band read from the device at that place, of the
+/// same type: dacctl changes the gain, frequency and Q of such a band but never sets types 2–5 itself
+/// ([`FILTER_CODES`]). A peaking band of 0 dB with the frequency and Q of an off band read from the device
+/// keeps that band exactly, type included. Errors are messages for the user.
+pub fn keep_read_band(index: usize, old: &RawBand, new: RawBand, filter: FilterType) -> Result<RawBand, String> {
+    if filter != FilterType::Peaking && !(old.enabled && old.filter == new.filter) {
+        return Err(format!(
+            "band {}: dacctl sets only peaking bands on TOPPING devices for now; their other filter types are unconfirmed",
+            index + 1
+        ));
+    }
+    if !new.enabled && !old.enabled && (old.freq_hz, old.q) == (new.freq_hz, new.q) {
+        return Ok(*old);
+    }
+    Ok(new)
 }
 
 /// One PEQ config as a device keeps it (official app, 78 words: 4 of name and band count, the left and
@@ -288,16 +321,7 @@ impl PeqConfig {
     pub fn with_eq(&self, eq: &Eq) -> Result<PeqConfig, String> {
         let mut config = PeqConfig::from_eq(&self.name, eq).ok_or("the device cannot store this EQ")?;
         for (i, slot) in config.bands_l.iter_mut().enumerate().take(eq.bands.len()) {
-            let old = self.bands_l[i];
-            if eq.bands[i].filter != FilterType::Peaking && !(old.enabled && old.filter == slot.filter) {
-                return Err(format!(
-                    "band {}: dacctl sets only peaking bands on TOPPING devices for now; their other filter types are unconfirmed",
-                    i + 1
-                ));
-            }
-            if !slot.enabled && !old.enabled && (old.freq_hz, old.q) == (slot.freq_hz, slot.q) {
-                *slot = old;
-            }
+            *slot = keep_read_band(i, &self.bands_l[i], *slot, eq.bands[i].filter)?;
         }
         config.bands_r = config.bands_l;
         Ok(config)

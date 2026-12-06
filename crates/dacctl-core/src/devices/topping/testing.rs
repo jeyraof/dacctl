@@ -55,8 +55,8 @@ impl Exchange {
 }
 
 /// Sends `requests` the way a platform runner does: one at a time, each answered by `answer` with the
-/// reports the device sends back (the first must be the reply when one is expected; nothing is resent),
-/// followed by whatever [`Driver::take_requests`] returns.
+/// reports the device sends back (one of them must be the reply when one is expected, such as the last
+/// frame of a multi-frame value; nothing is resent), followed by whatever [`Driver::take_requests`] returns.
 pub fn run(d: &mut dyn Driver, requests: Vec<Request>, mut answer: impl FnMut(&[u8]) -> Vec<Vec<u8>>) -> Exchange {
     let mut sent = Vec::new();
     let mut updates = Vec::new();
@@ -64,11 +64,7 @@ pub fn run(d: &mut dyn Driver, requests: Vec<Request>, mut answer: impl FnMut(&[
     while let Some(request) = queue.pop_front() {
         let replies = answer(request.packet.data());
         if request.reply.is_some() {
-            assert!(
-                replies.first().is_some_and(|r| request.is_reply(0, r)),
-                "no reply to {:02X?}",
-                request.packet.data()
-            );
+            assert!(replies.iter().any(|r| request.is_reply(0, r)), "no reply to {:02X?}", request.packet.data());
         }
         for reply in replies {
             updates.extend(d.handle_input(0, &reply));

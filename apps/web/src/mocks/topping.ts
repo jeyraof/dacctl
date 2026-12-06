@@ -5,6 +5,7 @@ import type { Simulators } from "./index.ts";
 export const SIMULATORS: Simulators = {
   "topping.dx5-ii": { create: () => new MockDx5IiLink() },
   "topping.e50-ii": { create: () => new MockE50IiLink() },
+  "topping.d900": { create: () => new MockD900Link() },
 };
 
 // TOPPING HID frames (docs/protocols/topping/hid.md), shared by the simulators of every TOPPING model.
@@ -433,6 +434,181 @@ export class MockE50IiLink extends MockToppingLink {
   private upload(): void {
     this.reply(UPLOAD, this.configs.length, 2, 0);
     this.reply(UPLOAD, this.current, 2, 1);
+    for (const c of this.configs) this.replyWords(UPLOAD, configWords(c));
+  }
+}
+
+// D900 (docs/protocols/topping/d900.md).
+
+const D900 = {
+  getSettings: 0x710c,
+  heartbeat: 0x7134,
+  capabilities: 0x7144,
+  result: 0x7145,
+  peqIndex: 0x7149,
+  eqUi: 0x1112,
+} as const;
+
+/** Settings block word of each command the simulator applies (official table; the D900's own numbers). */
+const D900_FIELDS: Readonly<Record<number, number>> = {
+  0x7103: 10, // mute
+  0x7104: 11, // input
+  0x7117: 13, // output level
+  0x7113: 14, // home screen
+  0x7114: 15, // theme
+  0x7116: 17, // balance
+  0x710a: 24, // screen brightness
+  0x7119: 25, // language
+  0x711d: 31, // polarity
+  0x7132: 47, // PEQ switch
+};
+
+/** The D900's preamp value: round(2^25 · 10^(dB/20)), its own formula. */
+function d900Preamp(db: number): number {
+  return Math.round(10 ** (db / 20) * 0x2000000);
+}
+
+/** A D900 config: 10 bands shown and a hidden 11th per channel (all values invented). */
+function d900Config(name: string, preampDb: number, shaped: Partial<Record<number, RawBand>>): Config {
+  const c = config(name, d900Preamp(preampDb), shaped);
+  c.bandsL[10] = { enabled: false, type: 1, gain: 0, freq: 632, q: 7070 };
+  c.bandsR[10] = { ...c.bandsL[10] };
+  return c;
+}
+
+/**
+ * Simulated TOPPING D900. It answers the D900 controller's reads (capability block, session announcement,
+ * settings block, PEQ upload with its two lead frames) in the layouts the official app parses, confirms
+ * setting writes with result frames and applies the PEQ writes. Its settings and configs are invented, and
+ * that it reports a newly selected config with `0x7149` is an assumption (the official app waits for that).
+ */
+export class MockD900Link extends MockToppingLink {
+  /** The capability block the official app accepts ("D900 V2 control protocol"). */
+  capabilities = [2, 255, 7, 10, 10, 30, 0x403f0, 0, 74, 78, 74, 10];
+  /** "Not yet" answers to the session announcement before "ready". */
+  busyConnects = 0;
+  /** The settings block (51 words). Invented values. */
+  readonly words: number[] = (() => {
+    const w = Array<number>(51).fill(0);
+    w[0] = 1; // on
+    w[9] = 138; // volume −30 dB (not exposed)
+    w[11] = 0; // input USB
+    w[12] = 2; // output: all (not exposed)
+    w[13] = 1; // 5 V
+    w[14] = 0; // home screen normal
+    w[15] = 0; // theme Aurora
+    w[17] = 0; // balance centre
+    w[18] = 2; // USB select auto
+    w[19] = 1; // UAC 2.0
+    w[22] = 1; // remote on
+    w[24] = 1; // medium brightness
+    w[25] = 0; // English
+    w[26] = 2; // 48 kHz
+    w[27] = 1; // input switching manual
+    w[28] = 0xff; // every input offered
+    w[29] = 7;
+    w[37] = 2; // DSD mute off
+    w[43] = 2; // crossfeed off
+    w[47] = 1; // PEQ on
+    w[48] = 1; // EQ2
+    w[49] = 0x152; // MCU V1.52
+    w[50] = 0x130; // XMOS V1.30
+    return w;
+  })();
+  /** Status of the result frames (0 accepts every write). */
+  resultStatus = 0;
+  /** Invented configs. */
+  readonly configs: Config[] = [
+    d900Config("devconfig1", 0, {}),
+    d900Config("Warm", -3, {
+      0: { enabled: true, type: 4, gain: 30, freq: 105, q: 7070 },
+      3: { enabled: true, type: 1, gain: -20, freq: 300, q: 14000 },
+      7: { enabled: true, type: 1, gain: 15, freq: 4000, q: 10000 },
+    }),
+  ];
+  heartbeats = 0;
+  /** Every write frame received: command and value. */
+  readonly writes: [number, number][] = [];
+
+  protected handle(f: ToppingFrame): void {
+    if (f.type === WRITE_NACK) this.writes.push([f.cmd, f.data]);
+    const current = this.configs[this.words[48]];
+    switch (f.cmd) {
+      case D900.capabilities:
+        this.replyWords(D900.capabilities, this.capabilities);
+        return;
+      case CONNECT_STATE:
+        if (f.data !== 2) return;
+        if (this.busyConnects > 0) {
+          this.busyConnects--;
+          this.reply(CONNECT_STATE, 0);
+        } else {
+          this.reply(CONNECT_STATE, 1);
+        }
+        return;
+      case D900.getSettings:
+        this.replyWords(D900.getSettings, this.words);
+        return;
+      case UPLOAD:
+        this.upload();
+        return;
+      case SWITCH_MCU_CONFIG:
+        if (f.data >= this.configs.length) return;
+        this.words[48] = f.data;
+        this.reply(D900.peqIndex, f.data);
+        return;
+      case D900.heartbeat:
+        this.heartbeats++;
+        this.reply(D900.heartbeat, 1);
+        return;
+      case 0x9c01:
+        current.preampL = f.data;
+        return;
+      case 0x9c02:
+        current.enabledL = f.data === 1;
+        return;
+      case 0x9c03:
+        current.preampR = f.data;
+        return;
+      case 0x9c04:
+        current.enabledR = f.data === 1;
+        return;
+    }
+    if (f.cmd >= 0x9101 && f.cmd <= 0x9b0a) {
+      const band = ((f.cmd >> 8) & 0x0f) - 1;
+      const param = f.cmd & 0xff;
+      const b = (param <= 5 ? current.bandsL : current.bandsR)[band];
+      const value = f.data | 0;
+      switch ((param - 1) % 5) {
+        case 0:
+          b.type = value;
+          break;
+        case 1:
+          b.freq = value;
+          break;
+        case 2:
+          b.gain = value;
+          break;
+        case 3:
+          b.q = value;
+          break;
+        default:
+          b.enabled = value === 1;
+      }
+      return;
+    }
+    const word = D900_FIELDS[f.cmd];
+    if (word === undefined) return;
+    if (this.resultStatus === 0) this.words[word] = f.data;
+    this.replyWords(D900.result, [f.cmd, this.resultStatus, this.words[word]]);
+  }
+
+  /** The PEQ read: the L/R mask and the config in use (frame 1 of 1), then count, metadata and 78 frames per config. */
+  private upload(): void {
+    this.reply(D900.eqUi, 0, 1, 1);
+    this.reply(MCU_EQ_CURRENT_CONFIG, this.words[48], 1, 1);
+    this.reply(UPLOAD, this.configs.length, 2, 0);
+    this.reply(UPLOAD, 0, 2, 1);
     for (const c of this.configs) this.replyWords(UPLOAD, configWords(c));
   }
 }

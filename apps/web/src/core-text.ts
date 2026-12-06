@@ -113,6 +113,15 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   bluetooth: "블루투스",
   volume: "볼륨",
   sample_rate: "샘플레이트",
+  auto: "자동",
+  "4v": "4 V 출력",
+  "5v": "5 V 출력",
+  optical_1: "광 1",
+  optical_2: "광 2",
+  coaxial_1: "동축 1",
+  coaxial_2: "동축 2",
+  aes: "AES 입력",
+  iis: "IIS 입력",
   static: "정적",
   dynamic: "동적",
 };
@@ -185,6 +194,35 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
   {
     pattern: /^The E50 II's PEQ config EQ(\d+) has separate left and right channels, so dacctl only shows its name\. Edit it in the official app\.$/,
     ko: (n) => `E50 II의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로라서 dacctl은 이름만 보여 줘요. 공식 앱에서 편집해 주세요.`,
+  },
+  {
+    pattern:
+      /^This D900's firmware does not support the control protocol its official app needs \(V1\.52 or later\), so dacctl leaves it alone\. Update the firmware first\.$/,
+    ko: () => "이 D900의 펌웨어는 공식 앱에 필요한 제어 프로토콜(V1.52 이상)을 지원하지 않아서 dacctl은 장치를 건드리지 않아요. 먼저 펌웨어를 업데이트해 주세요.",
+  },
+  {
+    pattern: /^The D900 sent a settings block dacctl does not understand, so it changes nothing\. Re-read to try again\.$/,
+    ko: () => "D900이 dacctl이 알 수 없는 설정 값을 보내서 아무것도 바꾸지 않아요. 다시 읽어 보세요.",
+  },
+  {
+    pattern: /^The D900 refused a change \(command (0x[0-9A-F]{4}), status (\d+)\) and keeps its current value\.$/,
+    ko: (command, status) => `D900이 변경을 거절해서(명령 ${command}, 상태 ${status}) 지금 값을 그대로 둬요.`,
+  },
+  {
+    pattern: /^The D900 could not send its PEQ configs \(status (\d+)\)\. Re-read to try again\.$/,
+    ko: (status) => `D900이 PEQ 설정을 보내지 못했어요(상태 ${status}). 다시 읽어 보세요.`,
+  },
+  {
+    pattern: /^The D900's PEQ configs did not arrive consistently\. Re-read to try again\.$/,
+    ko: () => "D900의 PEQ 설정이 앞뒤가 맞지 않게 왔어요. 다시 읽어 보세요.",
+  },
+  {
+    pattern: /^The D900's PEQ config EQ(\d+) did not arrive in full\. Re-read to try again\.$/,
+    ko: (n) => `D900의 PEQ 설정 EQ${n}을 다 받지 못했어요. 다시 읽어 보세요.`,
+  },
+  {
+    pattern: /^The D900's PEQ config EQ(\d+) has separate left and right channels, so dacctl only shows its name\. Edit it in the official app\.$/,
+    ko: (n) => `D900의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로라서 dacctl은 이름만 보여 줘요. 공식 앱에서 편집해 주세요.`,
   },
 ];
 

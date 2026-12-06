@@ -7,6 +7,7 @@
 //! asks for `152A:8750` only ([`APP_FILTER`]), and a model is identified by its `product_names`, matched as
 //! the official app does ([`identify_by_name`]).
 
+pub mod d900;
 pub mod dx5_ii;
 pub mod e50_ii;
 pub mod hid;
@@ -36,6 +37,7 @@ pub const APP_FILTER: HidFilter = HidFilter::product(VENDOR_ID, PRODUCT_ID);
 pub(crate) static MODELS: &[&DeviceModel] = &[
     &dx5_ii::DX5_II,
     &e50_ii::E50_II,
+    &d900::D900,
 ];
 
 /// TOPPING models dacctl does not support, with the reason.
@@ -110,6 +112,11 @@ mod tests {
         // The E50 II rule is "equals or ends with" (official profile), so neither a longer name nor `E502`.
         assert_eq!(found(PRODUCT_ID, "E50 II Pro"), None);
         assert_eq!(found(PRODUCT_ID, "TOPPING E502"), None);
+        for name in ["D900", "TOPPING D900", "topping-d900", "TOPPING_D900", "Ｄ９００"] {
+            assert_eq!(found(PRODUCT_ID, name), Some("topping.d900"), "{name}");
+        }
+        // The official rule: equal to D900 or ending with it.
+        assert_eq!(found(PRODUCT_ID, "D900 Pro"), None);
         assert_eq!(found(PRODUCT_ID, "TOPPING D10 III"), None);
         assert_eq!(found(PRODUCT_ID, "TOPPING UC5"), None);
         assert_eq!(found(PRODUCT_ID, ""), None);
