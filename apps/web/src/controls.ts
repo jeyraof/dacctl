@@ -1,4 +1,6 @@
 import type { Choice, SettingSpec } from "../wasm/dacctl_wasm.js";
+import { choiceLabel, settingLabel } from "./core-text.ts";
+import { t } from "./i18n.ts";
 
 /** One setting row. The control stays disabled until the device has reported a value. */
 export interface Control {
@@ -16,7 +18,10 @@ const SLIDER_INTERVAL_MS = 100;
 /** Sliders written only when released, as the vendor app does (each write also commits the DAC). */
 const COMMIT_ON_RELEASE = new Set(["mic_gain"]);
 
-/** Choices whose labels add up to at most this many characters render as buttons, others as a menu. */
+/**
+ * Choices whose labels add up to at most this many characters render as buttons, others as a menu.
+ * Counted in the core's English labels, so a setting looks the same in every language.
+ */
 const SEGMENTED_MAX_CHARS = 30;
 
 let nextId = 0;
@@ -47,7 +52,7 @@ export function createControl(spec: SettingSpec, onChange: OnChange): Control {
 function row(spec: SettingSpec, id: string, wide = false): HTMLElement {
   const root = el("div", { className: wide ? "setting wide" : "setting" });
   root.dataset.key = spec.key;
-  root.append(el("label", { className: "setting-label", htmlFor: id }, spec.label));
+  root.append(el("label", { className: "setting-label", htmlFor: id }, settingLabel(spec)));
   return root;
 }
 
@@ -55,7 +60,9 @@ function row(spec: SettingSpec, id: string, wide = false): HTMLElement {
 function formatRange(spec: SettingSpec, value: number): string {
   const { symbol, decimals } = spec.unit;
   const shown = (v: number) => `${Number((v / 10 ** decimals).toFixed(decimals))}${symbol ? ` ${symbol}` : ""}`;
-  if (spec.key === "balance") return value === 0 ? "Centre" : `${value < 0 ? "L" : "R"} ${shown(Math.abs(value))}`;
+  if (spec.key === "balance") {
+    return value === 0 ? t("setting.centre") : t(value < 0 ? "setting.left" : "setting.right", { value: shown(Math.abs(value)) });
+  }
   const signed = spec.kind.type === "range" && spec.kind.min < 0 && value > 0;
   return `${signed ? "+" : ""}${shown(value)}`;
 }
@@ -138,7 +145,7 @@ function segmentedControl(spec: SettingSpec, choices: Choice[], onChange: OnChan
   const inputs = choices.map((choice) => {
     const input = el("input", { type: "radio", name: id, value: String(choice.value) });
     input.addEventListener("change", () => input.checked && onChange(choice.value));
-    group.append(el("label", {}, input, el("span", {}, choice.label)));
+    group.append(el("label", {}, input, el("span", {}, choiceLabel(spec.key, choice))));
     return input;
   });
   root.append(group);
@@ -159,7 +166,7 @@ function selectControl(spec: SettingSpec, choices: Choice[], onChange: OnChange)
   const root = row(spec, id);
   const select = el("select", { id });
   const unknown = el("option", { value: "", textContent: "—", hidden: true });
-  select.append(unknown, ...choices.map((c) => el("option", { value: String(c.value), textContent: c.label })));
+  select.append(unknown, ...choices.map((c) => el("option", { value: String(c.value), textContent: choiceLabel(spec.key, c) })));
   select.addEventListener("change", () => onChange(Number(select.value)));
   root.append(select);
   return {

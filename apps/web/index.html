@@ -10,18 +10,35 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <script>
-      // The remembered sidebar and theme choices, applied before the first paint so the page does not
-      // flash the defaults. Same keys and values as src/prefs.ts; src/shell.ts takes over from here.
-      try {
+      // The remembered sidebar, theme and language choices, applied before the first paint so the page does
+      // not flash the defaults. Same keys, values and default language as src/prefs.ts; src/shell.ts takes
+      // over from here, and src/i18n.ts reads the language from <html lang>.
+      {
         const root = document.documentElement;
-        if (localStorage.getItem("dacctl.sidebarCollapsed") === "1") root.dataset.sidebar = "collapsed";
-        const theme = localStorage.getItem("dacctl.theme");
-        if (theme === "light" || theme === "dark") {
-          root.dataset.theme = theme;
-          document.querySelector('meta[name="color-scheme"]').content = theme;
+        let lang = null;
+        try {
+          if (localStorage.getItem("dacctl.sidebarCollapsed") === "1") root.dataset.sidebar = "collapsed";
+          const theme = localStorage.getItem("dacctl.theme");
+          if (theme === "light" || theme === "dark") {
+            root.dataset.theme = theme;
+            document.querySelector('meta[name="color-scheme"]').content = theme;
+          }
+          lang = localStorage.getItem("dacctl.lang");
+        } catch {
+          // No storage: the defaults (expanded, system theme, the browser's language).
         }
-      } catch {
-        // No storage: the defaults (expanded, system theme).
+        if (lang !== "en" && lang !== "ko") {
+          // The first of the browser's languages that is Korean or English, else English (preferredLang).
+          lang = "en";
+          for (const language of navigator.languages?.length ? navigator.languages : [navigator.language]) {
+            const base = String(language).toLowerCase().split("-")[0];
+            if (base === "ko" || base === "en") {
+              lang = base;
+              break;
+            }
+          }
+        }
+        root.lang = lang;
       }
     </script>
     <script>
@@ -44,25 +61,30 @@
     </script>
   </head>
   <body>
+    <!--
+      Text comes from src/i18n.ts in the page's language: data-i18n gives an element's text, data-i18n-label
+      its aria-label and data-i18n-tip its tooltip (filled by src/shell.ts at startup). The buttons without
+      either get their names from shell.ts, and the callout's instructions from main.ts.
+    -->
     <div class="app">
       <aside id="sidebar" class="sidebar">
         <div class="sidebar-head">
-          <a class="logo" href="./" aria-label="DACctl home"><span class="logo-dac">DAC</span><span class="logo-ctl">ctl</span></a>
+          <a class="logo" href="./" data-i18n-label="shell.home"><span class="logo-dac">DAC</span><span class="logo-ctl">ctl</span></a>
           <button
             id="sidebar-toggle"
             class="icon-button sidebar-toggle"
             type="button"
             aria-controls="sidebar"
             aria-expanded="true"
-            aria-label="Collapse sidebar"
           ></button>
         </div>
-        <nav id="device-list" class="device-nav" aria-label="Devices"></nav>
+        <nav id="device-list" class="device-nav" data-i18n-label="shell.devices"></nav>
         <div class="sidebar-foot">
-          <button id="connect" class="primary connect" type="button" data-tip="Connect device">
-            <span class="connect-label">Connect device</span>
+          <button id="connect" class="primary connect" type="button" data-i18n-tip="connect.device">
+            <span class="connect-label" data-i18n="connect.device"></span>
           </button>
-          <button id="theme-toggle" class="icon-button theme-toggle" type="button" aria-label="Switch theme"></button>
+          <button id="lang-toggle" class="icon-button lang-toggle" type="button"></button>
+          <button id="theme-toggle" class="icon-button theme-toggle" type="button"></button>
         </div>
       </aside>
 
@@ -82,17 +104,11 @@
             </div>
           </header>
           <div id="unverified" class="callout" role="note" aria-labelledby="unverified-title" hidden>
-            <p id="unverified-title" class="callout-title">Unverified model</p>
-            <p>
-              This model hasn't been tested on a real device yet. If you try it, please report what works and what
-              doesn't.
-            </p>
+            <p id="unverified-title" class="callout-title" data-i18n="callout.title"></p>
+            <p data-i18n="callout.body"></p>
             <p class="callout-actions">
-              <a id="report-link" class="link-button" target="_blank" rel="noopener">Report on GitHub</a>
-              <span class="muted">
-                Open <strong>Protocol log</strong> at the bottom of the page, press <strong>Copy</strong> and paste it
-                into the report.
-              </span>
+              <a id="report-link" class="link-button" target="_blank" rel="noopener" data-i18n="callout.report"></a>
+              <span id="report-howto" class="muted"></span>
             </p>
           </div>
           <div id="settings" class="settings"></div>
@@ -103,15 +119,15 @@
 
       <footer id="statusbar" class="statusbar">
         <div id="log-body" class="log-body" hidden>
-          <div id="log" class="log" tabindex="0" aria-label="Protocol log"></div>
+          <div id="log" class="log" tabindex="0" data-i18n-label="log.title"></div>
         </div>
         <div class="statusbar-row">
           <button id="log-toggle" class="log-toggle" type="button" aria-expanded="false" aria-controls="log-body">
-            Protocol log <span id="log-count" class="muted"></span>
+            <span data-i18n="log.title"></span> <span id="log-count" class="muted"></span>
           </button>
           <span id="log-actions" class="log-actions" hidden>
-            <button id="log-copy" type="button">Copy</button>
-            <button id="log-clear" type="button">Clear</button>
+            <button id="log-copy" type="button" data-i18n="log.copy"></button>
+            <button id="log-clear" type="button" data-i18n="log.clear"></button>
           </span>
         </div>
       </footer>

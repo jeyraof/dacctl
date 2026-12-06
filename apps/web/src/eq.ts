@@ -1,11 +1,13 @@
 import { type Eq, type EqBand, type EqSpec, eqResponse, type FilterType, type Limits, type SettingSpec } from "../wasm/dacctl_wasm.js";
+import { choiceLabel, settingLabel } from "./core-text.ts";
+import { type MessageKey, t } from "./i18n.ts";
 import { exportPresets, loadPresets, mergePresets, readPresetFile, savePresets, type UserPreset } from "./presets.ts";
 
 /**
- * Parametric EQ editor. Band and Global Gain edits stay local until "Apply", because applying writes the
- * device's flash. Devices that keep their own presets (`spec.devicePresets`) get their EQ switch (if the
- * model has the `eq_enabled` setting) and preset choice in the panel, which change the device at once
- * (`setSetting`), and edit only their user presets. Without the setting the EQ counts as on unless the
+ * Parametric EQ editor. Band and Global Gain edits stay local until "Apply to device", because applying
+ * writes the device's flash. Devices that keep their own presets (`spec.devicePresets`) get their EQ switch
+ * (if the model has the `eq_enabled` setting) and preset choice in the panel, which change the device at
+ * once (`setSetting`), and edit only their user presets. Without the setting the EQ counts as on unless the
  * driver reports `eq_enabled` 0.
  */
 export interface EqPanel {
@@ -17,6 +19,8 @@ export interface EqPanel {
   show(eq: Eq | undefined): void;
   /** Shows an EQ setting the panel hosts (`eq_enabled`, `eq_preset`); others are ignored. */
   showSetting(key: string, value: number | undefined): void;
+  /** Whether the panel holds edits not applied to the device ("Edited, not applied"), which a reload would lose. */
+  hasUnappliedEdits(): boolean;
 }
 
 export interface EqActions {
@@ -34,14 +38,15 @@ export interface EqDeviceSettings {
 /** Keys of the settings an EQ panel hosts instead of the settings list. */
 export const EQ_PANEL_SETTINGS = ["eq_enabled", "eq_preset"];
 
-const FILTERS: [FilterType, string, string][] = [
-  ["peaking", "PK", "Peak"],
-  ["low_shelf", "LS", "Low shelf"],
-  ["high_shelf", "HS", "High shelf"],
-  ["band_pass", "BP", "Band pass"],
-  ["low_pass", "LP", "Low pass"],
-  ["high_pass", "HP", "High pass"],
-  ["all_pass", "AP", "All pass"],
+/** Filter shapes with the short name of the sliders' menus (the same in every language) and the long name's key. */
+const FILTERS: [FilterType, string, MessageKey][] = [
+  ["peaking", "PK", "eq.filterPeaking"],
+  ["low_shelf", "LS", "eq.filterLowShelf"],
+  ["high_shelf", "HS", "eq.filterHighShelf"],
+  ["band_pass", "BP", "eq.filterBandPass"],
+  ["low_pass", "LP", "eq.filterLowPass"],
+  ["high_pass", "HP", "eq.filterHighPass"],
+  ["all_pass", "AP", "eq.filterAllPass"],
 ];
 
 type View = "sliders" | "table";
@@ -152,7 +157,9 @@ export function createEqPanel(
   const devicePresets = spec.devicePresets;
   const hasFilters = spec.filterTypes.length > 1;
   const filterOptions = (short: boolean) =>
-    FILTERS.filter(([t]) => spec.filterTypes.includes(t)).map(([t, s, long]) => el("option", { value: t, textContent: short ? s : long }));
+    FILTERS.filter(([type]) => spec.filterTypes.includes(type)).map(([type, abbreviation, name]) =>
+      el("option", { value: type, textContent: short ? abbreviation : t(name) }),
+    );
   const fMin = spec.freqHz.min;
   const fMax = spec.freqHz.max;
   let width = WIDTH;
@@ -180,10 +187,12 @@ export function createEqPanel(
   let userPresets = loadPresets(modelId, spec.bands);
   let view: View = localStorage.getItem(VIEW_KEY) === "table" ? "table" : "sliders";
   let mode: SliderMode = "gain";
+  /** The validation problem the message shows, if any: cleared once the edit is valid again. */
+  let problemShown: string | null = null;
 
   // Curve
   const chart = svg("svg", { viewBox: `0 0 ${WIDTH} ${HEIGHT}`, class: "eq-curve", role: "img" });
-  chart.setAttribute("aria-label", "EQ response");
+  chart.setAttribute("aria-label", t("eq.response"));
   const grid = svg("g", {});
   const drawGrid = () => {
     grid.replaceChildren();
@@ -223,11 +232,11 @@ export function createEqPanel(
     message.textContent = "";
     render(true);
   });
-  const saveButton = el("button", { type: "button", textContent: "Save" });
-  const saveAsButton = el("button", { type: "button", textContent: "Save as…" });
-  const deleteButton = el("button", { type: "button", textContent: "Delete" });
-  const exportButton = el("button", { type: "button", textContent: "Export" });
-  const importButton = el("button", { type: "button", textContent: "Import" });
+  const saveButton = el("button", { type: "button", textContent: t("eq.save") });
+  const saveAsButton = el("button", { type: "button", textContent: t("eq.saveAs") });
+  const deleteButton = el("button", { type: "button", textContent: t("eq.delete") });
+  const exportButton = el("button", { type: "button", textContent: t("eq.export") });
+  const importButton = el("button", { type: "button", textContent: t("eq.import") });
   const importInput = el("input", { type: "file", accept: "application/json,.json", hidden: true });
 
   const storeUser = (presets: UserPreset[]) => {
@@ -240,13 +249,13 @@ export function createEqPanel(
     const preset = currentUser();
     if (!preset) return;
     storeUser(userPresets.map((p) => (p === preset ? { ...p, eq: values(draft) } : p)));
-    message.textContent = `Saved "${preset.name}" in this browser. Apply it to store it on the device.`;
+    message.textContent = t("eq.saved", { name: preset.name });
     render(false);
   });
   saveAsButton.addEventListener("click", () => {
-    const name = prompt("Preset name", currentUser()?.name ?? "My EQ")?.trim();
+    const name = prompt(t("eq.presetName"), currentUser()?.name ?? t("eq.defaultName"))?.trim();
     if (!name) return;
-    if (userPresets.some((p) => p.name === name) && !confirm(`Replace the preset "${name}"?`)) return;
+    if (userPresets.some((p) => p.name === name) && !confirm(t("eq.confirmReplace", { name }))) return;
     try {
       storeUser(mergePresets(userPresets, [{ name, eq: values(draft) }]));
     } catch (error) {
@@ -255,14 +264,14 @@ export function createEqPanel(
     }
     // The device learns the new number when this EQ is applied.
     draft.preset = userPresets.find((p) => p.name === name)?.index;
-    message.textContent = `Saved "${name}" (#${draft.preset}) in this browser. Apply it to store it on the device.`;
+    message.textContent = t("eq.savedAs", { name, index: String(draft.preset) });
     render(false);
   });
   deleteButton.addEventListener("click", () => {
     const preset = currentUser();
-    if (!preset || !confirm(`Delete the preset "${preset.name}"?`)) return;
+    if (!preset || !confirm(t("eq.confirmDelete", { name: preset.name }))) return;
     storeUser(userPresets.filter((p) => p !== preset));
-    message.textContent = `Deleted "${preset.name}".`;
+    message.textContent = t("eq.deleted", { name: preset.name });
     render(false);
   });
   exportButton.addEventListener("click", () => exportPresets(modelId, userPresets));
@@ -274,7 +283,7 @@ export function createEqPanel(
     try {
       const incoming = await readPresetFile(file, modelId, spec.bands);
       storeUser(mergePresets(userPresets, incoming));
-      message.textContent = `Imported ${incoming.length} preset${incoming.length === 1 ? "" : "s"}.`;
+      message.textContent = t("eq.imported", { count: incoming.length });
     } catch (error) {
       message.textContent = error instanceof Error ? error.message : String(error);
     }
@@ -284,20 +293,24 @@ export function createEqPanel(
   // Device presets: EQ switch, preset choice and saving, in place of the preset library.
   const eqSwitch = el("input", { type: "checkbox", className: "switch" });
   eqSwitch.setAttribute("role", "switch");
-  eqSwitch.setAttribute("aria-label", deviceSettings.enabled?.label ?? "EQ");
+  const switchLabel = deviceSettings.enabled ? settingLabel(deviceSettings.enabled) : t("eq.switch");
+  eqSwitch.setAttribute("aria-label", switchLabel);
   const deviceSelect = el("select", { className: "eq-preset" });
-  deviceSelect.setAttribute("aria-label", deviceSettings.preset?.label ?? "EQ preset");
-  const presetChoices = deviceSettings.preset?.kind.type === "choice" ? deviceSettings.preset.kind.choices : [];
+  deviceSelect.setAttribute("aria-label", deviceSettings.preset ? settingLabel(deviceSettings.preset) : t("eq.preset"));
+  const presetChoices = (deviceSettings.preset?.kind.type === "choice" ? deviceSettings.preset.kind.choices : []).map((c) => ({
+    ...c,
+    label: choiceLabel("eq_preset", c),
+  }));
   const editable = (n: number | undefined) => n !== undefined && (devicePresets?.editable.includes(n) ?? false);
   const unknownPreset = el("option", { value: "", textContent: "—", hidden: true });
   deviceSelect.append(
     unknownPreset,
-    el("optgroup", { label: "Built-in" }, ...presetChoices.filter((c) => !editable(c.value)).map((c) => el("option", { value: String(c.value), textContent: c.label }))),
-    el("optgroup", { label: "User" }, ...presetChoices.filter((c) => editable(c.value)).map((c) => el("option", { value: String(c.value), textContent: c.label }))),
+    el("optgroup", { label: t("eq.builtIn") }, ...presetChoices.filter((c) => !editable(c.value)).map((c) => el("option", { value: String(c.value), textContent: c.label }))),
+    el("optgroup", { label: t("eq.user") }, ...presetChoices.filter((c) => editable(c.value)).map((c) => el("option", { value: String(c.value), textContent: c.label }))),
   );
   const userLabels = presetChoices.filter((c) => editable(c.value)).map((c) => c.label);
   /** The presets that can be edited, for the hint: "USER1–USER10". */
-  const userPresetNames = userLabels.length > 1 ? `${userLabels[0]}–${userLabels.at(-1)}` : (userLabels[0] ?? "a user preset");
+  const userPresetNames = userLabels.length > 1 ? `${userLabels[0]}–${userLabels.at(-1)}` : (userLabels[0] ?? t("eq.aUserPreset"));
   const hint = el("p", { className: "eq-hint muted" });
   const setSetting = async (key: string, value: number) => {
     busy = true;
@@ -315,13 +328,13 @@ export function createEqPanel(
   // Without an EQ switch here, the EQ counts as on unless the driver reported it off on the device.
   const hasSwitch = deviceSettings.enabled !== undefined;
   const isOn = () => (hasSwitch ? eqOn === 1 : eqOn !== 0);
-  const offHint = hasSwitch ? "The EQ is off. Turn it on to choose a preset or edit one." : "The EQ is off on the device.";
+  const offHint = t(hasSwitch ? "eq.hintOffSwitch" : "eq.hintOffDevice");
 
   // Sliders view
   const viewToggle = segmented<View>(
     [
-      ["sliders", "Sliders"],
-      ["table", "Table"],
+      ["sliders", t("eq.sliders")],
+      ["table", t("eq.table")],
     ],
     (v) => {
       view = v;
@@ -331,8 +344,8 @@ export function createEqPanel(
   );
   const modeToggle = segmented<SliderMode>(
     [
-      ["gain", "Gain"],
-      ["q", "Q"],
+      ["gain", t("eq.gain")],
+      ["q", t("eq.q")],
     ],
     (m) => {
       mode = m;
@@ -351,7 +364,7 @@ export function createEqPanel(
     value.addEventListener("input", () => edit(i, mode === "gain" ? { gainDb: Number(value.value) } : { q: Number(value.value) }));
     const unit = el("span", { className: "unit" });
     const filter = el("select", { className: "filter" }, ...filterOptions(true));
-    filter.setAttribute("aria-label", `Band ${i + 1} filter`);
+    filter.setAttribute("aria-label", t("eq.bandFilter", { band: i + 1 }));
     filter.addEventListener("change", () => edit(i, { filter: filter.value as FilterType }));
     const root = el("div", { className: "eq-column" }, el("span", { className: "muted" }, String(i + 1)), freq, ...(hasFilters ? [filter] : []), unit, slider, value);
     return { root, freq, slider, value, unit, filter };
@@ -371,7 +384,7 @@ export function createEqPanel(
     gain.addEventListener("input", () => edit(i, { gainDb: Number(gain.value) }));
     gainSlider.addEventListener("input", () => edit(i, { gainDb: Number(gainSlider.value) }));
     const filter = el("select", {}, ...filterOptions(false));
-    filter.setAttribute("aria-label", `Band ${i + 1} filter`);
+    filter.setAttribute("aria-label", t("eq.bandFilter", { band: i + 1 }));
     filter.addEventListener("change", () => edit(i, { filter: filter.value as FilterType }));
     const tr = el(
       "tr",
@@ -390,7 +403,7 @@ export function createEqPanel(
     el(
       "thead",
       {},
-      el("tr", {}, el("th", {}, "#"), ...(hasFilters ? [el("th", {}, "Type")] : []), el("th", {}, "Freq (Hz)"), el("th", {}, "Gain (dB)"), el("th", {}, "Q")),
+      el("tr", {}, el("th", {}, "#"), ...(hasFilters ? [el("th", {}, t("eq.columnType"))] : []), el("th", {}, t("eq.columnFreq")), el("th", {}, t("eq.columnGain")), el("th", {}, t("eq.q"))),
     ),
     el("tbody", {}, ...rows.map((r) => r.tr)),
   );
@@ -406,19 +419,19 @@ export function createEqPanel(
     draft.preampDb = Number(preampSlider.value);
     render(false);
   });
-  const preamp = el("div", { className: "eq-preamp" }, el("span", { className: "setting-label" }, "Global Gain (dB)"), preampSlider, preampValue);
+  const preamp = el("div", { className: "eq-preamp" }, el("span", { className: "setting-label" }, t("eq.globalGain")), preampSlider, preampValue);
 
   // Actions
-  const applyButton = el("button", { type: "button", className: "primary", textContent: "Apply to device" });
-  const revertButton = el("button", { type: "button", textContent: "Revert" });
-  const flatButton = el("button", { type: "button", textContent: "Flat" });
+  const applyButton = el("button", { type: "button", className: "primary", textContent: t("eq.apply") });
+  const revertButton = el("button", { type: "button", textContent: t("eq.revert") });
+  const flatButton = el("button", { type: "button", textContent: t("eq.flat") });
   const message = el("span", { className: "eq-message muted" });
   const status = el("span", { className: "muted" });
 
   applyButton.addEventListener("click", async () => {
     busy = true;
     render(true);
-    message.textContent = "Applying…";
+    message.textContent = t("eq.applying");
     readBack = false;
     try {
       const applied = clone(draft);
@@ -427,12 +440,12 @@ export function createEqPanel(
         device = applied;
       } else if (!sameEq(device!, quantize(applied, spec))) {
         // The device's own values are shown; the edits stay so they can be applied again.
-        message.textContent = "The device did not take every change. Apply again.";
+        message.textContent = t("eq.notTaken");
         return;
       } else {
         draft = clone(device!);
       }
-      message.textContent = devicePresets ? `Applied to ${presetLabel(devicePreset)} and saved on the device.` : "Applied and saved on the device.";
+      message.textContent = devicePresets ? t("eq.appliedTo", { preset: presetLabel(devicePreset) }) : t("eq.applied");
     } catch (error) {
       message.textContent = error instanceof Error ? error.message : String(error);
     } finally {
@@ -454,12 +467,12 @@ export function createEqPanel(
   const root = el(
     "section",
     { className: "card eq" },
-    el("div", { className: "device-head" }, el("h2", {}, "Parametric EQ"), status),
+    el("div", { className: "device-head" }, el("h2", {}, t("eq.title")), status),
     devicePresets
       ? el(
           "div",
           { className: "eq-toolbar" },
-          ...(hasSwitch ? [el("label", { className: "eq-switch" }, eqSwitch, deviceSettings.enabled?.label ?? "EQ")] : []),
+          ...(hasSwitch ? [el("label", { className: "eq-switch" }, eqSwitch, switchLabel)] : []),
           deviceSelect,
         )
       : el(
@@ -489,11 +502,11 @@ export function createEqPanel(
   }
 
   function problem(): string | null {
-    if (!inLimits(draft.preampDb, spec.preampDb)) return `Global gain must be ${spec.preampDb.min} to ${spec.preampDb.max} dB.`;
+    if (!inLimits(draft.preampDb, spec.preampDb)) return t("eq.problemPreamp", { min: spec.preampDb.min, max: spec.preampDb.max });
     for (const [i, b] of draft.bands.entries()) {
-      if (!inLimits(b.freqHz, spec.freqHz)) return `Band ${i + 1}: frequency must be ${fMin} to ${fMax} Hz.`;
-      if (!inLimits(b.gainDb, spec.gainDb)) return `Band ${i + 1}: gain must be ${spec.gainDb.min} to ${spec.gainDb.max} dB.`;
-      if (!inLimits(b.q, spec.q)) return `Band ${i + 1}: Q must be ${spec.q.min} to ${spec.q.max}.`;
+      if (!inLimits(b.freqHz, spec.freqHz)) return t("eq.problemFreq", { band: i + 1, min: fMin, max: fMax });
+      if (!inLimits(b.gainDb, spec.gainDb)) return t("eq.problemGain", { band: i + 1, min: spec.gainDb.min, max: spec.gainDb.max });
+      if (!inLimits(b.q, spec.q)) return t("eq.problemQ", { band: i + 1, min: spec.q.min, max: spec.q.max });
     }
     return null;
   }
@@ -513,9 +526,9 @@ export function createEqPanel(
    */
   function eqName(eq: Eq): string {
     const preset = presetByNumber(eq.preset);
-    if (preset) return sameEq(preset.eq, eq) ? preset.name : `${preset.name} (edited)`;
-    if (eq.preset !== undefined) return `Custom #${eq.preset}`;
-    return spec.presets.find((p) => sameEq(p.eq, eq))?.name ?? "Unsaved EQ";
+    if (preset) return sameEq(preset.eq, eq) ? preset.name : t("eq.nameEdited", { name: preset.name });
+    if (eq.preset !== undefined) return t("eq.nameCustom", { index: eq.preset });
+    return spec.presets.find((p) => sameEq(p.eq, eq))?.name ?? t("eq.nameUnsaved");
   }
 
   function renderPresets(): void {
@@ -525,16 +538,20 @@ export function createEqPanel(
       el("option", { value: String(number), textContent: label, selected: String(number) === selected });
     presetSelect.replaceChildren(
       el("option", { value: "", textContent: eqName(draft), disabled: true, hidden: selected !== "", selected: selected === "" }),
-      el("optgroup", { label: "Official" }, ...spec.presets.map((p) => option(p.eq.preset, p.name))),
-      el("optgroup", { label: "My presets" }, ...userPresets.map((p) => option(p.index, `${p.name} (#${p.index})`))),
+      el("optgroup", { label: t("eq.official") }, ...spec.presets.map((p) => option(p.eq.preset, p.name))),
+      el("optgroup", { label: t("eq.myPresets") }, ...userPresets.map((p) => option(p.index, `${p.name} (#${p.index})`))),
     );
   }
 
   /** Redraws. `inputs` also rewrites every input field (skipped while the user is typing). */
+  function isEdited(): boolean {
+    // A different preset number counts as a change too: applying writes it to the device.
+    return device !== undefined && (!sameEq(draft, device) || (draft.preset !== undefined && draft.preset !== device.preset));
+  }
+
   function render(inputs: boolean): void {
     const known = device !== undefined;
-    // A different preset number counts as a change too: applying writes it to the device.
-    const edited = known && (!sameEq(draft, device!) || (draft.preset !== undefined && draft.preset !== device!.preset));
+    const edited = isEdited();
     const invalid = problem();
     const typing = (input: HTMLInputElement) => !inputs && document.activeElement === input;
 
@@ -554,7 +571,7 @@ export function createEqPanel(
       showFill(c.slider);
       c.filter.value = filterOf(b);
       if (!typing(c.freq)) c.freq.value = String(b.freqHz);
-      c.unit.textContent = mode === "gain" ? "Gain (dB)" : "Q value";
+      c.unit.textContent = t(mode === "gain" ? "eq.unitGain" : "eq.unitQ");
     });
     rows.forEach((r, i) => {
       const b = draft.bands[i];
@@ -593,7 +610,7 @@ export function createEqPanel(
     deviceSelect.disabled = devicePreset === undefined || !on || busy;
     // Shown once the EQ is known to be off (its values may never be read then), or on a built-in preset.
     hint.hidden = !devicePresets || !(off || ((known || unreadable) && on && !canEdit));
-    hint.textContent = off ? offHint : `Built-in presets are read-only. Choose ${userPresetNames} to edit.`;
+    hint.textContent = off ? offHint : t("eq.hintReadOnly", { names: userPresetNames });
     const currentPreset = currentUser();
     saveButton.disabled = !known || busy || !currentPreset || sameEq(currentPreset.eq, draft) || invalid !== null;
     saveAsButton.disabled = !known || busy || invalid !== null;
@@ -604,15 +621,16 @@ export function createEqPanel(
     flatButton.disabled = !known || busy || !canEdit;
     status.textContent = !known
       ? unreadable
-        ? `On the device: ${off ? "EQ off" : presetLabel(devicePreset)}`
+        ? t("eq.statusOnDevice", { name: off ? t("eq.statusOff") : presetLabel(devicePreset) })
         : off
-          ? "EQ off"
-          : "Reading…"
+          ? t("eq.statusOff")
+          : t("eq.statusReading")
       : edited
-        ? "Edited, not applied"
-        : `On the device: ${devicePresets ? presetLabel(devicePreset) : eqName(device!)}`;
+        ? t("eq.statusEdited")
+        : t("eq.statusOnDevice", { name: devicePresets ? presetLabel(devicePreset) : eqName(device!) });
     if (invalid) message.textContent = invalid;
-    else if (message.textContent?.match(/must be/)) message.textContent = "";
+    else if (problemShown !== null && message.textContent === problemShown) message.textContent = "";
+    problemShown = invalid;
     chart.classList.toggle("edited", edited && !invalid);
     devicePath.setAttribute("d", known ? pathFor(device!) : "");
     draftPath.setAttribute("d", !invalid && edited ? pathFor(draft) : "");
@@ -639,6 +657,9 @@ export function createEqPanel(
       else if (key === "eq_preset") devicePreset = value;
       else return;
       render(true);
+    },
+    hasUnappliedEdits() {
+      return isEdited();
     },
   };
 }

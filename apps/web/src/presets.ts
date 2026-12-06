@@ -1,4 +1,5 @@
 import type { Eq } from "../wasm/dacctl_wasm.js";
+import { t } from "./i18n.ts";
 
 /**
  * An EQ the user saved. Kept in this browser's localStorage, per device model.
@@ -44,7 +45,7 @@ function isPreset(p: unknown, bands: number): p is StoredPreset {
 export function nextIndex(presets: readonly { index?: number }[]): number {
   const used = presets.map((p) => p.index ?? 0);
   const next = Math.max(FIRST_USER_INDEX - 1, ...used) + 1;
-  if (next > LAST_INDEX) throw new Error("No preset numbers left. Delete a preset first.");
+  if (next > LAST_INDEX) throw new Error(t("presets.noNumbers"));
   return next;
 }
 
@@ -99,10 +100,10 @@ export async function readPresetFile(file: File, modelId: string, bands: number)
   try {
     data = JSON.parse(await file.text());
   } catch {
-    throw new Error("This file is not JSON.");
+    throw new Error(t("presets.notJson"));
   }
-  if (data?.format !== FORMAT || !Array.isArray(data.presets)) throw new Error("This is not a dacctl preset file.");
-  if (data.model !== modelId) throw new Error(`These presets are for another device (${String(data.model)}).`);
+  if (data?.format !== FORMAT || !Array.isArray(data.presets)) throw new Error(t("presets.notPresetFile"));
+  if (data.model !== modelId) throw new Error(t("presets.otherDevice", { model: String(data.model) }));
   return data.presets.filter((p) => isPreset(p, bands));
 }
 

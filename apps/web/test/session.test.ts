@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { type DeviceRequest, Driver, type Update } from "../wasm/dacctl_wasm.js";
 import type { HidLink } from "../src/link.ts";
 import { MockHid8Link } from "../src/mocks/ibasso.ts";
-import { hex, type LogEntry, Session } from "../src/session.ts";
+import { hex, type LogEntry, Session, SessionError } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
 
 // The runner, driven through simulated iBasso HID8 devices, and through stand-in drivers for rules no
@@ -104,6 +104,15 @@ describe("Session", () => {
     await session.init();
     await session.close();
     await expect(session.set("volume", 10)).rejects.toThrow(/disconnected/);
+  });
+
+  it("fails with a SessionError the UI can word in its language, keeping the log's English", async () => {
+    const { session } = connect("tonfa");
+    await session.close();
+    const error = await session.set("volume", 10).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SessionError);
+    expect(error).toMatchObject({ code: "disconnected", message: "device is disconnected" });
+    expect(new SessionError("noReply", "42 11 EE")).toMatchObject({ code: "noReply", bytes: "42 11 EE", message: "no reply to 42 11 EE" });
   });
 });
 

@@ -1,14 +1,19 @@
 /**
  * Look preferences remembered in this browser's localStorage: whether the sidebar is collapsed, the colour
- * theme the user picked, and which sections of the device list are open. The inline script in index.html
- * applies the first two to `<html>` before the first paint, using the same keys and values; keep the two
- * in step. The device list applies the sections' state as it builds itself, before it is shown.
+ * theme and the language the user picked, and which sections of the device list are open. The inline
+ * script in index.html applies the first three to `<html>` before the first paint, using the same keys,
+ * values and default language; keep the two in step. The device list applies the sections' state as it
+ * builds itself, before it is shown.
  */
 
 export const SIDEBAR_COLLAPSED_KEY = "dacctl.sidebarCollapsed";
 export const THEME_KEY = "dacctl.theme";
+export const LANG_KEY = "dacctl.lang";
 
 export type Theme = "light" | "dark";
+
+/** The languages of the web app. */
+export type Lang = "en" | "ko";
 
 /** The device list's sections that can be collapsed. */
 export type ListSection = "unverified" | "unsupported";
@@ -42,6 +47,33 @@ export function saveTheme(store: Store, theme: Theme): void {
 
 export function otherTheme(theme: Theme): Theme {
   return theme === "dark" ? "light" : "dark";
+}
+
+/** The language the user picked, or `null` to follow the browser's (`preferredLang`). */
+export function loadLang(store: Store): Lang | null {
+  const value = store.getItem(LANG_KEY);
+  return value === "en" || value === "ko" ? value : null;
+}
+
+export function saveLang(store: Store, lang: Lang): void {
+  store.setItem(LANG_KEY, lang);
+}
+
+export function otherLang(lang: Lang): Lang {
+  return lang === "ko" ? "en" : "ko";
+}
+
+/**
+ * The language to show when none was picked, from the browser's preferred languages in order
+ * (`navigator.languages`, or `[navigator.language]`): the first one that is Korean or English, else
+ * English.
+ */
+export function preferredLang(languages: readonly string[]): Lang {
+  for (const language of languages) {
+    const base = language.toLowerCase().split("-")[0];
+    if (base === "ko" || base === "en") return base;
+  }
+  return "en";
 }
 
 /** Whether a section of the device list was left open, else its default. */

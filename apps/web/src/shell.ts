@@ -1,8 +1,12 @@
+import { applyStaticText, lang, SWITCH_TO, t } from "./i18n.ts";
 import { icon, PLUG, setTip } from "./icons.ts";
 import {
+  type Lang,
   loadSidebarCollapsed,
   loadTheme,
+  otherLang,
   otherTheme,
+  saveLang,
   saveSidebarCollapsed,
   saveTheme,
   type Theme,
@@ -25,6 +29,80 @@ const SUN = [
 ];
 const MOON = ["M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"];
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/**
+ * The flags, drawn rather than emoji (Windows shows flag emoji as letters), both 3:2 in a 72×48 box with
+ * a rounded edge. Every shape gives its own fill, so the stroke icons' styles don't reach them.
+ *
+ * Taegukgi, as the flag law draws it (국기법 시행령 별표): the taegeuk's diameter is half the flag's
+ * height, centred; its red half is above the diagonal from the upper hoist to the lower fly corner, with
+ * the red and blue each swelling into the other's side by a circle of half the diameter. The trigrams sit
+ * on the diagonals, a quarter of the diameter from the taegeuk: geon ☰ upper left, gon ☷ lower right,
+ * gam ☵ upper right, ri ☲ lower left. Each is half the diameter long and a third of it tall: three bars
+ * of 1/12, 1/24 apart, a broken bar split by a gap of 1/24.
+ */
+const TAEGUKGI = (() => {
+  // In units of 1/48 of the flag's height: diameter 24, bars 12 × 2, 3 apart, starting 6 off the taegeuk.
+  const bar = (y: number, broken: boolean) =>
+    broken
+      ? `<rect x="-6" y="${y}" width="5.5" height="2"/><rect x="0.5" y="${y}" width="5.5" height="2"/>`
+      : `<rect x="-6" y="${y}" width="12" height="2"/>`;
+  /** A trigram's three bars from the outside in, above the centre (`y` < 0) of a turned group. */
+  const outer = (broken: [boolean, boolean, boolean]) => broken.map((b, i) => bar(-26 + 3 * i, b)).join("");
+  /** The same below the centre, from the inside out. */
+  const inner = (broken: [boolean, boolean, boolean]) => broken.map((b, i) => bar(18 + 3 * i, b)).join("");
+  // Turned so that up points to a corner: −56.31° to the upper hoist corner, −123.69° to the lower hoist one.
+  const hoistUp = -(90 - (Math.atan2(2, 3) * 180) / Math.PI);
+  const hoistDown = -(90 + (Math.atan2(2, 3) * 180) / Math.PI);
+  return (
+    `<rect x="-36" y="-24" width="72" height="48" fill="#fff"/>` +
+    `<g transform="rotate(${hoistUp.toFixed(4)})">` +
+    `<g fill="#000">${outer([false, false, false])}${inner([true, true, true])}</g>` +
+    `<path fill="#cd2e3a" d="M0-12A12 12 0 0 1 0 12Z"/>` +
+    `<path fill="#0047a0" d="M0-12A12 12 0 0 0 0 12A6 6 0 0 0 0 0Z"/>` +
+    `<circle cy="-6" r="6" fill="#cd2e3a"/>` +
+    `</g>` +
+    `<g transform="rotate(${hoistDown.toFixed(4)})" fill="#000">${outer([false, true, false])}${inner([true, false, true])}</g>`
+  );
+})();
+
+/** The US flag, simplified: 13 stripes and the canton over the top seven, two fifths of the width. */
+const US_FLAG = (() => {
+  const stripe = 48 / 13;
+  const red = Array.from({ length: 7 }, (_, i) => `<rect x="-36" y="${(-24 + 2 * i * stripe).toFixed(3)}" width="72" height="${stripe.toFixed(3)}"/>`);
+  // A few stars as dots, five rows staggered, enough to read as a canton at this size.
+  const stars: string[] = [];
+  for (let row = 0; row < 5; row++) {
+    for (let col = 0; col < (row % 2 ? 4 : 5); col++) {
+      stars.push(`<circle cx="${(-33 + col * 5.6 + (row % 2) * 2.8).toFixed(1)}" cy="${(-21.5 + row * 4.6).toFixed(1)}" r="1.1"/>`);
+    }
+  }
+  return (
+    `<rect x="-36" y="-24" width="72" height="48" fill="#fff"/>` +
+    `<g fill="#b22234">${red.join("")}</g>` +
+    `<rect x="-36" y="-24" width="28.8" height="${(7 * stripe).toFixed(3)}" fill="#3c3b6e"/>` +
+    `<g fill="#fff">${stars.join("")}</g>`
+  );
+})();
+
+let nextFlag = 0;
+
+/** A flag for the language button: the Korean one for Korean, the US one for English. */
+function flag(language: Lang): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "-36 -24 72 48");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "flag");
+  const clip = `flag-clip-${nextFlag++}`;
+  svg.innerHTML =
+    `<clipPath id="${clip}"><rect x="-36" y="-24" width="72" height="48" rx="6"/></clipPath>` +
+    `<g clip-path="url(#${clip})">${language === "ko" ? TAEGUKGI : US_FLAG}</g>` +
+    // The edge, so the white reads on a white sidebar.
+    `<rect class="flag-edge" x="-36" y="-24" width="72" height="48" rx="6" fill="none" vector-effect="non-scaling-stroke"/>`;
+  return svg;
+}
+
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
   if (!node) throw new Error(`#${id} is missing`);
@@ -34,20 +112,28 @@ function byId<T extends HTMLElement>(id: string): T {
 export interface Shell {
   /** Opens the sidebar if it is collapsed to a rail, as its button would (and remembered the same way). */
   expandSidebar(): void;
+  /**
+   * Asks `allow` before the language button reloads the page; it returns false to stay. Set once the page
+   * knows what a reload would lose (unapplied EQ edits).
+   */
+  guardLanguageSwitch(allow: () => boolean): void;
 }
 
 /**
- * The app shell's own buttons: collapsing the sidebar to a rail and switching between the light and dark
- * theme. Both choices are remembered (prefs.ts) and live as attributes on `<html>`, `data-sidebar` and
- * `data-theme`, which style.css follows. Needs no wasm, so it runs before the core loads.
+ * The app shell's own buttons: collapsing the sidebar to a rail, switching the language and switching
+ * between the light and dark theme. The choices are remembered (prefs.ts) and live as attributes on
+ * `<html>`, `data-sidebar`, `lang` and `data-theme`, which style.css follows. Also fills index.html's
+ * static text in the page's language. Needs no wasm, so it runs before the core loads.
  */
 export function setupShell(): Shell {
   const root = document.documentElement;
   const toggle = byId<HTMLButtonElement>("sidebar-toggle");
   const connect = byId<HTMLButtonElement>("connect");
+  const langButton = byId<HTMLButtonElement>("lang-toggle");
   const themeButton = byId<HTMLButtonElement>("theme-toggle");
   const colorScheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
 
+  applyStaticText();
   // Shown in place of the label when the sidebar is collapsed.
   connect.prepend(icon(...PLUG));
 
@@ -57,7 +143,7 @@ export function setupShell(): Shell {
     else delete root.dataset.sidebar;
     toggle.setAttribute("aria-expanded", String(!collapsed));
     toggle.replaceChildren(icon(...PANEL, collapsed ? CHEVRON_RIGHT : CHEVRON_LEFT));
-    setTip(toggle, collapsed ? "Expand sidebar" : "Collapse sidebar");
+    setTip(toggle, t(collapsed ? "shell.expand" : "shell.collapse"));
   };
   showSidebar();
   const setCollapsed = (value: boolean) => {
@@ -66,6 +152,19 @@ export function setupShell(): Shell {
     showSidebar();
   };
   toggle.addEventListener("click", () => setCollapsed(!collapsed));
+
+  // The button shows the flag of the language it switches to, and says so in that language. Switching
+  // reloads the page in the other language, unless the page would lose something and the user says no.
+  const next = otherLang(lang);
+  let allowSwitch = () => true;
+  langButton.replaceChildren(flag(next));
+  langButton.lang = next;
+  setTip(langButton, SWITCH_TO[next]);
+  langButton.addEventListener("click", () => {
+    if (!allowSwitch()) return;
+    saveLang(localStorage, next);
+    location.reload();
+  });
 
   // With nothing picked, the theme follows the system's, as the page did before it had a theme button.
   const systemDark = matchMedia("(prefers-color-scheme: dark)");
@@ -76,9 +175,9 @@ export function setupShell(): Shell {
     else delete root.dataset.theme;
     if (colorScheme) colorScheme.content = picked ?? "light dark";
     // The button shows the theme it switches to.
-    const next = otherTheme(current());
-    themeButton.replaceChildren(icon(...(next === "dark" ? MOON : SUN)));
-    setTip(themeButton, next === "dark" ? "Switch to dark mode" : "Switch to light mode");
+    const nextTheme = otherTheme(current());
+    themeButton.replaceChildren(icon(...(nextTheme === "dark" ? MOON : SUN)));
+    setTip(themeButton, t(nextTheme === "dark" ? "shell.toDark" : "shell.toLight"));
   };
   showTheme();
   themeButton.addEventListener("click", () => {
@@ -91,6 +190,9 @@ export function setupShell(): Shell {
   return {
     expandSidebar: () => {
       if (collapsed) setCollapsed(false);
+    },
+    guardLanguageSwitch: (allow) => {
+      allowSwitch = allow;
     },
   };
 }

@@ -14,6 +14,20 @@ export interface SessionEvents {
   onLog?(entry: LogEntry): void;
 }
 
+/**
+ * Why a request failed: the device went away, or it did not reply to `bytes` (hex). The message is the
+ * English one the Protocol log shows; the UI words it in the page's language by `code`.
+ */
+export class SessionError extends Error {
+  constructor(
+    readonly code: "disconnected" | "noReply",
+    readonly bytes = "",
+  ) {
+    super(code === "disconnected" ? "device is disconnected" : `no reply to ${bytes}`);
+    this.name = "SessionError";
+  }
+}
+
 export function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).toUpperCase().padStart(2, "0")).join(" ");
 }
@@ -116,7 +130,7 @@ export class Session {
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
     const result = this.queue.then(() => {
-      if (this.closed) throw new Error("device is disconnected");
+      if (this.closed) throw new SessionError("disconnected");
       return task();
     });
     this.queue = result.catch(() => undefined);
@@ -136,7 +150,7 @@ export class Session {
   }
 
   private async runOrThrow(request: DeviceRequest): Promise<void> {
-    if (!(await this.run(request))) throw new Error(`no reply to ${hex(request.data)}`);
+    if (!(await this.run(request))) throw new SessionError("noReply", hex(request.data));
   }
 
   /** The bytes to send: the request's data, zero-padded to the output report length when it asks for that. */
@@ -153,7 +167,7 @@ export class Session {
   private async run(request: DeviceRequest): Promise<boolean> {
     const data = this.payload(request);
     for (let attempt = 0; attempt <= request.retries; attempt++) {
-      if (this.closed) throw new Error("device is disconnected");
+      if (this.closed) throw new SessionError("disconnected");
       const reply = request.expectsReply ? this.waitForReply(request) : null;
       this.log("tx", frame(request.reportId, data));
       try {

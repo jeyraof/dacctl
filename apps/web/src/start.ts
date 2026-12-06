@@ -7,7 +7,9 @@ import {
   type ModelInfo,
   type UnsupportedModelInfo,
 } from "../wasm/dacctl_wasm.js";
+import { choiceLabel, settingLabel } from "./core-text.ts";
 import { deviceImage, seal, verifiedMark } from "./devices.ts";
+import { lang, type MessageKey, t, tNodes } from "./i18n.ts";
 import { icon, PLUG, svgIcon } from "./icons.ts";
 import { demoName } from "./mocks/index.ts";
 import type { HidBlockerText } from "./support.ts";
@@ -47,34 +49,36 @@ function sentenceCase(label: string): string {
 }
 
 /** Settings the summary gives a short name of its own, in the order it names them. */
-const SHORT_NAMES: [key: string, name: string][] = [
-  ["gain", "Gain"],
-  ["digital_filter", "Digital filter"],
-  ["balance", "Balance"],
-  ["volume", "Volume"],
-  ["pcm_trim", "PCM trim"],
-  ["coaxial_output", "Coaxial out"],
+const SHORT_NAMES: [key: string, name: MessageKey][] = [
+  ["gain", "summary.gain"],
+  ["digital_filter", "summary.digitalFilter"],
+  ["balance", "summary.balance"],
+  ["volume", "summary.volume"],
+  ["pcm_trim", "summary.pcmTrim"],
+  ["coaxial_output", "summary.coaxial"],
 ];
 
 /**
  * What a model's page offers, in a few short names, most telling first: its parametric EQ, the settings in
- * `SHORT_NAMES`, EQ presets and the EQ's global gain, then any other setting by its label. For the
- * Verified cards, such as "Gain · Digital filter · Balance · Volume".
+ * `SHORT_NAMES`, EQ presets and the EQ's global gain, then any other setting by its label (in sentence
+ * case in English). For the Verified cards, such as "Gain · Digital filter · Balance · Volume".
  */
 export function controlSummary({ settings, eq }: Pick<ModelInfo, "settings" | "eq">, limit = 4): string[] {
   const has = (key: string) => settings.some((s) => s.key === key);
   const names: string[] = [];
-  if (eq) names.push(`${eq.bands}-band PEQ`);
+  if (eq) names.push(t("summary.peq", { bands: eq.bands }));
   for (const [key, name] of SHORT_NAMES) {
     if (!has(key)) continue;
-    names.push(key === "digital_filter" && has("dsd_filter") ? "Digital & DSD filter" : name);
+    names.push(t(key === "digital_filter" && has("dsd_filter") ? "summary.digitalDsdFilter" : name));
   }
-  if (has("eq_preset") || (eq?.presets.length ?? 0) > 0) names.push("Presets");
-  if (eq) names.push("Global gain");
+  if (has("eq_preset") || (eq?.presets.length ?? 0) > 0) names.push(t("summary.presets"));
+  if (eq) names.push(t("summary.globalGain"));
   // The EQ switch belongs to the PEQ; the DSD filter was named with the digital filter.
   const named = new Set([...SHORT_NAMES.map(([key]) => key), "eq_enabled", "eq_preset"]);
   if (has("digital_filter")) named.add("dsd_filter");
-  const others = settings.filter((s) => !named.has(s.key)).map((s) => sentenceCase(s.label));
+  const others = settings
+    .filter((s) => !named.has(s.key))
+    .map((s) => (lang === "en" ? sentenceCase(s.label) : settingLabel(s)));
   return [...names, ...others].slice(0, limit);
 }
 
@@ -258,15 +262,18 @@ function eqReplica(model: ModelInfo): HTMLElement | null {
   const enabled = model.settings.find((s) => s.key === "eq_enabled");
   const presets = model.settings.find((s) => s.key === "eq_preset");
   const firstUser = spec.devicePresets?.editable[0];
-  const presetName = presets?.kind.type === "choice" ? presets.kind.choices.find((c) => c.value === firstUser)?.label : undefined;
+  const preset = presets?.kind.type === "choice" ? presets.kind.choices.find((c) => c.value === firstUser) : undefined;
+  const presetName = preset && choiceLabel("eq_preset", preset);
   const toolbar = el(
     "div",
     { className: "eq-toolbar" },
-    ...(enabled ? [el("label", { className: "eq-switch" }, el("input", { type: "checkbox", className: "switch", checked: true }), enabled.label)] : []),
+    ...(enabled
+      ? [el("label", { className: "eq-switch" }, el("input", { type: "checkbox", className: "switch", checked: true }), settingLabel(enabled))]
+      : []),
     ...(presetName ? [el("select", { className: "eq-preset" }, el("option", {}, presetName))] : []),
     el("span", { className: "spacer" }),
-    toggle(["Sliders", "Table"]),
-    toggle(["Gain", "Q"]),
+    toggle([t("eq.sliders"), t("eq.table")]),
+    toggle([t("eq.gain"), t("eq.q")]),
   );
 
   const columns = draft.bands.map((band, i) => {
@@ -292,7 +299,7 @@ function eqReplica(model: ModelInfo): HTMLElement | null {
   const preamp = el(
     "div",
     { className: "eq-preamp" },
-    el("span", { className: "setting-label" }, "Global Gain (dB)"),
+    el("span", { className: "setting-label" }, t("eq.globalGain")),
     el("input", {
       type: "range",
       min: String(spec.preampDb.min),
@@ -307,7 +314,12 @@ function eqReplica(model: ModelInfo): HTMLElement | null {
   const panel = el(
     "div",
     { className: "card eq start-eq", inert: true },
-    el("div", { className: "device-head" }, el("span", { className: "start-eq-title" }, "Parametric EQ"), el("span", { className: "muted" }, "Edited, not applied")),
+    el(
+      "div",
+      { className: "device-head" },
+      el("span", { className: "start-eq-title" }, t("eq.title")),
+      el("span", { className: "muted" }, t("eq.statusEdited")),
+    ),
     toolbar,
     chart,
     sliders,
@@ -315,39 +327,35 @@ function eqReplica(model: ModelInfo): HTMLElement | null {
     el(
       "div",
       { className: "eq-actions" },
-      el("button", { type: "button", className: "primary" }, "Apply to device"),
-      el("button", { type: "button" }, "Revert"),
-      el("button", { type: "button" }, "Flat"),
+      el("button", { type: "button", className: "primary" }, t("eq.apply")),
+      el("button", { type: "button" }, t("eq.revert")),
+      el("button", { type: "button" }, t("eq.flat")),
     ),
   );
 
   const figure = el(
     "figure",
     { className: "start-preview" },
-    el("span", { className: "start-preview-label" }, `What a device page looks like · ${model.name} simulator`),
+    el("span", { className: "start-preview-label" }, t("start.previewLabel", { name: model.name })),
     panel,
     el(
       "figcaption",
       {},
-      el("span", { className: "start-key start-key-device" }, "On the device"),
-      el("span", { className: "start-key" }, "Your edit, sent when you press Apply to device"),
+      el("span", { className: "start-key start-key-device" }, t("start.keyDevice")),
+      el("span", { className: "start-key" }, t("start.keyEdit", { apply: t("eq.apply") })),
     ),
   );
   figure.setAttribute("role", "img");
-  figure.setAttribute(
-    "aria-label",
-    `Example of a device page: the ${model.name}'s parametric EQ with an edit, drawn as a solid line over the ` +
-      "dashed curve on the device. The edit is sent only when you press Apply to device.",
-  );
+  figure.setAttribute("aria-label", t("start.previewAlt", { name: model.name, apply: t("eq.apply") }));
   return figure;
 }
 
 /** A sparkline of an EQ curve for the "Parametric EQ" chip. */
 function sparkline(): SVGSVGElement {
   const points = Array.from({ length: 40 }, (_, i) => {
-    const t = i / 39;
-    const v = Math.sin(t * Math.PI * 2.2) * 0.6 + Math.sin(t * Math.PI * 5) * 0.25;
-    return `${i === 0 ? "M" : "L"}${(t * 64).toFixed(1)},${(11 - v * 7).toFixed(1)}`;
+    const at = i / 39;
+    const v = Math.sin(at * Math.PI * 2.2) * 0.6 + Math.sin(at * Math.PI * 5) * 0.25;
+    return `${i === 0 ? "M" : "L"}${(at * 64).toFixed(1)},${(11 - v * 7).toFixed(1)}`;
   });
   const spark = svg("svg", { viewBox: "0 0 64 22", class: "start-spark" });
   spark.append(svg("line", { x1: 0, x2: 64, y1: 11, y2: 11 }), svg("path", { d: points.join("") }));
@@ -373,27 +381,28 @@ function settingChips(): HTMLElement {
     return node;
   };
   const value = (text: string) => mini("start-mini-value", text);
-  const chips: [string, ...(Node | string)[]][] = [
-    ["Gain", segmented(["Low", "High"], "High")],
-    ["Digital filter", select("FAST-LL")],
-    ["Channel balance", range(0.5), value("Centre")],
-    ["Parametric EQ", mini("start-mini-spark", sparkline())],
-    ["Presets", select("USER1")],
-    ["Global gain", value("-3 dB")],
-    ["Coaxial output", mini("start-mini-switch")],
-    ["Volume", range(0.4), value("40")],
+  // The filter and preset names are names, the same in every language.
+  const chips: [MessageKey, ...(Node | string)[]][] = [
+    ["start.chipGain", segmented([t("start.low"), t("start.high")], t("start.high"))],
+    ["start.chipFilter", select("FAST-LL")],
+    ["start.chipBalance", range(0.5), value(t("setting.centre"))],
+    ["start.chipPeq", mini("start-mini-spark", sparkline())],
+    ["start.chipPresets", select("USER1")],
+    ["start.chipGlobalGain", value("-3 dB")],
+    ["start.chipCoaxial", mini("start-mini-switch")],
+    ["start.chipVolume", range(0.4), value("40")],
   ];
   const titleId = "start-settings-title";
   const section = el(
     "section",
     { className: "start-settings" },
-    el("h2", { className: "start-label", id: titleId }, "Settings you can change"),
+    el("h2", { className: "start-label", id: titleId }, t("start.settingsTitle")),
     el(
       "ul",
       { className: "start-chips" },
-      ...chips.map(([name, ...control]) => el("li", { className: "start-chip" }, el("span", { className: "start-chip-name" }, name), ...control)),
+      ...chips.map(([name, ...control]) => el("li", { className: "start-chip" }, el("span", { className: "start-chip-name" }, t(name)), ...control)),
     ),
-    el("p", { className: "start-note" }, "Which ones depends on the model: each page shows only what that device has."),
+    el("p", { className: "start-note" }, t("start.settingsNote")),
   );
   section.setAttribute("aria-labelledby", titleId);
   return section;
@@ -417,16 +426,16 @@ export function createStartScreen({ models, unsupported, blocker, onConnect, onS
   const reasonId = "start-lead";
 
   // Hero
-  const connect = el("button", { type: "button", className: "primary" }, icon(...PLUG), "Connect device");
+  const connect = el("button", { type: "button", className: "primary" }, icon(...PLUG), t("connect.device"));
   connect.addEventListener("click", () => onConnect());
   if (blocker) markBlocked(connect, reasonId);
   const heroModel = models.find((m) => m.id === HERO_MODEL);
   const heroDemo = heroModel && simulatorHref(heroModel.id);
   const everySimulated = models.every((m) => simulatorHref(m.id) !== undefined);
   const facts: (Node | string)[][] = [
-    ["Reads the current settings first and writes nothing until you change something."],
-    ["Most settings change right away; EQ band edits wait until you press ", el("strong", {}, "Apply to device"), "."],
-    [everySimulated ? "No device at hand? Every model below opens in a simulator." : "No device at hand? Try a simulator below."],
+    [t("start.factRead")],
+    tNodes("start.factApply", { apply: el("strong", {}, t("eq.apply")) }),
+    [t(everySimulated ? "start.factSimulatorsAll" : "start.factSimulatorsSome")],
   ];
   const replica = heroModel ? eqReplica(heroModel) : null;
   const hero = el(
@@ -435,21 +444,15 @@ export function createStartScreen({ models, unsupported, blocker, onConnect, onS
     el(
       "div",
       { className: "start-hero-text" },
-      el("p", { className: "start-eyebrow" }, `USB DACs and amps · ${brands.join(", ")}`),
-      el("h1", {}, "Tune your DAC from a browser tab"),
-      el(
-        "p",
-        { className: "start-lead", id: reasonId },
-        blocker?.intro ??
-          `Gain, digital filter, channel balance and parametric EQ for ${models.length} models. ` +
-            "Works in Chrome or Edge on a computer; nothing to install.",
-      ),
+      el("p", { className: "start-eyebrow" }, t("start.eyebrow", { brands: brands.join(", ") })),
+      el("h1", {}, t("start.title")),
+      el("p", { className: "start-lead", id: reasonId }, blocker?.intro ?? t("start.lead", { count: models.length })),
       el(
         "div",
         { className: "start-actions" },
         connect,
         ...(heroModel && heroDemo
-          ? [el("a", { className: "start-button", href: heroDemo }, playIcon(), `Try the ${heroModel.name} simulator`)]
+          ? [el("a", { className: "start-button", href: heroDemo }, playIcon(), t("start.tryHeroSimulator", { name: heroModel.name }))]
           : []),
       ),
       el("ul", { className: "start-facts" }, ...facts.map((fact) => el("li", {}, icon(CHECK), el("span", {}, ...fact)))),
@@ -461,13 +464,13 @@ export function createStartScreen({ models, unsupported, blocker, onConnect, onS
   const cards = models
     .filter((m) => m.verified)
     .map((model) => {
-      const connectModel = el("button", { type: "button", className: "primary" }, icon(...PLUG), "Connect");
-      connectModel.setAttribute("aria-label", `Connect ${model.name}`);
+      const connectModel = el("button", { type: "button", className: "primary" }, icon(...PLUG), t("start.connect"));
+      connectModel.setAttribute("aria-label", t("start.connectModel", { name: model.name }));
       connectModel.addEventListener("click", () => onConnect(model));
       if (blocker) markBlocked(connectModel, reasonId);
       const demo = simulatorHref(model.id);
-      const tryIt = demo ? el("a", { className: "start-button", href: demo }, playIcon(), "Try simulator") : null;
-      tryIt?.setAttribute("aria-label", `Try simulator for ${model.name}`);
+      const tryIt = demo ? el("a", { className: "start-button", href: demo }, playIcon(), t("start.trySimulator")) : null;
+      tryIt?.setAttribute("aria-label", t("start.trySimulatorFor", { name: model.name }));
       const li = el(
         "li",
         { className: "start-card" },
@@ -500,30 +503,30 @@ export function createStartScreen({ models, unsupported, blocker, onConnect, onS
           "span",
           { className: "start-tile-text" },
           el("span", { className: "start-tile-name" }, model.name),
-          el("span", { className: "start-tile-meta" }, model.vendor, " ", el("span", { className: "start-tag" }, "Unverified")),
+          el("span", { className: "start-tile-meta" }, model.vendor, " ", el("span", { className: "start-tag" }, t("status.unverified"))),
         ),
       );
-      main.setAttribute("aria-label", `Connect ${model.name}, ${model.vendor}, Unverified`);
+      main.setAttribute("aria-label", t("start.tileLabel", { name: model.name, vendor: model.vendor, status: t("status.unverified") }));
       main.addEventListener("click", () => onConnect(model));
       const demo = simulatorHref(model.id);
       const sim = demo ? el("a", { className: "start-tile-sim", href: demo }, playIcon()) : null;
       if (sim) {
-        sim.setAttribute("aria-label", `Try simulator for ${model.name}`);
-        sim.dataset.tip = "Try simulator";
+        sim.setAttribute("aria-label", t("start.trySimulatorFor", { name: model.name }));
+        sim.dataset.tip = t("start.trySimulator");
       }
       return { model, li: el("li", { className: "start-tile" }, main, ...(sim ? [sim] : [])) };
     });
 
   // Filters
   const filter: ModelFilter = { brand: null, query: "" };
-  const search = el("input", { type: "search", placeholder: "Find your model", autocomplete: "off", spellcheck: false });
-  const searchBox = el("label", { className: "start-search" }, icon(...SEARCH), el("span", { className: "visually-hidden" }, "Find your model"), search);
+  const search = el("input", { type: "search", placeholder: t("start.findModel"), autocomplete: "off", spellcheck: false });
+  const searchBox = el("label", { className: "start-search" }, icon(...SEARCH), el("span", { className: "visually-hidden" }, t("start.findModel")), search);
   const brandButtons = [null, ...brands].map((brand) => {
     const count = brand === null ? 0 : models.filter((m) => m.vendor === brand).length;
     const button = el(
       "button",
       { type: "button" },
-      brand ?? "All brands",
+      brand ?? t("start.allBrands"),
       ...(brand === null ? [] : [el("span", { className: "start-count" }, String(count))]),
     );
     button.addEventListener("click", () => {
@@ -534,7 +537,7 @@ export function createStartScreen({ models, unsupported, blocker, onConnect, onS
   });
   const brandGroup = el("div", { className: "start-brands" }, ...brandButtons.map((b) => b.button));
   brandGroup.setAttribute("role", "group");
-  brandGroup.setAttribute("aria-label", "Brand");
+  brandGroup.setAttribute("aria-label", t("start.brand"));
 
   /** A section of models under a label with how many it shows, such as "Verified · 4". */
   const group = (mark: Node[], title: string, description: (Node | string)[], list: HTMLElement) => {
@@ -546,43 +549,37 @@ export function createStartScreen({ models, unsupported, blocker, onConnect, onS
   const simulatorMark = playIcon();
   simulatorMark.removeAttribute("aria-hidden");
   simulatorMark.setAttribute("role", "img");
-  simulatorMark.setAttribute("aria-label", "Try simulator");
+  simulatorMark.setAttribute("aria-label", t("start.trySimulator"));
   simulatorMark.classList.add("start-inline-play");
   const verified = group(
     [seal()],
-    "Verified",
-    ["Tested on a real device."],
+    t("status.verified"),
+    [t("start.verifiedNote")],
     el("ul", { className: "start-cards" }, ...cards.map((c) => c.li)),
   );
   const unverified = group(
     [],
-    "Unverified",
-    [
-      "Built from the maker's official app, not yet tested on real hardware. Click one to connect it; ",
-      simulatorMark,
-      " opens its simulator.",
-    ],
-    el("ul", { className: "start-tiles" }, ...tiles.map((t) => t.li)),
+    t("status.unverified"),
+    tNodes("start.unverifiedNote", { simulator: simulatorMark }),
+    el("ul", { className: "start-tiles" }, ...tiles.map((tile) => tile.li)),
   );
 
-  const reset = el("button", { type: "button" }, "Reset filters");
-  const empty = el("p", { className: "start-empty" }, "No model matches. ", reset);
+  const reset = el("button", { type: "button" }, t("start.resetFilters"));
+  const empty = el("p", { className: "start-empty" }, `${t("start.noMatch")} `, reset);
   // Says how many models match, a moment after the filters change, for screen readers.
   const status = el("p", { className: "visually-hidden" });
   status.setAttribute("role", "status");
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const showUnsupported = el("button", { type: "button", className: "start-inline-link" }, "Unsupported");
+  const showUnsupported = el("button", { type: "button", className: "start-inline-link" }, t("status.unsupported"));
   showUnsupported.addEventListener("click", onShowUnsupported);
   const footnote = el(
     "p",
     { className: "start-footnote", hidden: unsupported.length === 0 },
-    `Not on the list? ${unsupported.length} model${unsupported.length === 1 ? " is" : "s are"} known not to work yet; `,
-    showUnsupported,
-    " in the sidebar says why.",
+    ...tNodes("start.footnote", { count: unsupported.length, unsupported: showUnsupported }),
   );
 
-  const devicesTitle = el("h2", { id: "start-devices-title" }, "Devices");
+  const devicesTitle = el("h2", { id: "start-devices-title" }, t("start.devices"));
   const devices = el(
     "section",
     { className: "start-devices" },
@@ -613,7 +610,7 @@ export function createStartScreen({ models, unsupported, blocker, onConnect, onS
     for (const { brand, button } of brandButtons) button.setAttribute("aria-pressed", String(brand === filter.brand));
     clearTimeout(statusTimer);
     statusTimer = setTimeout(() => {
-      status.textContent = shown === 0 ? "No model matches." : `${shown} model${shown === 1 ? "" : "s"} shown.`;
+      status.textContent = shown === 0 ? t("start.noMatch") : t("start.shown", { count: shown });
     }, 500);
   }
   search.addEventListener("input", () => {
