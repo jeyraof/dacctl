@@ -123,6 +123,10 @@ impl EqPreset {
 
 /// For devices that keep numbered EQ presets themselves and switch between them with the
 /// `eq_preset` setting (FiiO). The EQ read from the device is the selected preset's.
+///
+/// Some devices cannot report the values of their built-in presets. Their [`crate::Driver::eq`] is
+/// `None` while such a preset is selected or the EQ is off, and the driver reports every change of
+/// that with [`crate::Update::Eq`], so that a UI can tell "nothing to read" from "not read yet".
 #[derive(Debug)]
 pub struct DevicePresets {
     /// Preset numbers whose bands and global gain can be changed. The others are read-only.

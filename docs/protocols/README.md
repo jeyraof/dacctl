@@ -14,12 +14,25 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 
 ### iBasso
 
-프로토콜: [iBasso HID8](ibasso/hid8.md). 코어: `crates/dacctl-core/src/devices/ibasso/`.
+코어: `crates/dacctl-core/src/devices/ibasso/`. 프로토콜이 둘이라 표도 프로토콜마다 하나씩 둡니다.
+
+프로토콜: [iBasso HID8](ibasso/hid8.md) (`hid8.rs`).
 
 | 모델 | 전송 | 문서 | 단계 | 검증 |
 | --- | --- | --- | --- | --- |
 | DC-Tonfa | USB HID | [ibasso/dc-tonfa.md](ibasso/dc-tonfa.md) | L3 실기기 검증 | Verified |
 | DC-Elite | USB HID | [ibasso/dc-elite.md](ibasso/dc-elite.md) | L3 실기기 검증 (동축 출력 쓰기 미시험) | Verified |
+| DC07 Pro | USB HID | [ibasso/dc07-pro.md](ibasso/dc07-pro.md) | L2 구현 (공식 웹앱 기준) | Unverified |
+| DC07 Ultra | USB HID | [ibasso/dc07-ultra.md](ibasso/dc07-ultra.md) | L2 구현 (공식 웹앱 기준, DRE는 노출 안 함) | Unverified |
+| DC-Nunchaku | USB HID | [ibasso/dc-nunchaku.md](ibasso/dc-nunchaku.md) | L2 구현 (공식 웹앱 기준) | Unverified |
+
+프로토콜: [iBasso HID64](ibasso/hid64.md) (`hid64.rs`, 리포트 `0x4B`).
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| DC04 Ultra | USB HID | [ibasso/dc04-ultra.md](ibasso/dc04-ultra.md) | L2 구현 (공식 웹앱 기준, 10밴드 PEQ Custom 1–3) | Unverified |
+| Macchiato | USB HID | [ibasso/macchiato.md](ibasso/macchiato.md) | L2 구현 (공식 웹앱 기준, 10밴드 PEQ Custom 1–3) | Unverified |
+| D18 | USB HID | [ibasso/d18.md](ibasso/d18.md) | L2 구현 (공식 웹앱 기준, 10밴드 PEQ Custom 1–3) | Unverified |
 
 ### NiceHCK
 
@@ -39,7 +52,8 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 
 ## 공통 프로토콜 문서
 
-- [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite가 쓰는 8바이트 HID 프로토콜
+- [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite, DC07 Pro, DC07 Ultra, DC-Nunchaku가 쓰는 8바이트 HID 프로토콜
+- [iBasso HID64](ibasso/hid64.md): DC04 Ultra, Macchiato, D18이 쓰는 리포트 `0x4B` 프로토콜 (63바이트, 명령 `0x3F`가 HID8 그룹 명령을 실어 나름)
 - [WalkPlay HID](walkplay/hid.md): NiceHCK Octave 등 여러 브랜드의 DSP 동글이 쓰는 리포트 `0x4B` 프로토콜
 - [FiiO HID](fiio/hid.md): FiiO BTR25 등이 쓰는 리포트 `0x07` 프로토콜 (`AA 0A` / `BB 0B` 프레임, CRC-8)
 

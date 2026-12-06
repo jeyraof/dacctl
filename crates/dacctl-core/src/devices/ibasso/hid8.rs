@@ -1,6 +1,7 @@
-//! iBasso HID8 protocol: DC-Tonfa and DC-Elite.
+//! iBasso HID8 protocol: DC-Tonfa, DC-Elite, DC07 Pro, DC07 Ultra and DC-Nunchaku.
 //!
-//! Spec: `docs/protocols/ibasso/hid8.md`, `dc-tonfa.md`, `dc-elite.md`.
+//! Spec: `docs/protocols/ibasso/hid8.md`, `dc-tonfa.md`, `dc-elite.md`, `dc07-pro.md`, `dc07-ultra.md`,
+//! `dc-nunchaku.md`.
 //!
 //! Every frame is an 8-byte unnumbered HID output report:
 //! `[cmd, code, !code, 0x00, f0, f1, f2, f3]`, where the high nibble of `code` selects a group of
@@ -15,6 +16,9 @@ use super::VENDOR_ID;
 
 pub const PRODUCT_ID_DC_TONFA: u16 = 0x6011;
 pub const PRODUCT_ID_DC_ELITE: u16 = 0xF0B5;
+pub const PRODUCT_ID_DC07_PRO: u16 = 0xF0B7;
+pub const PRODUCT_ID_DC07_ULTRA: u16 = 0xF124;
+pub const PRODUCT_ID_DC_NUNCHAKU: u16 = 0xF0B9;
 
 const FRAME_LEN: usize = 8;
 const REPLY_TIMEOUT_MS: u32 = 500;
@@ -108,10 +112,31 @@ const fn field(group: Group, index: usize) -> Slot {
     Slot::Field { group, index, offset: 0 }
 }
 
+/// Slots shared by DC07 Pro, DC07 Ultra and DC-Nunchaku, which the official app drives with one common
+/// controller (`docs/protocols/ibasso/dc07-pro.md`).
+fn dc07_slot(id: SettingId) -> Option<Slot> {
+    use SettingId::*;
+    Some(match id {
+        Volume => Slot::Volume,
+        DigitalFilter => field(Group::Filter, 0),
+        HpFilter => field(Group::Filter, 1),
+        CoaxialOutput => field(Group::Codec, 0),
+        Balance => Slot::Field { group: Group::Codec, index: 1, offset: BALANCE_CENTRE },
+        Gain => field(Group::Codec, 2),
+        ScreenRotation => field(Group::Screen, 0),
+        ScreenOffKeyLock => field(Group::Screen, 1),
+        ScreenTimeout => field(Group::Screen, 2),
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Variant {
     Tonfa,
     Elite,
+    Dc07Pro,
+    Dc07Ultra,
+    Nunchaku,
 }
 
 impl Variant {
@@ -119,6 +144,9 @@ impl Variant {
         match self {
             Variant::Tonfa => &DC_TONFA,
             Variant::Elite => &DC_ELITE,
+            Variant::Dc07Pro => &DC07_PRO,
+            Variant::Dc07Ultra => &DC07_ULTRA,
+            Variant::Nunchaku => &DC_NUNCHAKU,
         }
     }
 
@@ -139,14 +167,40 @@ impl Variant {
             (Variant::Elite, PcmTrim) => field(Group::Codec, 1),
             (Variant::Elite, PcmDsdVolumeMatch) => field(Group::Codec, 2),
             // Elite codec field 3 ("key control") has no known meaning; it is only preserved.
+
+            // DC07 Ultra filter field 3 (DRE) is not shown by the official app; it is only preserved.
+            (Variant::Dc07Ultra, DacMode) => field(Group::Filter, 2),
+            (Variant::Nunchaku, AmpMode) => field(Group::Screen, 3),
+            (Variant::Dc07Pro | Variant::Dc07Ultra | Variant::Nunchaku, _) => return dc07_slot(id),
             _ => return None,
         })
     }
 
     fn codec_query_cmd(self) -> u8 {
         match self {
-            Variant::Tonfa => CMD_GET_CODEC,
             Variant::Elite => CMD_GET_CODEC_ELITE,
+            Variant::Tonfa | Variant::Dc07Pro | Variant::Dc07Ultra | Variant::Nunchaku => CMD_GET_CODEC,
+        }
+    }
+
+    /// Which fields of a group's set frame carry the current value. The others are always written as `00`.
+    ///
+    /// The official app builds each set frame from the fields it knows for the model and writes `00` in
+    /// the rest. The newer models follow it byte for byte. Tonfa and Elite keep every field as last
+    /// reported, which was checked on real devices.
+    fn kept_fields(self, group: Group) -> [bool; 4] {
+        const ALL: [bool; 4] = [true; 4];
+        const F0_F1: [bool; 4] = [true, true, false, false];
+        const F0_F2: [bool; 4] = [true, true, true, false];
+        match (self, group) {
+            (Variant::Tonfa | Variant::Elite, _) | (_, Group::Volume) => ALL,
+            (Variant::Dc07Pro | Variant::Nunchaku, Group::Filter) => F0_F1,
+            // Filter, HP filter, DAC mode and DRE.
+            (Variant::Dc07Ultra, Group::Filter) => ALL,
+            (_, Group::Codec) => F0_F2,
+            // Rotation, key lock, timeout and work mode.
+            (Variant::Nunchaku, Group::Screen) => ALL,
+            (_, Group::Screen) => F0_F2,
         }
     }
 
@@ -154,7 +208,7 @@ impl Variant {
         let mut out =
             vec![query(CMD_GET_FPGA_VERSION, CODE_FPGA_VERSION), query(CMD_GET_FILTER, Group::Filter.code(OP_QUERY))];
         match self {
-            Variant::Tonfa => out.extend([
+            Variant::Tonfa | Variant::Dc07Pro | Variant::Dc07Ultra | Variant::Nunchaku => out.extend([
                 query(CMD_GET_VOLUME, Group::Volume.code(OP_QUERY)),
                 query(CMD_GET_CODEC, Group::Codec.code(OP_QUERY)),
                 query(CMD_GET_SCREEN, Group::Screen.code(OP_QUERY)),
@@ -255,6 +309,11 @@ impl Driver for Hid8Driver {
             Slot::Field { group, index, offset } => {
                 let mut fields = self.groups[group.index()].ok_or(Error::NotReady(id))?;
                 fields[index] = (value + offset) as u8;
+                for (field, kept) in fields.iter_mut().zip(self.variant.kept_fields(group)) {
+                    if !kept {
+                        *field = 0;
+                    }
+                }
                 self.groups[group.index()] = Some(fields);
                 Ok(vec![command(frame(group.set_cmd(), group.code(OP_SET), fields))])
             }
@@ -279,6 +338,8 @@ const fn choice(value: i32, key: &'static str, label: &'static str) -> Choice {
 
 const GAIN_2: &[Choice] = &[choice(0, "low", "Low"), choice(1, "high", "High")];
 
+const GAIN_3: &[Choice] = &[choice(0, "low", "Low"), choice(1, "mid", "Mid"), choice(2, "high", "High")];
+
 const TONFA_FILTERS: &[Choice] = &[
     choice(0, "phase_comp_fast", "Phase-compensated Fast (D1)"),
     choice(1, "phase_comp_slow", "Phase-compensated Slow (D2)"),
@@ -295,6 +356,11 @@ const SCREEN_TIMEOUT: &[Choice] = &[
     choice(2, "30s", "30 seconds"),
     choice(3, "always_on", "Always on"),
 ];
+
+// The vendor does not say what X4 and X6 change (dc07-ultra.md).
+const DAC_MODE: &[Choice] = &[choice(0, "x4", "X4"), choice(1, "x6", "X6")];
+
+const WORK_MODE: &[Choice] = &[choice(0, "tube", "Tube"), choice(1, "class_ab", "Class AB")];
 
 const ELITE_FILTERS: &[Choice] = &[choice(0, "sharp", "Sharp Roll-off (D1)"), choice(1, "slow", "Slow Roll-off (D2)")];
 
@@ -328,12 +394,62 @@ const ELITE_SETTINGS: &[SettingSpec] = &[
     spec(SettingId::CoaxialOutput, "Coaxial Output", SettingKind::Toggle),
 ];
 
+const DC07_PRO_SETTINGS: &[SettingSpec] = &[
+    spec(SettingId::Volume, "Volume", SettingKind::Range { min: 0, max: 100, step: 1 }),
+    spec(SettingId::Balance, "Channel Balance", SettingKind::Range { min: -10, max: 10, step: 1 }),
+    spec(SettingId::Gain, "Gain", SettingKind::Choice(GAIN_3)),
+    spec(SettingId::DigitalFilter, "Digital Filter", SettingKind::Choice(TONFA_FILTERS)),
+    spec(SettingId::HpFilter, "HP Filter", SettingKind::Toggle),
+    spec(SettingId::CoaxialOutput, "Coaxial Output", SettingKind::Toggle),
+    spec(SettingId::ScreenOffKeyLock, "Lock Volume Knob When Screen Off", SettingKind::Toggle),
+    spec(SettingId::ScreenRotation, "Screen Rotation", SettingKind::Choice(SCREEN_ROTATION)),
+    spec(SettingId::ScreenTimeout, "Screen Timeout", SettingKind::Choice(SCREEN_TIMEOUT)),
+];
+
+const DC07_ULTRA_SETTINGS: &[SettingSpec] = &[
+    spec(SettingId::Volume, "Volume", SettingKind::Range { min: 0, max: 100, step: 1 }),
+    spec(SettingId::Balance, "Channel Balance", SettingKind::Range { min: -10, max: 10, step: 1 }),
+    spec(SettingId::Gain, "Gain", SettingKind::Choice(GAIN_3)),
+    spec(SettingId::DacMode, "DAC Mode", SettingKind::Choice(DAC_MODE)),
+    spec(SettingId::DigitalFilter, "Digital Filter", SettingKind::Choice(TONFA_FILTERS)),
+    spec(SettingId::HpFilter, "HP Filter", SettingKind::Toggle),
+    spec(SettingId::CoaxialOutput, "Coaxial Output", SettingKind::Toggle),
+    spec(SettingId::ScreenOffKeyLock, "Lock Volume Knob When Screen Off", SettingKind::Toggle),
+    spec(SettingId::ScreenRotation, "Screen Rotation", SettingKind::Choice(SCREEN_ROTATION)),
+    spec(SettingId::ScreenTimeout, "Screen Timeout", SettingKind::Choice(SCREEN_TIMEOUT)),
+];
+
+const DC_NUNCHAKU_SETTINGS: &[SettingSpec] = &[
+    spec(SettingId::Volume, "Volume", SettingKind::Range { min: 0, max: 100, step: 1 }),
+    spec(SettingId::Balance, "Channel Balance", SettingKind::Range { min: -10, max: 10, step: 1 }),
+    spec(SettingId::Gain, "Gain", SettingKind::Choice(GAIN_2)),
+    spec(SettingId::AmpMode, "Work Mode", SettingKind::Choice(WORK_MODE)),
+    spec(SettingId::DigitalFilter, "Digital Filter", SettingKind::Choice(TONFA_FILTERS)),
+    spec(SettingId::HpFilter, "HP Filter", SettingKind::Toggle),
+    spec(SettingId::CoaxialOutput, "Coaxial Output", SettingKind::Toggle),
+    spec(SettingId::ScreenOffKeyLock, "Lock Volume Knob When Screen Off", SettingKind::Toggle),
+    spec(SettingId::ScreenRotation, "Screen Rotation", SettingKind::Choice(SCREEN_ROTATION)),
+    spec(SettingId::ScreenTimeout, "Screen Timeout", SettingKind::Choice(SCREEN_TIMEOUT)),
+];
+
 fn open_tonfa() -> Box<dyn Driver> {
     Box::new(Hid8Driver::new(Variant::Tonfa))
 }
 
 fn open_elite() -> Box<dyn Driver> {
     Box::new(Hid8Driver::new(Variant::Elite))
+}
+
+fn open_dc07_pro() -> Box<dyn Driver> {
+    Box::new(Hid8Driver::new(Variant::Dc07Pro))
+}
+
+fn open_dc07_ultra() -> Box<dyn Driver> {
+    Box::new(Hid8Driver::new(Variant::Dc07Ultra))
+}
+
+fn open_nunchaku() -> Box<dyn Driver> {
+    Box::new(Hid8Driver::new(Variant::Nunchaku))
 }
 
 pub static DC_TONFA: DeviceModel = DeviceModel {
@@ -358,6 +474,42 @@ pub static DC_ELITE: DeviceModel = DeviceModel {
     settings: ELITE_SETTINGS,
     eq: None,
     open: open_elite,
+};
+
+pub static DC07_PRO: DeviceModel = DeviceModel {
+    id: "ibasso.dc07-pro",
+    vendor: "iBasso",
+    name: "DC07 Pro",
+    verified: false,
+    hid_ids: &[HidId { vendor_id: VENDOR_ID, product_id: PRODUCT_ID_DC07_PRO }],
+    product_names: &["iBasso DC07 Pro"],
+    settings: DC07_PRO_SETTINGS,
+    eq: None,
+    open: open_dc07_pro,
+};
+
+pub static DC07_ULTRA: DeviceModel = DeviceModel {
+    id: "ibasso.dc07-ultra",
+    vendor: "iBasso",
+    name: "DC07 Ultra",
+    verified: false,
+    hid_ids: &[HidId { vendor_id: VENDOR_ID, product_id: PRODUCT_ID_DC07_ULTRA }],
+    product_names: &["iBasso DC07 Ultra"],
+    settings: DC07_ULTRA_SETTINGS,
+    eq: None,
+    open: open_dc07_ultra,
+};
+
+pub static DC_NUNCHAKU: DeviceModel = DeviceModel {
+    id: "ibasso.dc-nunchaku",
+    vendor: "iBasso",
+    name: "DC-Nunchaku",
+    verified: false,
+    hid_ids: &[HidId { vendor_id: VENDOR_ID, product_id: PRODUCT_ID_DC_NUNCHAKU }],
+    product_names: &["iBasso DC-Nunchaku"],
+    settings: DC_NUNCHAKU_SETTINGS,
+    eq: None,
+    open: open_nunchaku,
 };
 
 #[cfg(test)]
@@ -606,9 +758,253 @@ mod tests {
         assert!(d.handle_input(3, &[96, 0, 0, 0, 1, 2, 0, 0]).is_empty());
     }
 
+    // DC07 Pro, DC07 Ultra and DC-Nunchaku (Unverified): expected frames follow the official iBasso UAC web
+    // app (https://ibasso.com/uac/, bundle assets/index-CGS7YA-J.js, downloaded 2026-12-06). Not yet checked
+    // on hardware. The reply bytes 1..3 of these models are unknown, so the inputs use both forms seen on
+    // Tonfa (echoed CODE ~CODE) and Elite (00 FF); replies are matched on byte 0 only.
+
+    const NEWER: [&DeviceModel; 3] = [&DC07_PRO, &DC07_ULTRA, &DC_NUNCHAKU];
+
+    #[test]
+    fn newer_models_init_matches_vendor_frames() {
+        for model in NEWER {
+            let requests = model.open().init_requests();
+            assert_eq!(
+                data(&requests),
+                vec![
+                    vec![0x58, 0xF1, 0x0E, 0, 0, 0, 0, 0],
+                    vec![0x59, 0x21, 0xDE, 0, 0, 0, 0, 0],
+                    vec![0x42, 0x11, 0xEE, 0, 0, 0, 0, 0],
+                    vec![0x60, 0x31, 0xCE, 0, 0, 0, 0, 0],
+                    vec![0x61, 0x41, 0xBE, 0, 0, 0, 0, 0],
+                ],
+                "{}",
+                model.id
+            );
+            for req in requests {
+                let cmd = req.packet.data()[0];
+                assert!(req.is_reply(0, &[cmd, 0x00, 0xFF, 0, 0, 0, 0, 0]));
+                assert!(!req.is_reply(0, &[cmd.wrapping_add(1), 0, 0, 0, 0, 0, 0, 0]));
+                assert_eq!((req.timeout_ms, req.retries), (500, 1));
+            }
+        }
+    }
+
+    #[test]
+    fn newer_models_are_unverified_and_found_by_their_ids() {
+        let ids: Vec<_> = NEWER.iter().map(|m| (m.id, m.hid_ids[0].product_id, m.product_names[0])).collect();
+        assert_eq!(
+            ids,
+            vec![
+                ("ibasso.dc07-pro", 0xF0B7, "iBasso DC07 Pro"),
+                ("ibasso.dc07-ultra", 0xF124, "iBasso DC07 Ultra"),
+                ("ibasso.dc-nunchaku", 0xF0B9, "iBasso DC-Nunchaku"),
+            ]
+        );
+        for model in NEWER {
+            assert!(!model.verified, "{}", model.id);
+            assert_eq!(model.hid_ids[0].vendor_id, 0x2FC6);
+        }
+    }
+
+    #[test]
+    fn newer_models_volume_needs_no_prior_state() {
+        for model in NEWER {
+            let mut d = model.open();
+            assert_eq!(only(d.set(Volume, 100)), vec![0x01, 0x10, 0xEF, 100, 100, 0, 0, 0]);
+            assert_eq!(only(d.set(Volume, 0)), vec![0x01, 0x10, 0xEF, 0, 0, 0, 0, 0]);
+            assert_eq!(d.set(Volume, 101), Err(Error::OutOfRange { id: Volume, value: 101 }));
+            assert_eq!(d.handle_input(0, &[0x42, 0x11, 0xEE, 0, 0x28, 0x28, 0, 0]), vec![setting(Volume, 40)]);
+        }
+    }
+
+    #[test]
+    fn newer_models_group_writes_wait_for_device_state() {
+        for model in NEWER {
+            let mut d = model.open();
+            for spec in model.settings.iter().filter(|s| s.id != Volume) {
+                assert_eq!(d.set(spec.id, 0), Err(Error::NotReady(spec.id)), "{} / {}", model.id, spec.id.key());
+            }
+        }
+    }
+
+    #[test]
+    fn dc07_pro_codec_writes_zero_in_field_3() {
+        let mut d = DC07_PRO.open();
+        assert_eq!(
+            d.handle_input(0, &[0x60, 0x31, 0xCE, 0, 0x01, 0x0C, 0x02, 0x05]),
+            vec![setting(Balance, 2), setting(Gain, 2), setting(CoaxialOutput, 1)]
+        );
+        assert_eq!(only(d.set(Gain, 1)), vec![0x19, 0x30, 0xCF, 0, 0x01, 0x0C, 0x01, 0x00]);
+        assert_eq!(only(d.set(Balance, -10)), vec![0x19, 0x30, 0xCF, 0, 0x01, 0x00, 0x01, 0x00]);
+        assert_eq!(only(d.set(CoaxialOutput, 0)), vec![0x19, 0x30, 0xCF, 0, 0x00, 0x00, 0x01, 0x00]);
+        assert_eq!(d.set(Gain, 3), Err(Error::OutOfRange { id: Gain, value: 3 }));
+    }
+
+    #[test]
+    fn dc07_pro_filter_writes_zero_in_fields_2_and_3() {
+        let mut d = DC07_PRO.open();
+        assert_eq!(
+            d.handle_input(0, &[0x59, 0x00, 0xFF, 0, 0x02, 0x01, 0x07, 0x07]),
+            vec![setting(DigitalFilter, 2), setting(HpFilter, 1)]
+        );
+        assert_eq!(only(d.set(DigitalFilter, 4)), vec![0x11, 0x20, 0xDF, 0, 0x04, 0x01, 0x00, 0x00]);
+        assert_eq!(only(d.set(HpFilter, 0)), vec![0x11, 0x20, 0xDF, 0, 0x04, 0x00, 0x00, 0x00]);
+        assert_eq!(d.set(DigitalFilter, 5), Err(Error::OutOfRange { id: DigitalFilter, value: 5 }));
+    }
+
+    #[test]
+    fn dc07_pro_screen_group() {
+        let mut d = DC07_PRO.open();
+        assert_eq!(
+            d.handle_input(0, &[0x61, 0x41, 0xBE, 0, 0x01, 0x00, 0x02, 0x09]),
+            vec![setting(ScreenOffKeyLock, 0), setting(ScreenRotation, 1), setting(ScreenTimeout, 2)]
+        );
+        assert_eq!(only(d.set(ScreenRotation, 0)), vec![0x19, 0x40, 0xBF, 0, 0x00, 0x00, 0x02, 0x00]);
+        // The wire value is the raw field: 1 locks the knob (the app's toggle shows this as off).
+        assert_eq!(only(d.set(ScreenOffKeyLock, 1)), vec![0x19, 0x40, 0xBF, 0, 0x00, 0x01, 0x02, 0x00]);
+        assert_eq!(only(d.set(ScreenTimeout, 3)), vec![0x19, 0x40, 0xBF, 0, 0x00, 0x01, 0x03, 0x00]);
+    }
+
+    #[test]
+    fn dc07_pro_has_no_dac_mode_work_mode_or_dre() {
+        let mut d = DC07_PRO.open();
+        d.handle_input(0, &[0x59, 0x00, 0xFF, 0, 0, 0, 0, 0]);
+        d.handle_input(0, &[0x61, 0x00, 0xFF, 0, 0, 0, 0, 0]);
+        for id in [DacMode, AmpMode, Dre, DsdFilter, PcmTrim] {
+            assert_eq!(d.set(id, 0), Err(Error::Unsupported(id)));
+        }
+    }
+
+    #[test]
+    fn dc07_ultra_filter_keeps_dac_mode_and_dre() {
+        let mut d = DC07_ULTRA.open();
+        assert_eq!(
+            d.handle_input(0, &[0x59, 0x21, 0xDE, 0, 0x01, 0x00, 0x01, 0x02]),
+            vec![setting(DacMode, 1), setting(DigitalFilter, 1), setting(HpFilter, 0)]
+        );
+        assert_eq!(only(d.set(HpFilter, 1)), vec![0x11, 0x20, 0xDF, 0, 0x01, 0x01, 0x01, 0x02]);
+        assert_eq!(only(d.set(DacMode, 0)), vec![0x11, 0x20, 0xDF, 0, 0x01, 0x01, 0x00, 0x02]);
+        assert_eq!(only(d.set(DigitalFilter, 3)), vec![0x11, 0x20, 0xDF, 0, 0x03, 0x01, 0x00, 0x02]);
+        assert_eq!(d.set(DacMode, 2), Err(Error::OutOfRange { id: DacMode, value: 2 }));
+        // DRE is not shown by the official app: it is kept but cannot be set.
+        assert_eq!(d.set(Dre, 0), Err(Error::Unsupported(Dre)));
+    }
+
+    #[test]
+    fn dc07_ultra_codec_and_screen_write_zero_in_field_3() {
+        let mut d = DC07_ULTRA.open();
+        d.handle_input(0, &[0x60, 0x00, 0xFF, 0, 0x00, 0x0A, 0x00, 0x03]);
+        assert_eq!(only(d.set(Gain, 2)), vec![0x19, 0x30, 0xCF, 0, 0x00, 0x0A, 0x02, 0x00]);
+        d.handle_input(0, &[0x61, 0x00, 0xFF, 0, 0x00, 0x01, 0x00, 0x04]);
+        assert_eq!(only(d.set(ScreenOffKeyLock, 0)), vec![0x19, 0x40, 0xBF, 0, 0x00, 0x00, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn nunchaku_screen_keeps_work_mode() {
+        let mut d = DC_NUNCHAKU.open();
+        assert_eq!(
+            d.handle_input(0, &[0x61, 0x41, 0xBE, 0, 0x00, 0x01, 0x02, 0x01]),
+            vec![
+                setting(AmpMode, 1),
+                setting(ScreenOffKeyLock, 1),
+                setting(ScreenRotation, 0),
+                setting(ScreenTimeout, 2)
+            ]
+        );
+        assert_eq!(only(d.set(ScreenTimeout, 3)), vec![0x19, 0x40, 0xBF, 0, 0x00, 0x01, 0x03, 0x01]);
+        assert_eq!(only(d.set(AmpMode, 0)), vec![0x19, 0x40, 0xBF, 0, 0x00, 0x01, 0x03, 0x00]);
+        assert_eq!(only(d.set(ScreenRotation, 1)), vec![0x19, 0x40, 0xBF, 0, 0x01, 0x01, 0x03, 0x00]);
+        assert_eq!(d.set(AmpMode, 2), Err(Error::OutOfRange { id: AmpMode, value: 2 }));
+    }
+
+    #[test]
+    fn nunchaku_filter_and_codec() {
+        let mut d = DC_NUNCHAKU.open();
+        d.handle_input(0, &[0x59, 0x00, 0xFF, 0, 0x00, 0x01, 0x05, 0x06]);
+        assert_eq!(only(d.set(DigitalFilter, 1)), vec![0x11, 0x20, 0xDF, 0, 0x01, 0x01, 0x00, 0x00]);
+        assert_eq!(
+            d.handle_input(0, &[0x60, 0x00, 0xFF, 0, 0x00, 0x0A, 0x01, 0x02]),
+            vec![setting(Balance, 0), setting(Gain, 1), setting(CoaxialOutput, 0)]
+        );
+        assert_eq!(only(d.set(Gain, 0)), vec![0x19, 0x30, 0xCF, 0, 0x00, 0x0A, 0x00, 0x00]);
+        // Two gain levels only.
+        assert_eq!(d.set(Gain, 2), Err(Error::OutOfRange { id: Gain, value: 2 }));
+        assert_eq!(d.set(DacMode, 0), Err(Error::Unsupported(DacMode)));
+    }
+
+    #[test]
+    fn newer_models_read_notify_reports_with_their_layout() {
+        let mut d = DC07_ULTRA.open();
+        assert_eq!(d.handle_input(0, &[0x00, 0x12, 0xED, 0, 0x21, 0x21, 0, 0]), vec![setting(Volume, 33)]);
+        assert_eq!(
+            d.handle_input(0, &[0x00, 0x22, 0xDD, 0, 0x04, 0x01, 0x01, 0x00]),
+            vec![setting(DacMode, 1), setting(DigitalFilter, 4), setting(HpFilter, 1)]
+        );
+        let mut d = DC_NUNCHAKU.open();
+        assert_eq!(
+            d.handle_input(0, &[0x00, 0x42, 0xBD, 0, 0x01, 0x00, 0x03, 0x00]),
+            vec![
+                setting(AmpMode, 0),
+                setting(ScreenOffKeyLock, 0),
+                setting(ScreenRotation, 1),
+                setting(ScreenTimeout, 3)
+            ]
+        );
+    }
+
+    #[test]
+    fn newer_models_ignore_set_echoes() {
+        let mut d = DC07_PRO.open();
+        d.handle_input(0, &[0x60, 0x31, 0xCE, 0, 0x00, 0x0A, 0x00, 0x00]);
+        only(d.set(Gain, 2));
+        only(d.set(Balance, 5));
+        assert!(d.handle_input(0, &[0x19, 0x30, 0xCF, 0, 0x00, 0x0A, 0x02, 0x00]).is_empty());
+        assert!(d.handle_input(0, &[0x19, 0x00, 0xFF, 0, 0x00, 0x0A, 0x02, 0x00]).is_empty());
+        assert_eq!((d.value(Balance), d.value(Gain)), (Some(5), Some(2)));
+    }
+
+    /// Every write of the newer models carries exactly the fields the official app writes for the model,
+    /// and zeros elsewhere, whatever the device reported.
+    #[test]
+    fn newer_models_write_zero_where_the_app_does() {
+        // (model, kept fields of Filter, Codec, Screen)
+        let rules: [(&DeviceModel, [[bool; 4]; 3]); 3] = [
+            (&DC07_PRO, [[true, true, false, false], [true, true, true, false], [true, true, true, false]]),
+            (&DC07_ULTRA, [[true, true, true, true], [true, true, true, false], [true, true, true, false]]),
+            (&DC_NUNCHAKU, [[true, true, false, false], [true, true, true, false], [true, true, true, true]]),
+        ];
+        for (model, kept) in rules {
+            for spec in model.settings {
+                let mut d = model.open();
+                for cmd in [0x59, 0x60, 0x61] {
+                    d.handle_input(0, &[cmd, 0x00, 0xFF, 0, 0x01, 0x0A, 0x01, 0x01]);
+                }
+                let value = match spec.kind {
+                    SettingKind::Range { min, .. } => min,
+                    SettingKind::Toggle => 0,
+                    SettingKind::Choice(c) => c[0].value,
+                };
+                let b = only(d.set(spec.id, value));
+                let group = match (b[0], b[1]) {
+                    (0x01, 0x10) => continue,
+                    (0x11, 0x20) => 0,
+                    (0x19, 0x30) => 1,
+                    (0x19, 0x40) => 2,
+                    _ => panic!("{}: unexpected frame {b:02X?}", model.id),
+                };
+                for (i, &k) in kept[group].iter().enumerate() {
+                    if !k {
+                        assert_eq!(b[4 + i], 0, "{} / {}: frame {b:02X?}", model.id, spec.id.key());
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_frame_has_the_inverted_code_byte() {
-        for model in [&DC_TONFA, &DC_ELITE] {
+        for model in [&DC_TONFA, &DC_ELITE, &DC07_PRO, &DC07_ULTRA, &DC_NUNCHAKU] {
             let mut d = model.open();
             let mut requests = d.init_requests();
             for g in [96, 97, 98, 89] {
@@ -635,7 +1031,7 @@ mod tests {
 
     #[test]
     fn settings_and_slots_agree() {
-        for variant in [Variant::Tonfa, Variant::Elite] {
+        for variant in [Variant::Tonfa, Variant::Elite, Variant::Dc07Pro, Variant::Dc07Ultra, Variant::Nunchaku] {
             let model = variant.model();
             for id in SettingId::ALL {
                 assert_eq!(model.setting(id).is_some(), variant.slot(id).is_some(), "{} / {}", model.id, id.key());
