@@ -3,10 +3,12 @@ import init, { Driver, hidFilters, identify, type ModelInfo, models, type Update
 import { type Control, createControl } from "./controls.ts";
 import { createDeviceList, deviceImage, verifiedMark } from "./devices.ts";
 import { createEqPanel, EQ_PANEL_SETTINGS, type EqPanel } from "./eq.ts";
+import { setTip } from "./icons.ts";
 import { type HidLink, WebHidLink } from "./link.ts";
 import { demoName, findSimulator } from "./mocks/index.ts";
 import { type LogEntry, Session } from "./session.ts";
 import { setupShell } from "./shell.ts";
+import { HID_BLOCKER_TEXT, type HidBlocker, hidBlocker } from "./support.ts";
 
 // The sidebar and theme buttons work while the wasm core is still loading.
 setupShell();
@@ -22,6 +24,7 @@ const ui = {
   connect: byId<HTMLButtonElement>("connect"),
   notice: byId("notice"),
   intro: byId("intro"),
+  introText: byId("intro-text"),
   deviceList: byId("device-list"),
   demoLinks: byId("demo-links"),
   device: byId("device"),
@@ -41,10 +44,13 @@ const ui = {
   logCount: byId("log-count"),
   logCopy: byId<HTMLButtonElement>("log-copy"),
   logClear: byId<HTMLButtonElement>("log-clear"),
+  statusbar: byId("statusbar"),
 };
 
 const demo = new URLSearchParams(location.search).get("demo");
-const hasHid = "hid" in navigator;
+/** Why this page can't use WebHID (`null`: it can). Trying to connect then explains this instead. */
+const blocker = hidBlocker({ isSecureContext, navigator, document });
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 interface Active {
   modelId: string;
@@ -58,9 +64,68 @@ interface Active {
 let active: Active | null = null;
 let connecting = false;
 
+let noticeText: string | null = null;
+/** Flipped on each repeat of a notice, see `answerAttempt`. */
+let noticeNudge = false;
+
 function showNotice(text: string | null): void {
+  noticeText = text;
   ui.notice.hidden = text === null;
   ui.notice.textContent = text ?? "";
+}
+
+function noticeInView(): boolean {
+  const { top, bottom } = ui.notice.getBoundingClientRect();
+  // The status bar is below the content, or stuck over its bottom on narrow screens.
+  return top >= 0 && bottom <= ui.statusbar.getBoundingClientRect().top;
+}
+
+/**
+ * Scrolls the notice into view unless all of it is showing (on narrow screens it sits below the sidebar),
+ * and calls `then` once it is.
+ */
+function revealNotice(then: () => void): void {
+  if (noticeInView()) return then();
+  ui.notice.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "instant" : "smooth" });
+  // A smooth scroll takes a few frames. Stop waiting after a while, in case it can't show all of it.
+  const giveUp = performance.now() + 1500;
+  const check = (): void => {
+    if (noticeInView() || performance.now() > giveUp) then();
+    else requestAnimationFrame(check);
+  };
+  check();
+}
+
+/**
+ * Shows `text` in the notice in answer to something the user just tried, and scrolls it into view. If it
+ * is showing already, its text gains or loses a trailing no-break space, since an alert whose text
+ * doesn't change may not be read out again, and it flashes once in view (style.css; not with reduced
+ * motion).
+ */
+function answerAttempt(text: string): void {
+  const repeat = !ui.notice.hidden && noticeText === text;
+  if (repeat) {
+    noticeNudge = !noticeNudge;
+    ui.notice.textContent = noticeNudge ? `${text}\u00a0` : text;
+  } else {
+    showNotice(text);
+  }
+  revealNotice(() => {
+    if (!repeat || noticeText !== text) return;
+    ui.notice.classList.remove("flash");
+    void ui.notice.offsetWidth; // restarts the animation
+    ui.notice.classList.add("flash");
+  });
+}
+
+/** Answers an attempt to connect that can't work here. */
+function explainBlocker(reason: HidBlocker): void {
+  answerAttempt(HID_BLOCKER_TEXT[reason].notice);
+}
+
+/** How WebHID refuses a page whose permissions policy disallows `hid`. */
+function isSecurityError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "SecurityError";
 }
 
 function message(error: unknown): string {
@@ -337,7 +402,9 @@ async function requestDevice(model?: ModelInfo): Promise<void> {
   try {
     devices = await navigator.hid.requestDevice({ filters });
   } catch (error) {
-    showNotice(`Could not open the device picker: ${message(error)}`);
+    // A permissions policy that `hidBlocker` could not see.
+    if (isSecurityError(error)) explainBlocker("blocked");
+    else showNotice(`Could not open the device picker: ${message(error)}`);
     return;
   }
   if (devices.length === 0) return;
@@ -355,7 +422,8 @@ async function requestDevice(model?: ModelInfo): Promise<void> {
 
 /**
  * A device picked in the sidebar: opens it if access was granted before, else asks for it. The open
- * device is closed only once another one is chosen. While simulating, switches to that simulator.
+ * device is closed only once another one is chosen. While simulating, switches to that simulator. Without
+ * WebHID, says why it can't connect.
  */
 async function openModel(model: ModelInfo): Promise<void> {
   if (active?.modelId === model.id || connecting) return;
@@ -364,8 +432,15 @@ async function openModel(model: ModelInfo): Promise<void> {
     location.search = `?demo=${demoValue}`;
     return;
   }
-  if (!hasHid) return;
-  const granted = pickDevice(await navigator.hid.getDevices(), model.id);
+  if (blocker) return explainBlocker(blocker);
+  let devices: HIDDevice[];
+  try {
+    devices = await navigator.hid.getDevices();
+  } catch (error) {
+    if (!isSecurityError(error)) throw error;
+    return explainBlocker("blocked");
+  }
+  const granted = pickDevice(devices, model.id);
   if (!granted) return requestDevice(model);
   await stop();
   await connectHid(granted.device, granted.modelId);
@@ -384,7 +459,7 @@ const demos = models().flatMap((m) => {
 });
 ui.demoLinks.hidden = demos.length === 0;
 ui.demoLinks.append(
-  "No device at hand? Try a simulated ",
+  blocker ? "You can still try a simulated " : "No device at hand? Try a simulated ",
   ...demos.flatMap(({ name, label }, i, all) => [
     i === 0 ? "" : i === all.length - 1 ? " or " : ", ",
     Object.assign(document.createElement("a"), { href: `?demo=${name}`, textContent: label }),
@@ -400,8 +475,16 @@ deviceList.reread.addEventListener("click", () => {
   void readSettings(active);
 });
 
-if (hasHid) {
-  ui.connect.addEventListener("click", () => void requestDevice());
+ui.notice.addEventListener("animationend", () => ui.notice.classList.remove("flash"));
+// Without WebHID, Connect stays clickable but is marked unavailable, and says why on every click.
+ui.connect.addEventListener("click", () => (blocker ? explainBlocker(blocker) : void requestDevice()));
+
+if (blocker) {
+  const text = HID_BLOCKER_TEXT[blocker];
+  ui.connect.setAttribute("aria-disabled", "true");
+  setTip(ui.connect, text.tip);
+  ui.introText.textContent = text.intro;
+} else {
   navigator.hid.addEventListener("connect", ({ device }) => {
     const picked = active ? null : pickDevice([device]);
     if (picked) void connectHid(picked.device, picked.modelId);
@@ -411,16 +494,18 @@ if (hasHid) {
       void stop();
     }
   });
-} else {
-  ui.connect.disabled = true;
-  showNotice("This browser cannot talk to USB HID devices. Open dacctl in Chrome or Edge on a desktop computer.");
 }
 
 const simulator = demo === null ? undefined : findSimulator(demo);
 if (simulator) {
   void start(simulator.create(), simulator.modelId, null);
-} else if (hasHid) {
-  // Reconnect to a device the user already granted access to.
-  const picked = pickDevice(await navigator.hid.getDevices());
+} else if (!blocker) {
+  // Reconnect to a device the user already granted access to. A SecurityError (a permissions policy that
+  // `hidBlocker` could not see) is explained when the user tries to connect, not at load.
+  const devices = await navigator.hid.getDevices().catch((error: unknown) => {
+    if (isSecurityError(error)) return [];
+    throw error;
+  });
+  const picked = pickDevice(devices);
   if (picked) await connectHid(picked.device, picked.modelId);
 }

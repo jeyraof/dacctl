@@ -140,6 +140,19 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   이미 허용한 그 모델의 장치를 바로 열고, 없으면 그 모델의 VID·PID와 `nameFilters`로 거른 선택 창을 띄웁니다.
   고른 장치들 중 코어가 식별하는 첫 장치를 열되, 출력 리포트가 있는 인터페이스를 우선합니다.
   한 번 허용한 장치는 페이지를 다시 열거나 다시 꽂으면 자동으로 연결합니다.
+- **연결할 수 없는 환경:** [`src/support.ts`](../apps/web/src/support.ts)의 `hidBlocker()`가 WebHID를 쓸 수 없는 이유를 이 순서로 정합니다.
+  `insecure`(보안 컨텍스트가 아님, 곧 HTTPS도 `localhost`도 아님. Chrome은 이때 `navigator.hid`도 숨기므로 맨 먼저 봄),
+  `unsupported`(`navigator.hid`가 없음: Firefox, Safari, 모바일 브라우저),
+  `blocked`(권한 정책이 `hid`를 막음: `allow="hid"` 없이 다른 출처의 iframe에 들어간 경우. `document.permissionsPolicy`, 없으면 `document.featurePolicy`로 확인).
+  사용자 에이전트 문자열은 보지 않습니다. 문구는 같은 파일의 `HID_BLOCKER_TEXT`에 있습니다.
+  이때 "Connect device"는 `disabled`가 아니라 `aria-disabled="true"`로 흐리게 보이지만 눌립니다. Connect를 누르거나 목록에서 장비를 누를 때마다
+  본문 맨 위 알림(`#notice`, `role="alert"`)에 이유와 시뮬레이터 안내를 보여 줍니다. 같은 알림이 이미 떠 있으면 알림이 화면에 다 보이게 스크롤한 뒤 잠깐 강조하고
+  (`prefers-reduced-motion`이면 강조와 부드러운 스크롤 없음), 화면 낭독기가 다시 읽도록 문구 끝에 줄바꿈 없는 공백(U+00A0)을 번갈아 붙였다 뗍니다.
+  Connect의 접근 가능한 이름과 레일의 풍선 도움말에도 이유가 붙습니다(예: "Connect device: not available in this browser").
+  처음 화면에서는 경고를 띄우지 않습니다. 소개 카드의 "Plug in your DAC…" 문단을 이유를 설명하는 한 문장으로 바꾸고, 시뮬레이터 링크는 "You can still try a simulated …"로 그대로 둡니다.
+  시뮬레이터(`?demo=`, 시뮬레이터 중 목록에서 다른 시뮬레이터로 바꾸기)는 그대로 됩니다.
+  WebHID가 있는 브라우저에서 `requestDevice`나 `getDevices`가 `SecurityError`로 거부되면(위 검사가 놓친 권한 정책) 오류 문구 대신 `blocked` 안내를 보여 줍니다.
+  그 밖의 오류는 전처럼 "Could not open the device picker: …"입니다.
 - **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 예전 줄임 이름
   `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`도 됩니다. 시뮬레이터 중에 사이드바에서 다른 모델을 누르면 그 모델의 시뮬레이터로 바뀝니다.
   시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`)가 모델 id별로 등록하고

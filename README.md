@@ -7,7 +7,8 @@
 - **공통 프로토콜 코어**: 장비 프로토콜은 Rust 크레이트 `dacctl-core` 하나에 구현하고,
   웹(WASM), 데스크톱, 모바일 앱이 모두 이를 가져다 씁니다.
 
-웹앱: **https://dac.leejaeyoung.org** (PC의 Chrome 또는 Edge에서 장비를 USB로 연결해 쓰세요)
+웹앱: **https://dac.leejaeyoung.org** (PC의 Chrome 또는 Edge에서 장비를 USB로 연결해 쓰세요.
+Firefox, Safari, 모바일 브라우저에는 WebHID가 없어 연결할 수 없고, 시뮬레이터만 써 볼 수 있습니다)
 
 ## 지원 장비
 

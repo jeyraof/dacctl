@@ -46,11 +46,11 @@
       </aside>
 
       <main class="content">
-        <p id="notice" class="notice" role="alert" hidden></p>
+        <p id="notice" class="notice" role="alert" aria-atomic="true" hidden></p>
 
         <section id="intro" class="card intro">
           <h1>No device connected</h1>
-          <p>
+          <p id="intro-text">
             Plug in your DAC over USB, then pick it in the list or press <strong>Connect device</strong>. DACctl reads
             the current settings first and writes nothing until you change something.
           </p>
@@ -86,7 +86,7 @@
         <div id="eq-slot"></div>
       </main>
 
-      <footer class="statusbar">
+      <footer id="statusbar" class="statusbar">
         <div id="log-body" class="log-body" hidden>
           <div id="log" class="log" tabindex="0" aria-label="Protocol log"></div>
         </div>

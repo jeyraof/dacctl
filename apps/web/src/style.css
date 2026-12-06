@@ -76,6 +76,17 @@ button:disabled {
 }
 
 /*
+ * Connect without WebHID (main.ts): looks unavailable but stays clickable, to say why. The colours of
+ * :disabled's half opacity over the sidebar, without the opacity, which would fade its tooltip too.
+ */
+button.primary[aria-disabled="true"] {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--card));
+  background: color-mix(in srgb, var(--accent) 50%, var(--card));
+  color: color-mix(in srgb, var(--accent-text) 50%, var(--card));
+  cursor: not-allowed;
+}
+
+/*
  * App shell: the device list and the content scroll on their own; the log bar stays at the bottom of the
  * content. The sidebar has the logo and collapse button on top, the device list, and the Connect and theme
  * buttons at the bottom. Collapsed (`data-sidebar="collapsed"` on <html>, see shell.ts) it is a thin rail.
@@ -577,6 +588,27 @@ button:disabled {
   border: 1px solid var(--warn);
   border-radius: var(--radius);
   color: var(--warn);
+  /* Scrolled into view with the content's top padding above it. */
+  scroll-margin-top: 28px;
+}
+
+/* A repeated attempt flashes the notice that answers it (main.ts). */
+.notice.flash {
+  animation: notice-flash 1s ease-out;
+}
+
+@keyframes notice-flash {
+  0%,
+  35% {
+    background: color-mix(in srgb, var(--warn) 18%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 28%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notice.flash {
+    animation: none;
+  }
 }
 
 .muted {
@@ -997,6 +1029,10 @@ a {
 
   .content {
     padding: 20px 16px 32px;
+  }
+
+  .notice {
+    scroll-margin-top: 16px;
   }
 
   .statusbar {
