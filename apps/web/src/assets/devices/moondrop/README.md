@@ -9,3 +9,7 @@
 | `freedsp-pro.webp` | MOONDROP FREEDSP PRO | https://cdn.prod.website-files.com/627128d862c9a44234848dda/6836b957d3efc17b1f7d50fc_freedsppro.jpg (제품 페이지 `products/freedsp-pro`의 첫 사진, 500×500 흰 배경. 케이블 고리 안쪽의 흰 부분까지 지움. 2026-12-07) |
 | `freedsp-mini.webp` | MOONDROP FreeDSP Mini | MOONDROP HUB 공식 웹앱 1.11.2(https://hub.moondroplab.com)의 FreeDSP Mini 장치 그림 (번들에 들어 있는 72×72 PNG, 배경이 원래 투명). moondroplab.com에 제품 페이지가 없어 이것을 씀. 작아서 크게 키움. 2026-12-07 |
 | `dha15.webp` | MOONDROP DHA15 | https://cdn.prod.website-files.com/627128d862c9a44234848dda/6a3e3eac61e72bd233f15d8d_DHA15.jpg (제품 페이지 `products/dha15`의 첫 사진, 500×500 흰 배경. 흰 앞판이 지워지지 않게 더 하얀 부분만 배경으로 봄. 2026-12-07) |
+| `rays.webp` | MOONDROP RAYS | https://cdn.prod.website-files.com/627128d862c9a44234848dda/67f60c88e02e20b47ecd4f6a_rays.png (moondroplab.com 제품 페이지 `products/rays`의 대표 사진(`og:image`), 500×500 흰 배경. 이어폰 아래 회색 그림자까지 배경으로 지움. 2026-12-07) |
+| `marigold.webp` | MOONDROP Marigold | MOONDROP HUB 공식 웹앱 1.11.2(https://hub.moondroplab.com)의 Marigold 장치 그림 (번들에 들어 있는 72×72 PNG, 배경이 원래 투명). moondroplab.com에 제품 페이지가 없어 이것을 씀. 작아서 크게 키움. 2026-12-07 |
+| `position.webp` | MOONDROP POSITION | 같은 웹앱의 POSITION 장치 그림 (72×72 PNG, 배경이 원래 투명). moondroplab.com에 제품 페이지가 없음. 작아서 크게 키움. 2026-12-07 |
+| `es-combo.webp` | MOONDROP E.S. combo | 같은 웹앱의 E.S. combo 장치 그림 (72×72 PNG, 배경이 원래 투명, 흰 케이블 세트). moondroplab.com에 제품 페이지가 없음. 작아서 크게 키움. 2026-12-07 |
