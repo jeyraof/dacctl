@@ -7,7 +7,8 @@
 
 use dacctl_core::eq::{self, Limits};
 use dacctl_core::{
-    self as core, DeviceModel, EqBand, EqSpec, FilterType, HidDeviceInfo, HidFilter, SettingId, SettingKind, Update,
+    self as core, DeviceModel, EqBand, EqSpec, FilterType, HidDeviceInfo, HidFilter, SettingId, SettingKind,
+    UnsupportedModel, Update,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -67,6 +68,18 @@ export interface ModelInfo {
   settings: SettingSpec[];
   /** Parametric EQ, or null when the device has none. */
   eq: EqSpec | null;
+}
+
+/** A model known not to be supported, listed with the reason. It cannot be opened. */
+export interface UnsupportedModelInfo {
+  /** Stable id, `vendor.model`; never the id of a supported model. */
+  id: string;
+  vendor: string;
+  name: string;
+  /** Why it is not supported: a short English text, one or two sentences. */
+  reason: string;
+  /** USB product strings the official app knows it by (may be empty). */
+  productNames: string[];
 }
 
 export interface Limits {
@@ -195,6 +208,28 @@ struct ModelInfoJs {
     name_filters: Vec<HidFilterJs>,
     settings: Vec<SettingSpecJs>,
     eq: Option<EqSpecJs>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UnsupportedModelInfoJs {
+    id: &'static str,
+    vendor: &'static str,
+    name: &'static str,
+    reason: &'static str,
+    product_names: &'static [&'static str],
+}
+
+impl From<&UnsupportedModel> for UnsupportedModelInfoJs {
+    fn from(m: &UnsupportedModel) -> Self {
+        UnsupportedModelInfoJs {
+            id: m.id,
+            vendor: m.vendor,
+            name: m.name,
+            reason: m.reason,
+            product_names: m.product_names,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -386,6 +421,19 @@ fn find_model(id: &str) -> Option<&'static DeviceModel> {
 #[wasm_bindgen(unchecked_return_type = "ModelInfo[]")]
 pub fn models() -> Result<JsValue, JsError> {
     to_js(&core::models().map(model_info).collect::<Vec<_>>())
+}
+
+/// Every model known not to be supported, with the reason, brand by brand.
+#[wasm_bindgen(js_name = unsupportedModels, unchecked_return_type = "UnsupportedModelInfo[]")]
+pub fn unsupported_models() -> Result<JsValue, JsError> {
+    to_js(&core::unsupported().map(UnsupportedModelInfoJs::from).collect::<Vec<_>>())
+}
+
+/// For a HID device that `identify()` does not know, the id of the unsupported model it is (by product
+/// string), or `undefined`.
+#[wasm_bindgen(js_name = identifyUnsupported)]
+pub fn identify_unsupported(vendor_id: u16, product_id: u16, product_name: &str) -> Option<String> {
+    core::identify_unsupported(&HidDeviceInfo { vendor_id, product_id, product_name }).map(|m| m.id.to_owned())
 }
 
 /// Filters for `navigator.hid.requestDevice` that show every supported device.

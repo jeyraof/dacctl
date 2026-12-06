@@ -16,6 +16,7 @@ iBasso, NiceHCK, FiiO의 USB 장비를 지원합니다. 모델별 단계와 문�
 
 - **Verified:** 실제 장비로 읽기와 쓰기를 확인한 모델입니다. 웹앱에서 이름 옆에 확인 표시가 붙습니다.
 - **Unverified:** 제조사 공식 앱을 바탕으로 구현했지만 아직 실제 장비로 확인하지 않은 모델입니다. 똑같이 쓸 수 있고, 사이드바의 "Unverified" 묶음에 있습니다.
+- **Unsupported:** 조사해 보니 지금은 지원할 수 없는 모델입니다. 사이드바의 "Unsupported" 묶음에 이유와 함께 있습니다.
 
 Unverified 모델을 써 보셨다면 [장비 보고](https://github.com/jeyraof/dacctl/issues/new?template=device-report.yml)로 알려 주세요.
 무엇이 되고 무엇이 안 됐는지와 함께, 웹앱 아래쪽 **Protocol log**를 열어 **Copy**한 내용을 붙여 주시면 Verified로 올리는 근거가 됩니다.

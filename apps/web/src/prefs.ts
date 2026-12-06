@@ -1,13 +1,23 @@
 /**
- * Look preferences remembered in this browser's localStorage: whether the sidebar is collapsed, and the
- * colour theme the user picked. The inline script in index.html applies both to `<html>` before the first
- * paint, using the same keys and values; keep the two in step.
+ * Look preferences remembered in this browser's localStorage: whether the sidebar is collapsed, the colour
+ * theme the user picked, and which sections of the device list are open. The inline script in index.html
+ * applies the first two to `<html>` before the first paint, using the same keys and values; keep the two
+ * in step. The device list applies the sections' state as it builds itself, before it is shown.
  */
 
 export const SIDEBAR_COLLAPSED_KEY = "dacctl.sidebarCollapsed";
 export const THEME_KEY = "dacctl.theme";
 
 export type Theme = "light" | "dark";
+
+/** The device list's sections that can be collapsed. */
+export type ListSection = "unverified" | "unsupported";
+
+/** Where each section's state is stored, and whether it is open by default. */
+export const LIST_SECTIONS: Readonly<Record<ListSection, { key: string; open: boolean }>> = {
+  unverified: { key: "dacctl.unverifiedOpen", open: true },
+  unsupported: { key: "dacctl.unsupportedOpen", open: false },
+};
 
 type Store = Pick<Storage, "getItem" | "setItem">;
 
@@ -32,4 +42,15 @@ export function saveTheme(store: Store, theme: Theme): void {
 
 export function otherTheme(theme: Theme): Theme {
   return theme === "dark" ? "light" : "dark";
+}
+
+/** Whether a section of the device list was left open, else its default. */
+export function loadSectionOpen(store: Store, section: ListSection): boolean {
+  const { key, open } = LIST_SECTIONS[section];
+  const value = store.getItem(key);
+  return value === "1" ? true : value === "0" ? false : open;
+}
+
+export function saveSectionOpen(store: Store, section: ListSection, open: boolean): void {
+  store.setItem(LIST_SECTIONS[section].key, open ? "1" : "0");
 }

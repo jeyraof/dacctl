@@ -34,6 +34,7 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | --- | --- |
 | `models()`, `identify(info)` | 지원 장비 목록, 연결된 장비 식별 (VID/PID → product string 순. product string은 같은 VID의 모델이나 `DeviceModel.name_filters`가 받아들이는 장치에서만. 펌웨어 부트로더·복구 장치는 식별하지 않음) |
 | `hid_filters()` | WebHID `requestDevice` 등 장치 선택 창의 필터 (모델의 VID 전체, 그리고 `name_filters`) |
+| `unsupported()`, `identify_unsupported(info)` | 지원하지 않는 모델 목록(`UnsupportedModel`: 이름과 영어로 짧게 쓴 이유. 드라이버도 USB id도 없고 필터에 들어가지 않음), 식별되지 않은 장치가 그중 하나인지 product string으로 찾기 (UI가 이유를 알려 주는 데만 씀) |
 | `DeviceModel.settings` | 장비가 가진 설정과 값 범위·선택지·기본 라벨·단위 (UI 자동 생성용). 범위 값은 정수이고, 소수가 필요한 설정은 `Unit.decimals`로 표시 배율을 정함 (예: 마이크 게인 0.1 dB 단위) |
 | `Driver::init_requests()` | 연결 직후 보낼 조회 목록 |
 | `Driver::set(id, value)` | 설정 변경에 필요한 요청 목록 |
@@ -87,12 +88,12 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
 ```
 devices/
   walkplay.rs          여러 제조사가 쓰는 프로토콜 (드라이버)
-  ibasso/  mod.rs      MODELS, VENDOR_ID (HID8), VENDOR_ID_HID64
+  ibasso/  mod.rs      MODELS, UNSUPPORTED, VENDOR_ID (HID8), VENDOR_ID_HID64
            hid8.rs     iBasso HID8 프로토콜과 그 모델 (DC-Tonfa, DC-Elite, DC07 Pro, DC07 Ultra, DC-Nunchaku)
            hid64.rs    iBasso 리포트 0x4B 프로토콜과 그 모델 (DC04 Ultra, Macchiato, D18)
-  nicehck/ mod.rs      MODELS, VENDOR_ID
+  nicehck/ mod.rs      MODELS, UNSUPPORTED, VENDOR_ID
            octave.rs   모델 정의 (WalkPlay `Profile`)
-  fiio/    mod.rs      MODELS, VENDOR_ID, APP_FILTERS (공식 웹앱의 장치 필터), NEVER_OPEN (부트로더·복구 장치)
+  fiio/    mod.rs      MODELS, UNSUPPORTED, VENDOR_ID, APP_FILTERS (공식 웹앱의 장치 필터), NEVER_OPEN (부트로더·복구 장치)
            hid.rs      FiiO 전용 프로토콜 (드라이버 `FiioDriver`, 모델별 `Profile`)
            btr25.rs    모델 정의 (FiiO `Profile`)
            testing.rs  모델 테스트용 도우미 (테스트 빌드에만)
@@ -115,7 +116,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 - **wasm 빌드:** `pnpm wasm`이 `dacctl-wasm`을 `wasm32-unknown-unknown`으로 빌드하고 `wasm-bindgen --target web`으로
   `apps/web/wasm/`에 JS 바인딩을 만듭니다 (커밋하지 않음). `wasm-bindgen` CLI 버전은 `crates/dacctl-wasm/Cargo.toml`의
   `wasm-bindgen` 버전과 정확히 같아야 합니다: `cargo install wasm-bindgen-cli --version <버전> --locked`.
-- **JS API:** `models()`, `hidFilters()`, `identify(vid, pid, name)`, `new Driver(modelId)`.
+- **JS API:** `models()`, `unsupportedModels()`, `hidFilters()`, `identify(vid, pid, name)`, `identifyUnsupported(vid, pid, name)`, `new Driver(modelId)`.
   설정은 `SettingId::key()` 문자열(`"gain"` 등)로 다룹니다. 타입은 생성된 `wasm/dacctl_wasm.d.ts`에 있습니다.
 - **화면 구성:** 왼쪽 사이드바 맨 위에 로고와 접기 버튼, 그 아래 지원 장비 목록(제조사 이름별, 제품 사진), 맨 아래에 "Connect device"와 테마 버튼이 있고,
   오른쪽에 연결한 장치의 설정과 EQ, 본문 맨 아래에 Protocol log를 여닫는 줄이 있습니다. 장비 목록은 사이드바 안에서 따로 스크롤되므로 로고 줄과 아래 버튼은 늘 보입니다. 열린 장비는 목록 맨 위 "Connected" 묶음으로 올라가고 상태("Reading settings…",
@@ -124,9 +125,20 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   Verified 모델은 사이드바와 장치 헤더의 이름 오른쪽에 확인 표시가 있고, 마우스를 올리거나 키보드로 초점을 주면 "Verified" 풍선 도움말이 나옵니다.
   Unverified 모델을 열면 장치 헤더 아래에 아직 실기기로 확인하지 않았다는 안내와 GitHub 장비 보고 링크(`.github/ISSUE_TEMPLATE/device-report.yml`, 모델 id가 채워짐)가 나옵니다.
   둘 다 동작은 같습니다 (장치 선택 창 필터, 사이드바에서 열기, 모든 설정).
+  "Unverified" 제목 오른쪽의 물음표 버튼은 Unverified의 뜻과 Verified가 되는 방법(GitHub 보고)을 작은 팝오버로 보여 주고, 모델이 채워지지 않은 장비 보고 링크를 둡니다.
+  팝오버는 `popover` 속성으로 최상위 층에 뜨므로 스크롤되는 목록에 잘리지 않고, `src/devices.ts`가 버튼 아래(자리가 없으면 위)에 화면 안으로 놓습니다.
+  바깥 클릭, Escape, Tab으로 밖에 나가기, 버튼이 화면에서 사라지기(목록 스크롤, 사이드바 접기)로 닫힙니다.
+  맨 아래 "Unsupported" 묶음은 조사 결과 지금은 지원할 수 없는 모델을 제조사별로 이유와 함께 보여 줍니다 (코어 `unsupported()`, 각 제조사 `mod.rs`의 `UNSUPPORTED`). 버튼이 아니라 연결할 수 없고 사진도 없습니다.
+  코어에는 모델마다 이유가 있지만, 화면은 제조사 안에서 이유가 같은 모델을 한 줄로 모읍니다: 모델 이름을 " · "로 잇고(줄은 이름 사이에서만 바뀜) 그 아래 이유를 한 번 씁니다.
+  고른 장치를 코어가 식별하지 못하지만 product string이 이 목록의 모델이면(`identify_unsupported`), "not supported yet" 대신 그 이유를 알림에 보여 줍니다.
+- **접히는 묶음:** "Unverified"와 "Unsupported" 제목은 펼치고 접는 버튼(`aria-expanded`, 제목 왼쪽의 꺾쇠)입니다. 접으면 제목 아래에 제조사별 모델 수("iBasso 6 · FiiO 23")가 한 줄로 나오고, 그 줄을 눌러도 펼쳐집니다.
+  모델 수는 지금 그 묶음에 있는 모델만 셉니다 (연결되어 "Connected"로 올라간 모델은 빠짐).
+  상태는 localStorage `dacctl.unverifiedOpen`, `dacctl.unsupportedOpen`("1"/"0")에 저장하고, 처음에는 Unverified는 펼쳐져 있고 Unsupported는 접혀 있습니다.
+  목록은 wasm을 읽은 뒤 만들어지므로, 저장된 상태를 화면에 넣기 전에 적용합니다 (키와 기본값은 `src/prefs.ts`). "Connected"와 "Supported"는 접히지 않습니다.
 - **사이드바 접기:** 로고 오른쪽 버튼("Collapse sidebar"/"Expand sidebar")으로 사이드바를 56px 너비의 레일로 접고 폅니다. 레일에는 접기 버튼, 연결된 장비의 사진
-  (마우스를 올리거나 초점을 주면 이름과 상태가 풍선 도움말로 나옴), 아이콘으로 바뀐 "Connect device"와 테마 버튼만 남고, Supported·Unverified 목록과 다시 읽기·연결 끊기 아이콘은 숨깁니다.
-  좁은 화면(760px 이하, 사이드바가 본문 위에 놓임)에서 접으면 같은 버튼들이 한 줄짜리 머리줄이 됩니다.
+  (마우스를 올리거나 키보드로 초점을 주면 오른쪽에 제조사, 이름과 Verified 표시 또는 "Unverified" 꼬리표, 상태, 읽은 펌웨어 버전을 담은 작은 카드가 나오고 Escape로 닫힘.
+  같은 내용이 버튼의 접근 가능한 이름이 됨, 예: "BTR25, FiiO, Verified, Simulated"), 아이콘으로 바뀐 "Connect device"와 테마 버튼만 남고, Supported·Unverified·Unsupported 목록과 다시 읽기·연결 끊기 아이콘은 숨깁니다.
+  좁은 화면(760px 이하, 사이드바가 본문 위에 놓임)에서 접으면 같은 버튼들이 한 줄짜리 머리줄이 되고, 풍선 도움말과 장비 카드는 아래로 열립니다.
   접힘 여부는 브라우저 localStorage `dacctl.sidebarCollapsed`("1"/"0")에 저장하고, 처음에는 펼쳐져 있습니다. 여닫을 때 너비가 짧게 바뀌는 효과는 `prefers-reduced-motion`이면 끕니다.
 - **테마:** 사이드바 아래 테마 버튼으로 밝은 테마와 어두운 테마를 오갑니다. 아이콘은 바꿀 테마를 보여 줍니다(밝을 때 달, 어두울 때 해).
   고른 적이 없으면 시스템 설정을 따르고, 고르면 localStorage `dacctl.theme`("light"/"dark")에 저장합니다.
@@ -134,6 +146,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   Chrome 기본 컨트롤(select, 슬라이더, 스크롤바)도 같이 바뀝니다. 빌드(lightningcss)는 `light-dark()`를 오래된 Chrome용 변수 조합으로 바꿔 내보내지만 동작은 같습니다.
   두 설정(`data-sidebar`, `data-theme`)은 `index.html` `<head>`의 인라인 스크립트가 첫 그리기 전에 적용하므로 새로고침해도 기본값이 잠깐 보이지 않습니다.
   그 뒤는 [`src/shell.ts`](../apps/web/src/shell.ts)가 맡고, 키와 값은 [`src/prefs.ts`](../apps/web/src/prefs.ts)와 같아야 합니다 (`test/prefs.test.ts`가 인라인 스크립트를 실행해 확인).
+- **파비콘:** `public/favicon.svg`(파란 타일 위 EQ 슬라이더 셋)와 이것을 헤드리스 Chrome으로 그린 `public/favicon-32.png`(SVG 파비콘을 쓰지 않는 Safari용), `public/apple-touch-icon.png`(180px, 모서리까지 채운 정사각형)입니다. SVG를 바꾸면 PNG도 다시 그립니다.
 - **제품 사진:** `src/assets/devices/<brand>/<model>.webp`가 모델 id `<brand>.<model>`의 사진입니다. `src/devices.ts`가 `import.meta.glob`으로 모두 읽으므로 사진만 넣으면 됩니다.
   원본 주소는 제조사 폴더의 `README.md`에 적습니다.
 - **장치 선택:** "Connect device"의 `requestDevice` 필터는 `hidFilters()`입니다: 모델들의 VID 전체와 `nameFilters`(FiiO는 공식 웹앱의 필터에서 부트로더·복구 장치를 뺀 것). 목록에서 장비를 누르면

@@ -11,6 +11,9 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 - **검증:** **Verified**는 L3(dacctl로 실제 장비를 읽고 쓰는 것까지 확인, 코어의 `verified: true`), **Unverified**는 L2(공식 자료로 구현했지만 실기기로 확인하지 않음)입니다.
   웹앱은 Unverified 모델을 사이드바의 "Unverified" 묶음에 두고, 연결하면 보고를 부탁하는 안내를 보여 줍니다.
   승격 절차는 [새 장비 추가 안내서](../adding-a-device.md#verified와-unverified)에 있습니다.
+- **지원하지 않는 모델:** 조사해 보니 지금은 지원할 수 없는 모델입니다. 제조사 표 아래 "지원하지 않는 모델" 표에 이유와 출처를 적고,
+  코어의 `devices/<brand>/mod.rs` `UNSUPPORTED`에 같은 모델을 영어로 짧게 쓴 이유(한두 문장)와 함께 둡니다. 웹앱은 사이드바의 "Unsupported" 묶음에 이유와 함께 보여 줍니다 (연결할 수 없음).
+  공식 앱의 베타 전용 제품처럼 공개된 제품 정보가 없는 것과 펌웨어·복구 모드는 넣지 않습니다.
 
 ### iBasso
 
@@ -34,6 +37,13 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | Macchiato | USB HID | [ibasso/macchiato.md](ibasso/macchiato.md) | L2 구현 (공식 웹앱 기준, 10밴드 PEQ Custom 1–3) | Unverified |
 | D18 | USB HID | [ibasso/d18.md](ibasso/d18.md) | L2 구현 (공식 웹앱 기준, 10밴드 PEQ Custom 1–3) | Unverified |
 
+지원하지 않는 모델:
+
+| 모델 | 이유 | 출처 |
+| --- | --- | --- |
+| DC04 Pro (`262A:187F`) | 공식 웹앱이 DAC·코덱 레지스터에 값을 직접 씁니다 (dacctl은 레지스터 명령을 보내지 않음). 설정을 읽는 명령이 없어 연결할 때 값을 가정하고, 밸런스를 바꾸면 가정한 볼륨으로 다시 계산해 써서 소리 크기가 튈 수 있습니다 | 공식 웹앱 정적 분석 (번들 `index-CGS7YA-J.js`, 2026-11-24 배포), 2026-12-06 |
+| Macaron (`262A:1A0B`, iBasso Jr. 제품, 공식 웹앱의 DC08) | DC04 Pro와 같음 | 같음 |
+
 ### NiceHCK
 
 프로토콜: [WalkPlay HID](walkplay/hid.md). 코어: `crates/dacctl-core/src/devices/nicehck/`.
@@ -41,6 +51,14 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | 모델 | 전송 | 문서 | 단계 | 검증 |
 | --- | --- | --- | --- | --- |
 | Octave | USB HID | [nicehck/octave.md](nicehck/octave.md) | L3 실기기 검증 (디지털 필터, 채널 밸런스, 10밴드 PEQ) | Verified |
+
+지원하지 않는 모델:
+
+| 모델 | 이유 | 출처 |
+| --- | --- | --- |
+| StringSnow (弦雪) | 공식 웹 도구는 장비 목록, USB VID·PID, 기능 목록, EQ 범위와 공식 프리셋을 모두 NiceHCK 서버 설정(`config-sync`)에서 받아 옵니다. 번들에는 쓰이지 않는 옛 표만 있고, dacctl은 제조사 서버 API를 쓰지 않습니다. 같은 WalkPlay 프로토콜이지만 VID와 밴드 수, 샘플레이트를 모르면 플래시에 저장되는 EQ 쓰기를 할 수 없습니다 | 공식 웹 도구 정적 분석 (번들 `index-BBjPRS6v.js`), 2026-12-06. 모델 이름은 번들의 번역 표와 응답 곡선 이름에서 추정 |
+| Tears (泪) | StringSnow와 같음 | 같음 |
+| Yuandao 10th Anniversary Edition (原道十周年纪念版, USB-C 이어버드) | StringSnow와 같음 | 같음. 번역 표의 "10th Anniversary Edition"이 이 제품이라는 것은 남은 이름으로 추정. 영어 이름의 "Yuandao"는 리뷰가 링크한 공식 판매 페이지(`nicehck.com/products/yuandao-10th`)의 제품명 기준 (그 페이지는 자동 요청을 거부해 직접 확인하지 못함, 2026-12-06) |
 
 ### FiiO
 
@@ -72,6 +90,14 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | BTR15 | USB HID | [fiio/btr15.md](fiio/btr15.md) | L2 구현 (프리셋, 10밴드 PEQ(피킹·셸프, ±12 dB), 전체 게인, Apply 뒤 저장. EQ 스위치는 읽기만) | Unverified |
 | QX13 | USB HID | [fiio/qx13.md](fiio/qx13.md) | L2 구현 (프리셋, 10밴드 PEQ, 전체 게인, Apply 뒤 저장. EQ 스위치는 읽기만) | Unverified |
 | QX11 (하이파이 모드) | USB HID | [fiio/qx11.md](fiio/qx11.md) | L2 구현 (EQ 켬/끔, 프리셋, 10밴드 PEQ, 전체 게인, Apply 뒤 저장. PID `0x0130`만) | Unverified |
+
+지원하지 않는 모델 (product string은 공식 웹앱의 것. 이 문자열의 장치를 고르면 웹앱이 아래 이유를 알려 줌):
+
+| 모델 | 이유 | 출처 |
+| --- | --- | --- |
+| K15, K17, K17 R2R, K19 | 공식 웹앱이 USB HID가 아니라 Web Serial(직렬 포트)로 제어합니다. dacctl 웹앱은 WebHID만 씁니다 | 공식 웹앱 4.5.2 정적 분석, 2026-12-06 ([FiiO HID](fiio/hid.md#연결-절차-공식-웹앱)) |
+| BT11, Air Link | USB 블루투스 송신기. 공식 웹앱은 블루투스 설정(코덱, 페어링, 이름, LED)만 바꾸고 EQ 화면이 없습니다. 그 설정은 dacctl이 보내지 않는 블루투스 명령(`0x40`–`0x51`)으로 씁니다 | 같음 |
+| FG3, JD1 GAMING, GAME ENGINE, GAME ENGINE MINI, SNOWSKY MAGE, KG13, QX11 (게임 모드, PID `0x4014`) | 게이밍 화면: 게임·시네마 프리셋 번호가 1바이트를 넘어(257–260 등) dacctl의 프리셋 표현에 맞지 않고, 장치가 먼저 보내는 상태 보고, 마이크·잔향·7.1 같은 모델별 기능이 많습니다. 따로 조사하고 코어를 바꿔야 합니다 | 같음 |
 
 ## 공통 프로토콜 문서
 
