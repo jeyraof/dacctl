@@ -2,10 +2,11 @@ import { type Eq, type EqBand, type EqSpec, eqResponse, type FilterType, type Li
 import { exportPresets, loadPresets, mergePresets, readPresetFile, savePresets, type UserPreset } from "./presets.ts";
 
 /**
- * Parametric EQ editor. Edits stay local until "Apply", because applying writes the device's flash.
- * Devices that keep their own presets (`spec.devicePresets`) get their EQ switch (if the model has the
- * `eq_enabled` setting) and preset choice in the panel and edit only their user presets. Without the
- * setting the EQ counts as on unless the driver reports `eq_enabled` 0.
+ * Parametric EQ editor. Band and Global Gain edits stay local until "Apply", because applying writes the
+ * device's flash. Devices that keep their own presets (`spec.devicePresets`) get their EQ switch (if the
+ * model has the `eq_enabled` setting) and preset choice in the panel, which change the device at once
+ * (`setSetting`), and edit only their user presets. Without the setting the EQ counts as on unless the
+ * driver reports `eq_enabled` 0.
  */
 export interface EqPanel {
   readonly root: HTMLElement;

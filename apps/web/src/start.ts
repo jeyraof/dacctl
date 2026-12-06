@@ -425,7 +425,7 @@ export function createStartScreen({ models, unsupported, blocker, onConnect, onS
   const everySimulated = models.every((m) => simulatorHref(m.id) !== undefined);
   const facts: (Node | string)[][] = [
     ["Reads the current settings first and writes nothing until you change something."],
-    ["EQ edits stay in the page until you press ", el("strong", {}, "Apply to device"), "."],
+    ["Most settings change right away; EQ band edits wait until you press ", el("strong", {}, "Apply to device"), "."],
     [everySimulated ? "No device at hand? Every model below opens in a simulator." : "No device at hand? Try a simulator below."],
   ];
   const replica = heroModel ? eqReplica(heroModel) : null;
