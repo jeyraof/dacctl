@@ -99,6 +99,23 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | BT11, Air Link | USB 블루투스 송신기. 공식 웹앱은 블루투스 설정(코덱, 페어링, 이름, LED)만 바꾸고 EQ 화면이 없습니다. 그 설정은 dacctl이 보내지 않는 블루투스 명령(`0x40`–`0x51`)으로 씁니다 | 같음 |
 | FG3, JD1 GAMING, GAME ENGINE, GAME ENGINE MINI, SNOWSKY MAGE, KG13, QX11 (게임 모드, PID `0x4014`) | 게이밍 화면: 게임·시네마 프리셋 번호가 1바이트를 넘어(257–260 등) dacctl의 프리셋 표현에 맞지 않고, 장치가 먼저 보내는 상태 보고, 마이크·잔향·7.1 같은 모델별 기능이 많습니다. 따로 조사하고 코어를 바꿔야 합니다 | 같음 |
 
+### JCally
+
+코어: `crates/dacctl-core/src/devices/jcally/` (`MODELS`는 비어 있음). L0 조사: [jcally/official-tools.md](jcally/official-tools.md).
+
+지원하는 모델은 없습니다. 공식 제어 소프트웨어가 있는 모델은 모두 USB ID, 기능, 설정 범위, EQ 범위를 제조사 서버에서 받아 옵니다.
+
+지원하지 않는 모델 (product string 모름):
+
+| 모델 | 이유 | 출처 |
+| --- | --- | --- |
+| JM98MAX2 | 공식 PC 웹 도구(www.jcally.cn)는 장치 선택 창에 VID 목록이 없고, 고른 장치의 VID·PID·product string을 JCally 서버(`api.jcally.cn`)에 보내 모델을 받습니다. 프로토콜, 설정 범위(볼륨, 밸런스, 밝기, 게인, UAC), EQ 범위(밴드 수, 샘플레이트, 프리앰프, 필터별 주파수·Q·게인)도 그 모델에서 옵니다. 번호가 겹치는 명령 표가 두 벌이라(설정 표의 `0x16`은 읽으면 밸런스, 쓰면 공장 초기화이고, DSP 표에서는 `0x17`이 공장 초기화) 서버 모델 없이 보낼 수 있는 명령이 없습니다. dacctl은 제조사 서버 API를 쓰지 않습니다 | 공식 웹 도구 정적 분석 (번들 `main-DHTQ2oiN.js`, `device-_JoUOFiO.js`, `index.html` 2026-12-05 수정), 2026-12-07. 제품 설명 "Tuning: Support APP & PC Web Tuning" (jcally.com 제품 페이지) |
+| Galaxy Sonata | JM98MAX2와 같음 | 같음. jcally.com 제품 설명 "Tuning: APP & PC Web Supported", 펌웨어 페이지 `/GALAXYSONATAGJ`의 "PC Web Tune www.jcally.cn" |
+| JM98MAX | JM98MAX2와 같음 | 같음. jcally.com 펌웨어 페이지 `/JM98MAXGJ`의 "PC Web Tune www.jcally.cn". devicePEQ의 캡처(`0661:0881`, WalkPlay `SchemeNo` 10)는 커뮤니티 자료라 근거로 쓰지 않음 |
+| JM20PRO | 공식 앱이 WalkPlay 앱입니다. WalkPlay 웹 도구(peq.szwalkplay.com)는 제품 정보와 기능(`SchemeNo`)을 WalkPlay 서버(`walkplay-api.szwalkplay.com`)에서 받습니다. NiceHCK의 서버 의존 모델과 같은 사정으로, VID·PID, 밴드 수, 샘플레이트가 공식 자료에 없습니다 | Pragmatic Audio 리뷰 (2025-07-22, "Walkplay application"으로 PEQ), WalkPlay 웹 도구 정적 분석 (번들 `index-D-IhvX-e.js`), 2026-12-07. jcally.com에는 제품 페이지가 없음 |
+
+목록에 넣지 않은 것: JM12(KT02H20. 펌웨어 페이지가 앱을 "under construction"이라고 적고, 확인된 공식 제어 소프트웨어가 없음), 제어 소프트웨어가 없는 CX31993·CS43131 동글(JM6, JM7, JM20, JM20MAX, AP 계열 등).
+
 ## 공통 프로토콜 문서
 
 - [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite, DC07 Pro, DC07 Ultra, DC-Nunchaku가 쓰는 8바이트 HID 프로토콜

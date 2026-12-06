@@ -97,6 +97,7 @@ devices/
            hid.rs      FiiO 전용 프로토콜 (드라이버 `FiioDriver`, 모델별 `Profile`)
            btr25.rs    모델 정의 (FiiO `Profile`)
            testing.rs  모델 테스트용 도우미 (테스트 빌드에만)
+  jcally/  mod.rs      MODELS (비어 있음), UNSUPPORTED (지원하는 모델 없이 지원하지 않는 모델만)
 ```
 
 모델마다 `DeviceModel.verified`가 있습니다. 실기기 검증(L3)을 마친 모델만 `true`입니다 ([장비 지원 단계](#장비-지원-단계)).
