@@ -5,3 +5,4 @@
 | 파일 | 모델 | 원본 |
 |---|---|---|
 | `dx5-ii.webp` | TOPPING DX5 II | http://upload.toppingaudio.com/pics/2025/77/1f/E9s6TdMKfinxHfVlyCtr7W583Ft0s2jBi93GMamI.webp (공식 제품 페이지 https://www.toppingaudio.com/product-item/dx5-ii 의 대표 이미지(`og:image`), 3840×2160 실버 모델. 어두운 배경을 지우고 잘라 냄. 2026-12-07 받음) |
+| `e50-ii.webp` | TOPPING E50 II | https://upload.toppingaudio.com/contents/2025/f7/ca/DnOAtlOISudwPPt6X9y9qJ87LA3hJN6rrggQEh4j.jpg (공식 제품 페이지 https://www.toppingaudio.com/product-item/e50-ii 의 "Built-in Preamp Function" 이미지, 실버 모델. 본체만 잘라 어두운 배경을 지움. 2026-12-07 받음). 공식 웹앱의 정면 그림(`https://home.toppingaudio.com/device-home/e50ii-next/product-colors/top-view/silver.png`, 2048×728)은 깨끗하지만 너무 납작해서 정사각형에 작게 들어가므로 쓰지 않음 |

@@ -8,6 +8,7 @@
 //! the official app does ([`identify_by_name`]).
 
 pub mod dx5_ii;
+pub mod e50_ii;
 pub mod hid;
 pub mod peq;
 #[cfg(test)]
@@ -34,6 +35,7 @@ pub const APP_FILTER: HidFilter = HidFilter::product(VENDOR_ID, PRODUCT_ID);
 #[rustfmt::skip]
 pub(crate) static MODELS: &[&DeviceModel] = &[
     &dx5_ii::DX5_II,
+    &e50_ii::E50_II,
 ];
 
 /// TOPPING models dacctl does not support, with the reason.
@@ -102,6 +104,12 @@ mod tests {
             identify_by_name(&HidDeviceInfo { vendor_id: 0x1234, product_id: PRODUCT_ID, product_name: "DX5 II" })
                 .is_none()
         );
+        for name in ["E50 II", "TOPPING E50 II", "TOPPING E50Ⅱ", "e50ii", "TOPPING-E50-II"] {
+            assert_eq!(found(PRODUCT_ID, name), Some("topping.e50-ii"), "{name}");
+        }
+        // The E50 II rule is "equals or ends with" (official profile), so neither a longer name nor `E502`.
+        assert_eq!(found(PRODUCT_ID, "E50 II Pro"), None);
+        assert_eq!(found(PRODUCT_ID, "TOPPING E502"), None);
         assert_eq!(found(PRODUCT_ID, "TOPPING D10 III"), None);
         assert_eq!(found(PRODUCT_ID, "TOPPING UC5"), None);
         assert_eq!(found(PRODUCT_ID, ""), None);

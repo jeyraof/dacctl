@@ -53,6 +53,11 @@ pub enum SettingId {
     Polarity,
     /// Headphone crossfeed. Choices are per model.
     Crossfeed,
+    /// The reading a device's segment display keeps showing, such as the volume or the sample rate (unlike
+    /// [`SettingId::HomeScreen`], which picks a page of a graphic screen). Choices are per model.
+    ResidentDisplay,
+    /// Idle time before the device goes to standby by itself. Choice values are per model (minutes, `0` never).
+    AutoStandby,
     /// Language of the device's own screen. Choice values are per model.
     DeviceLanguage,
     /// Accent colour of the device's screen. Choices are per model.
@@ -70,7 +75,7 @@ pub enum SettingId {
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 32] = [
+    pub const ALL: [SettingId; 34] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -96,6 +101,8 @@ impl SettingId {
         SettingId::Mute,
         SettingId::Polarity,
         SettingId::Crossfeed,
+        SettingId::ResidentDisplay,
+        SettingId::AutoStandby,
         SettingId::DeviceLanguage,
         SettingId::ThemeColor,
         SettingId::ThemeMode,
@@ -133,6 +140,8 @@ impl SettingId {
             SettingId::Mute => "mute",
             SettingId::Polarity => "polarity",
             SettingId::Crossfeed => "crossfeed",
+            SettingId::ResidentDisplay => "resident_display",
+            SettingId::AutoStandby => "auto_standby",
             SettingId::DeviceLanguage => "device_language",
             SettingId::ThemeColor => "theme_color",
             SettingId::ThemeMode => "theme_mode",

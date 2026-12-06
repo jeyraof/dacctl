@@ -106,6 +106,7 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | 모델 | 전송 | 문서 | 단계 | 검증 |
 | --- | --- | --- | --- | --- |
 | DX5 II | USB HID | [topping/dx5-ii.md](topping/dx5-ii.md) | L2 구현 (공식 웹앱 기준: PCM 필터, 헤드폰 게인, 밸런스, 극성, 화면, 11밴드 PEQ 설정 고르기·저장 (피킹만 편집), 하트비트) | Unverified |
+| E50 II | USB HID | [topping/e50-ii.md](topping/e50-ii.md) | L2 구현 (공식 웹앱 기준: 음소거, 입력, 출력 레벨, 밸런스, 극성, PCM·DSD 필터, 화면, 자동 대기, 10밴드 PEQ 설정 3개 고르기·저장 (피킹만 편집), 하트비트) | Unverified |
 
 ## 공통 프로토콜 문서
 
