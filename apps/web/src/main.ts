@@ -9,6 +9,7 @@ import init, {
   type Update,
   unsupportedModels,
 } from "../wasm/dacctl_wasm.js";
+import { modelParams, track, unsupportedParams } from "./analytics.ts";
 import { type Control, createControl } from "./controls.ts";
 import { unsupportedText, warningText } from "./core-text.ts";
 import { createDeviceList, deviceImage, verifiedMark } from "./devices.ts";
@@ -340,24 +341,33 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
   // The start screen may have been scrolled far down; the device page starts at its top.
   ui.content.scrollTop = 0;
   logInfo("info", `opened ${model.vendor} ${model.name}${hid ? "" : " (simulated)"}`);
-  await readSettings(current);
+  if (!hid) track("dacctl_simulator_opened", modelParams(model));
+  // Counted once per open, when the device shows "Connected" ("Re-read" calls readSettings on its own).
+  if ((await readSettings(current)) && hid) {
+    track("dacctl_device_connected", { ...modelParams(model), device_firmware: driver.firmware ?? "" });
+  }
 }
 
-/** Runs the driver's status queries and reports the outcome. Used on connect and by "Re-read". */
-async function readSettings(current: Active): Promise<void> {
+/**
+ * Runs the driver's status queries and reports the outcome. Used on connect and by "Re-read". Resolves to
+ * whether they finished with `current` still open.
+ */
+async function readSettings(current: Active): Promise<boolean> {
   deviceList.setActive(current.modelId, t("device.reading"));
   deviceList.reread.disabled = true;
   deviceList.reread.classList.add("spinning");
   try {
     const unanswered = await current.session.init();
-    if (active !== current) return;
+    if (active !== current) return false;
     deviceList.setActive(current.modelId, t(current.hid ? "device.connected" : "device.simulated"));
     if (unanswered > 0) showNotice(t("notice.unanswered", { count: unanswered }));
+    return true;
   } catch (error) {
-    if (active !== current) return;
+    if (active !== current) return false;
     logInfo("error", message(error));
     await stop();
     showNotice(t("notice.lost", { error: uiMessage(error) }));
+    return false;
   } finally {
     deviceList.reread.disabled = false;
     deviceList.reread.classList.remove("spinning");
@@ -443,6 +453,7 @@ async function requestDevice(model?: ModelInfo): Promise<void> {
       return model ? [{ device, model }] : [];
     })[0];
     const d = known?.device ?? devices[0];
+    track("dacctl_device_unsupported", unsupportedParams(d, known?.model.id));
     const what = t("notice.deviceIds", {
       name: d.productName || t("notice.unnamedDevice"),
       vid: hex4(d.vendorId),
