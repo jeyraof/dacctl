@@ -137,7 +137,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   고른 장치를 코어가 식별하지 못하지만 product string이 이 목록의 모델이면(`identify_unsupported`), "not supported yet" 대신 그 이유를 알림에 보여 줍니다.
 - **시작 화면:** 열린 장치가 없을 때(`?demo` 없이 열 때, Disconnect 뒤, 장치가 빠졌을 때) 본문에 [`src/start.ts`](../apps/web/src/start.ts)의 시작 화면이 나옵니다. 위에서부터:
   - 소개: 지원 제조사(모델 목록에서 뽑음), 제목, 모델 수(`models().length`)가 들어간 한 문단, "Connect device"(사이드바의 Connect와 같음)와 "Try the BTR25 simulator"(`?demo=btr25`),
-    체크 표시가 붙은 세 문장(먼저 읽고 바꾼 것만 씀, EQ는 "Apply to device"를 눌러야 씀, 모든 모델에 시뮬레이터가 있음).
+    체크 표시가 붙은 세 문장(먼저 읽고 바꾼 것만 씀, 대부분의 설정은 바로 바뀌고 EQ 밴드 편집만 "Apply to device"를 눌러야 씀, 모든 모델에 시뮬레이터가 있음).
     오른쪽은 BTR25 EQ 패널을 본뜬 정지 화면입니다. `eq.ts`와 같은 클래스로 만들어 모양이 같고, `inert`라서 초점도 클릭도 받지 않습니다.
     장치의 곡선은 점선, 아직 적용하지 않은 편집은 실선이고, 실제 패널처럼 코어의 `eqResponse`로 그립니다(전체 게인 −3 dB 포함). 보조 기술에는 요약 문장 하나(`role="img"`와 `aria-label`)로만 보입니다.
   - "Settings you can change": 설정 종류마다 작은 정지 컨트롤 모양이 붙은 칩(장식이라 보조 기술에는 이름 목록만)과 "모델마다 다름" 한 줄.
@@ -196,11 +196,11 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`). `index.ts`는 모으기만 합니다. 시작 화면은 모든 모델에 시뮬레이터 링크를 둡니다.
   시뮬레이터는 프로토콜 문서에 적힌 응답(실기기에서 잡은 응답 바이트 포함)대로만 답하므로, 실기기 동작의 근거가 되지 않습니다.
 - **EQ 편집기:** 응답 곡선, 세로 슬라이더(게인과 Q, Q는 로그 눈금) 또는 표 보기, 전체 게인(Global Gain).
-  편집은 "Apply to device"를 누를 때만 장치에 씁니다 (EQ 적용은 장치 플래시에 저장되기 때문).
+  밴드와 전체 게인의 편집은 "Apply to device"를 누를 때만 장치에 씁니다 (EQ 적용은 장치 플래시에 저장되기 때문). EQ 밖의 설정은 바꾸는 즉시 씁니다.
   공식 프리셋은 코어(`EqSpec.presets`)에서 오고, 사용자 프리셋은 브라우저 localStorage(`dacctl.eqPresets.<model id>`)에 저장하며 JSON 파일로 내보내고 가져올 수 있습니다.
   장치에 저장된 프리셋 번호(`Eq.preset`)로 지금 어떤 프리셋인지 판단합니다. 사용자 프리셋은 공식 도구처럼 32부터 번호를 받습니다.
 - **장치가 프리셋을 갖는 EQ (FiiO, iBasso HID64):** `EqSpec.devicePresets`가 있으면 EQ 패널 머리에 EQ 스위치(`eq_enabled`, 그 설정이 있는 모델만)와 장치 프리셋 선택(`eq_preset`)이 오고,
-  브라우저 프리셋 목록은 없습니다. 편집은 EQ가 켜져 있고 `devicePresets.editable`의 프리셋(USER1~10 등)일 때만 되고,
+  브라우저 프리셋 목록은 없습니다. 스위치와 프리셋 선택은 다른 설정처럼 바꾸는 즉시 장치에 씁니다(`setSetting`). 편집은 EQ가 켜져 있고 `devicePresets.editable`의 프리셋(USER1~10 등)일 때만 되고,
   "Apply to device"는 선택된 프리셋에 씁니다 (BTR25는 이것만으로 장치에 남아 별도 저장 버튼이 없고, 저장 명령이 필요한 모델은 드라이버가 Apply의 마지막에 보냄). 밴드마다 필터 종류(`EqSpec.filterTypes`)를 고를 수 있습니다.
   스위치가 없는 모델은 EQ를 켜진 것으로 보고, 드라이버가 `eq_enabled` 0을 보고하면 "The EQ is off on the device."를 보여 주며 편집을 막습니다.
   Apply 뒤 장치에서 다시 읽은 값이 보낸 값(장치 해상도로 반올림)과 다르면 패널이 알립니다. 드라이버의 경고(`Update::Warning`, 예: 밴드 수가 모델과 다름)는 알림과 로그로 보여 줍니다.
