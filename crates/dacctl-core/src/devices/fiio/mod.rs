@@ -33,6 +33,10 @@ mod desktop;
 pub mod k13;
 pub mod k13_r2r;
 // fiio-adapter-hid
+pub mod btr15;
+pub mod btr19;
+pub mod qx11;
+pub mod qx13;
 
 use crate::model::DeviceModel;
 use crate::transport::{HidFilter, HidId};
@@ -88,6 +92,10 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &br15_r2r::BR15_R2R,
     &air_amp::AIR_AMP,
     // fiio-adapter-hid
+    &btr19::BTR19,
+    &btr15::BTR15,
+    &qx13::QX13,
+    &qx11::QX11,
 ];
 
 #[cfg(test)]

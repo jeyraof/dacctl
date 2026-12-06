@@ -44,7 +44,38 @@ export const SIMULATORS: Simulators = {
   "fiio.br15-r2r": { create: () => new MockFiioLink({ ...DESKTOP_LEGACY, presetValues: BYPASS_FIRST_PRESETS }) },
   "fiio.air-amp": { create: () => new MockFiioLink({ ...DESKTOP_LEGACY, presetValues: AIR_AMP_PRESETS }) },
   // fiio-adapter-hid
+  // The official app's adapter path: frames padded to the output report length, assumed 63 as on a BTR25.
+  // The BTR19 answers like a BTR25 (same handler in the official app); the reply styles and write echoes
+  // of the others are assumed. Built-in presets load flat bands: their values are not known.
+  "fiio.btr19": { create: () => new MockFiioLink({ ...ADAPTER_HID, presetValues: [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, ...ADAPTER_HID_USER] }) },
+  "fiio.btr15": {
+    create: () => new MockFiioLink({ ...ADAPTER_HID, echoWrites: false, hasSwitch: false, preset: 7, presetValues: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 240, 11] }),
+  },
+  "fiio.qx13": {
+    create: () => new MockFiioLink({ ...ADAPTER_HID, echoWrites: false, hasSwitch: false, presetValues: [0, 1, 2, 3, 4, 5, 6, 8, ...ADAPTER_HID_USER, 240] }),
+  },
+  "fiio.qx11": {
+    create: () => new MockFiioLink({ ...ADAPTER_HID, replyStyle: "echoSeq", presetValues: [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, ...ADAPTER_HID_USER] }),
+  },
 };
+
+/**
+ * fiio-adapter-hid: the official app's adapter path, padded to an assumed 63-byte output report. EQ on with
+ * USER1 and the official app's flat bands (Q 1.00) at start, and no built-in preset values from a device.
+ */
+export const ADAPTER_HID: FiioSimOptions = {
+  padded: true,
+  outputReportLength: 63,
+  replyStyle: "zero",
+  echoWrites: true,
+  bandQ: 100,
+  eqOn: 1,
+  preset: 0xa0,
+  knownPresets: {},
+};
+
+/** USER1…USER10 (160…169), the user presets of the BTR19, QX13 and QX11. */
+const ADAPTER_HID_USER = [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9];
 
 /**
  * How a simulated FiiO device behaves. Every option defaults to a BTR25 as read from a real one; the values

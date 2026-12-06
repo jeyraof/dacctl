@@ -55,6 +55,10 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | K13 R2R | USB HID | [fiio/k13-r2r.md](fiio/k13-r2r.md) | L2 구현 (공식 웹앱 4.5.2 기준: EQ 켬/끔, 프리셋, 10밴드 PEQ, 전체 게인, 저장) | Unverified |
 | BR15 R2R | USB HID | [fiio/br15-r2r.md](fiio/br15-r2r.md) | L2 구현 (공식 웹앱 4.5.2 기준: EQ 켬/끔, 프리셋, 10밴드 PEQ (밴드 패스 없음), 전체 게인, 저장) | Unverified |
 | AIR AMP | USB HID | [fiio/air-amp.md](fiio/air-amp.md) | L2 구현 (공식 웹앱 4.5.2 기준: EQ 켬/끔, 프리셋, 10밴드 PEQ, 전체 게인, 저장) | Unverified |
+| BTR19 | USB HID | [fiio/btr19.md](fiio/btr19.md) | L2 구현 (EQ 켬/끔, 프리셋, 10밴드 PEQ(밴드 수 추정), 전체 게인. BTR25 방식의 쓰기 확인, 저장 명령 없음) | Unverified |
+| BTR15 | USB HID | [fiio/btr15.md](fiio/btr15.md) | L2 구현 (프리셋, 10밴드 PEQ(피킹·셸프, ±12 dB), 전체 게인, Apply 뒤 저장. EQ 스위치는 읽기만) | Unverified |
+| QX13 | USB HID | [fiio/qx13.md](fiio/qx13.md) | L2 구현 (프리셋, 10밴드 PEQ, 전체 게인, Apply 뒤 저장. EQ 스위치는 읽기만) | Unverified |
+| QX11 (하이파이 모드) | USB HID | [fiio/qx11.md](fiio/qx11.md) | L2 구현 (EQ 켬/끔, 프리셋, 10밴드 PEQ, 전체 게인, Apply 뒤 저장. PID `0x0130`만) | Unverified |
 
 ## 공통 프로토콜 문서
 
