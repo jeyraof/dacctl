@@ -1,0 +1,19 @@
+# SHANLING 제품 사진
+
+만드는 방법과 파일 이름 규칙은 [상위 문서](../README.md)에 있습니다. 모두 SHANLING 공식 사이트 제품 목록의 흰 배경 사진(대부분 410×425)에서 흰 배경을 지우고 여백을 잘랐습니다 (2026-12-07 받음).
+영문 사이트 en.shanling.com에 제품 페이지가 없는 UA1, UA1 Pro, UA5는 중문 공식 사이트 shanling.com의 제품 목록 사진을 썼습니다.
+
+| 파일 | 모델 | 원본 |
+|---|---|---|
+| `ua6.webp` | SHANLING UA6 | https://en.shanling.com/uploads/image/18eb8a88e21626ed2183d7f2a3c56a83.jpg (제품 페이지 `/product/463`의 목록 사진, 검은색·은색 두 대) |
+| `ua6-ii.webp` | SHANLING UA6 II | https://en.shanling.com/uploads/image/7a568524328620cc449309cc7a816869.jpg (`/product/496`, 앞·뒤 두 면) |
+| `ua1.webp` | SHANLING UA1 (지원하지 않음) | https://shanling.com/catlog/gecgoo/images/bd755b8a71305398d5a9bacf62068efb471.jpg (중문 사이트 `/product/4613`의 목록 사진, 333×345) |
+| `ua1-pro.webp` | SHANLING UA1 Pro (지원하지 않음) | https://shanling.com/uploads/image/56fc7e28a60c75857fb6d820cf1ad5db.jpeg (중문 사이트 `/product/4643`, 410×513) |
+| `ua2.webp` | SHANLING UA2 (지원하지 않음) | https://en.shanling.com/uploads/image/8f487ae4d19bef72b5459701b47d1333.jpg (`/product/396`) |
+| `ua3.webp` | SHANLING UA3 (지원하지 않음) | https://en.shanling.com/uploads/image/2eb057df4dbbdeb8b46bc49af3d3edad.jpg (`/product/418`) |
+| `ua1s.webp` | SHANLING UA1s (지원하지 않음) | https://en.shanling.com/uploads/image/4814263260d7a2ae670f9ae645aa9248.jpg (`/product/426`) |
+| `ua1-plus.webp` | SHANLING UA1 Plus (지원하지 않음) | https://en.shanling.com/uploads/image/0882d2e8e9b98f9f64de79a7325afd44.jpg (`/product/437`) |
+| `ua2-plus.webp` | SHANLING UA2 Plus (지원하지 않음) | https://en.shanling.com/uploads/image/5d8b84747f2508fb9863f76492e0a8e0.jpg (`/product/423`) |
+| `ua4.webp` | SHANLING UA4 (지원하지 않음) | https://en.shanling.com/uploads/image/45f337a5ffffb6e4f5bf6cf57407dc34.jpg (`/product/444`) |
+| `ua5.webp` | SHANLING UA5 (지원하지 않음) | https://shanling.com/uploads/image/76605c7c8f53a9e19e82b7b21fc06793.jpeg (중문 사이트 `/product/4652`, 410×513) |
+| `ua-mini.webp` | SHANLING UA Mini (지원하지 않음) | https://en.shanling.com/uploads/image/9bf56cb701b3796ecf77b9bd5e859c10.jpg (`/product/469`) |

@@ -34,14 +34,16 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   coaxial_output: "동축 출력",
   screen_off_key_lock: "화면이 꺼지면 볼륨 노브 잠금",
   screen_rotation: "화면 회전",
-  screen_timeout: "화면 꺼짐 시간",
+  screen_timeout: { "Screen Timeout": "화면 꺼짐 시간", Screensaver: "화면 보호기" },
   device_language: "장치 언어",
   theme_color: "장치 테마 색상",
-  theme_mode: "테마 모드",
+  theme_mode: { "Theme Mode": "테마 모드", "Background Theme": "배경 테마" },
   mic_input: { Recording: "녹음", Mic: "마이크" },
   mic_gain: "마이크 게인",
   eq_enabled: "EQ",
   eq_preset: "EQ 프리셋",
+  screen_brightness: "화면 밝기",
+  button_function: "버튼 기능",
 };
 
 /** Settings whose choices are names, shown as the core labels them in every language. */
@@ -79,6 +81,29 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   purple: "보라",
   static: "정적",
   dynamic: "동적",
+  "15s": "15초",
+  "45s": "45초",
+  "60s": "60초",
+  deg_0: "기본 (0°)",
+  deg_90: "90° 회전",
+  deg_180: "180° 회전",
+  deg_270: "270° 회전",
+  dac_volume: "DAC 볼륨 +/-",
+  system_volume: "시스템 볼륨 +/-",
+  prev_next_track: "이전·다음 곡",
+  default: "기본",
+  // UA6 theme names, which the official app's Korean screen leaves in English: written out in Hangul.
+  far_peak: "파 피크",
+  inked: "잉크드",
+  shadow: "섀도",
+  theme_1: "테마 1",
+  theme_2: "테마 2",
+  theme_3: "테마 3",
+  theme_4: "테마 4",
+  theme_5: "테마 5",
+  theme_6: "테마 6",
+  theme_7: "테마 7",
+  theme_8: "테마 8",
 };
 
 /**
@@ -107,6 +132,16 @@ const UNSUPPORTED_KO: Readonly<Record<string, { summary: string; reason: string;
     reason: "EQ가 없는 USB 블루투스 송신기예요. 공식 앱은 블루투스 설정만 바꾸고, 그 명령은 DACctl이 보내지 않아요.",
     from: "A USB Bluetooth transmitter with no EQ. Its app only sets Bluetooth options, via commands DACctl doesn't send.",
   },
+  "Vendor requests, not HID": {
+    summary: "HID가 아닌 벤더 요청",
+    reason: "공식 앱이 USB HID가 아니라 USB 벤더 요청으로 제어해요. DACctl은 USB HID만 써요.",
+    from: "Its official app controls it with USB vendor requests, not USB HID, which is all DACctl speaks.",
+  },
+  "Writes codec registers": {
+    summary: "코덱 레지스터 직접 쓰기",
+    reason: "공식 앱이 I2C로 코덱 레지스터와 USB 칩 EEPROM에 값을 직접 써요. DACctl은 레지스터 명령을 보내지 않아요.",
+    from: "Its official app writes raw codec registers and USB-chip EEPROM over I2C. DACctl sends no register commands.",
+  },
   "Gaming EQ unsupported": {
     summary: "게이밍 EQ 미지원",
     reason: "게임·시네마 프리셋과 효과가 있는 게이밍 EQ라서 DACctl이 아직 다룰 수 없어요.",
@@ -120,6 +155,10 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
     pattern: /^The device reports (\d+) EQ bands, but dacctl expects (\d+) for the (.+), so it leaves the EQ alone\. Please report this\.$/,
     ko: (count, expected, model) =>
       `장치는 EQ 밴드가 ${count}개라고 알려 왔지만 dacctl은 ${model}에 ${expected}개를 예상해서 EQ를 건드리지 않아요. 이 내용을 보고해 주세요.`,
+  },
+  {
+    pattern: /^The device reports firmware version FF\.FF\.FF, which means it is waiting for a firmware update, so dacctl sends it nothing more\. Update or restore it with the official app first\.$/,
+    ko: () => "장치가 펌웨어 버전을 FF.FF.FF로 알려 왔어요. 펌웨어 업데이트를 기다리는 상태라서 dacctl은 더 아무것도 보내지 않아요. 먼저 공식 앱으로 업데이트하거나 복구해 주세요.",
   },
 ];
 

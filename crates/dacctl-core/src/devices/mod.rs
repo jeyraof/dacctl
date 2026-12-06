@@ -4,4 +4,5 @@
 pub mod fiio;
 pub mod ibasso;
 pub mod nicehck;
+pub mod shanling;
 pub mod walkplay;

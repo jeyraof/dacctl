@@ -1,13 +1,14 @@
-use crate::devices::{fiio, ibasso, nicehck};
+use crate::devices::{fiio, ibasso, nicehck, shanling};
 use crate::model::{DeviceModel, UnsupportedModel};
 use crate::transport::{HidDeviceInfo, HidFilter, HidId};
 
 /// Every brand's model list, in the order the web app shows the brands. Each brand keeps its own list
 /// in `devices/<brand>/mod.rs`, so adding a model does not touch this file; adding a brand does.
-static BRANDS: &[&[&DeviceModel]] = &[ibasso::MODELS, nicehck::MODELS, fiio::MODELS];
+static BRANDS: &[&[&DeviceModel]] = &[ibasso::MODELS, nicehck::MODELS, fiio::MODELS, shanling::MODELS];
 
 /// Every brand's list of models it does not support, in the same brand order. Also kept per brand.
-static UNSUPPORTED: &[&[&UnsupportedModel]] = &[ibasso::UNSUPPORTED, nicehck::UNSUPPORTED, fiio::UNSUPPORTED];
+static UNSUPPORTED: &[&[&UnsupportedModel]] =
+    &[ibasso::UNSUPPORTED, nicehck::UNSUPPORTED, fiio::UNSUPPORTED, shanling::UNSUPPORTED];
 
 /// Devices that no driver may open, whatever they are called: firmware bootloaders and repair modes that
 /// official apps also ask the browser for.
@@ -306,6 +307,9 @@ mod tests {
             [
                 HidFilter::vendor(0x0661),
                 HidFilter::product(0x0A12, 0x4007),
+                // SHANLING models are found by the PIDs their official app opens, not by XMOS's vendor id.
+                HidFilter::product(0x20B1, 0x3039),
+                HidFilter::product(0x20B1, 0x303A),
                 HidFilter::vendor(0x2972),
                 HidFilter::vendor(0x2FC6),
                 HidFilter::vendor(0x3302)
