@@ -42,6 +42,8 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   mic_gain: "마이크 게인",
   eq_enabled: "EQ",
   eq_preset: "EQ 프리셋",
+  upsampling: "업샘플링",
+  led: "LED 표시등",
 };
 
 /** Settings whose choices are names, shown as the core labels them in every language. */
@@ -112,6 +114,11 @@ const UNSUPPORTED_KO: Readonly<Record<string, { summary: string; reason: string;
     reason: "게임·시네마 프리셋과 효과가 있는 게이밍 EQ라서 DACctl이 아직 다룰 수 없어요.",
     from: "A gaming EQ with game and cinema presets and effects that DACctl can't represent yet.",
   },
+  "Picture tool only": {
+    summary: "사진 변환 도구 전용",
+    reason: "공식 웹앱은 장치 화면에 넣을 사진을 파일로 바꿔 줄 뿐이에요. 장치에는 아무것도 보내지 않아요.",
+    from: "Its official web app only converts pictures for its screen into files. It sends nothing to the device.",
+  },
 };
 
 /** The core's warnings (`Update.warning`), matched by their English wording, with the Korean to fill. */
@@ -120,6 +127,21 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
     pattern: /^The device reports (\d+) EQ bands, but dacctl expects (\d+) for the (.+), so it leaves the EQ alone\. Please report this\.$/,
     ko: (count, expected, model) =>
       `장치는 EQ 밴드가 ${count}개라고 알려 왔지만 dacctl은 ${model}에 ${expected}개를 예상해서 EQ를 건드리지 않아요. 이 내용을 보고해 주세요.`,
+  },
+  {
+    pattern: /^Excessive volume may cause hearing loss\. Please protect your ears\.$/,
+    ko: () => "볼륨이 너무 크면 청력이 손상될 수 있어요. 귀를 보호해 주세요.",
+  },
+  {
+    pattern:
+      /^The device reports (\d+) EQ modes \((\d+) built-in\), but dacctl expects (\d+) \((\d+) built-in\) for the (.+), so it leaves the EQ alone\. Please report this\.$/,
+    ko: (total, builtIn, expected, expectedBuiltIn, model) =>
+      `장치는 EQ 모드가 ${total}개(내장 ${builtIn}개)라고 알려 왔지만 dacctl은 ${model}에 ${expected}개(내장 ${expectedBuiltIn}개)를 예상해서 EQ를 건드리지 않아요. 이 내용을 보고해 주세요.`,
+  },
+  {
+    pattern: /^The (.+)'s (.+) uses filters or more bands than dacctl can edit, so dacctl leaves its EQ alone\. Please report this\.$/,
+    ko: (model, preset) =>
+      `${model}의 ${preset}에 dacctl이 편집할 수 없는 필터나 밴드가 있어서 그 EQ를 건드리지 않아요. 이 내용을 보고해 주세요.`,
   },
 ];
 

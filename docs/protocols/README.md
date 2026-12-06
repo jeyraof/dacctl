@@ -99,12 +99,27 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | BT11, Air Link | USB 블루투스 송신기. 공식 웹앱은 블루투스 설정(코덱, 페어링, 이름, LED)만 바꾸고 EQ 화면이 없습니다. 그 설정은 dacctl이 보내지 않는 블루투스 명령(`0x40`–`0x51`)으로 씁니다 | 같음 |
 | FG3, JD1 GAMING, GAME ENGINE, GAME ENGINE MINI, SNOWSKY MAGE, KG13, QX11 (게임 모드, PID `0x4014`) | 게이밍 화면: 게임·시네마 프리셋 번호가 1바이트를 넘어(257–260 등) dacctl의 프리셋 표현에 맞지 않고, 장치가 먼저 보내는 상태 보고, 마이크·잔향·7.1 같은 모델별 기능이 많습니다. 따로 조사하고 코어를 바꿔야 합니다 | 같음 |
 
+### Fosi Audio
+
+프로토콜: [Fosi Audio XMOS HID](fosi/hid.md). 코어: `crates/dacctl-core/src/devices/fosi/`.
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| DS3 | USB HID | [fosi/ds3.md](fosi/ds3.md) | L2 구현 (공식 웹앱 기준: 볼륨, 게인, 디지털 필터, 업샘플링, LED, EQ 켬/끔, 모드, 8밴드 PEQ Custom1–3, 전체 게인. 응답은 기능 리포트) | Unverified |
+
+지원하지 않는 모델:
+
+| 모델 | 이유 | 출처 |
+| --- | --- | --- |
+| MD3 (뒷면 화면이 있는 휴대용 DAC) | 공식 웹앱의 MD3 화면은 장치 화면에 넣을 사진을 자르고 변환해 파일로 내보내는 도구일 뿐, 장치에 아무것도 보내지 않고 오디오 설정이 없습니다. USB ID와 product string도 공식 웹앱에 없습니다 | 공식 웹앱 정적 분석 (번들 `index-BFhAKBy3.js`의 `Md3View`와 문구 묶음, 2026-12-07) |
+
 ## 공통 프로토콜 문서
 
 - [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite, DC07 Pro, DC07 Ultra, DC-Nunchaku가 쓰는 8바이트 HID 프로토콜
 - [iBasso HID64](ibasso/hid64.md): DC04 Ultra, Macchiato, D18이 쓰는 리포트 `0x4B` 프로토콜 (63바이트, 명령 `0x3F`가 HID8 그룹 명령을 실어 나름)
 - [WalkPlay HID](walkplay/hid.md): NiceHCK Octave 등 여러 브랜드의 DSP 동글이 쓰는 리포트 `0x4B` 프로토콜
 - [FiiO HID](fiio/hid.md): FiiO BTR25 등 FiiO·JadeAudio·SNOWSKY 장비가 쓰는 프로토콜 (`AA 0A` / `BB 0B` 프레임, CRC-8, 리포트 `0x07` 등). 장치는 product string으로 식별
+- [Fosi Audio XMOS HID](fosi/hid.md): Fosi Audio DS3 (그리고 같은 프레임을 쓰는 ZH3, ZH1, C1, C3)의 프로토콜 (`77 <명령>` 63바이트 출력 리포트 `0x01`, 응답은 기능 리포트 `0x01`)
 
 ## 작성 규칙
 

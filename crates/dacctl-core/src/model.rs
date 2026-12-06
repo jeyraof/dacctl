@@ -50,10 +50,15 @@ pub enum SettingId {
     EqEnabled,
     /// The device's selected EQ preset, for devices that keep presets in numbered slots.
     EqPreset,
+    /// `1` resamples PCM input to the device's highest rate before the DAC (Fosi Audio DS3: 352.8 or
+    /// 384 kHz).
+    Upsampling,
+    /// `1` turns the device's indicator light (LED) on.
+    Led,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 24] = [
+    pub const ALL: [SettingId; 26] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -78,6 +83,8 @@ impl SettingId {
         SettingId::MicGain,
         SettingId::EqEnabled,
         SettingId::EqPreset,
+        SettingId::Upsampling,
+        SettingId::Led,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -107,6 +114,8 @@ impl SettingId {
             SettingId::MicGain => "mic_gain",
             SettingId::EqEnabled => "eq_enabled",
             SettingId::EqPreset => "eq_preset",
+            SettingId::Upsampling => "upsampling",
+            SettingId::Led => "led",
         }
     }
 

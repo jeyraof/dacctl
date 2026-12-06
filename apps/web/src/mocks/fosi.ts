@@ -1,0 +1,259 @@
+import type { HidLink, InputListener } from "../link.ts";
+import type { Simulators } from "./index.ts";
+
+/** Fosi Audio simulators, by model id. */
+export const SIMULATORS: Simulators = {
+  "fosi.ds3": { create: () => new MockFosiLink() },
+};
+
+const REPORT_ID = 0x01;
+const SYNC = 0x77;
+const FRAME_LEN = 63;
+
+/** The official app's 32-band reset frequencies (firmware 1.4.15 and later). */
+const RESET_32 = [
+  20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300,
+  8000, 10000, 12500, 16000, 20000, 20000,
+];
+
+/** Band frequencies of the built-in modes here (invented: the real modes' bands are not known). */
+const BUILT_IN_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000];
+
+/** Gains of the seven built-in modes here, in dB (invented). */
+const BUILT_IN_GAINS = [
+  [4, 3, 1, 0, -1, 0, 2, 3],
+  [-1, 1, 3, 4, 3, 1, -1, -2],
+  [5, 3, 0, -2, -1, 1, 3, 4],
+  [3, 2, 1, 0, 0, 1, 2, 3],
+  [4, 5, 2, 0, -1, 1, 2, 1],
+  [6, 5, 2, 0, 1, 3, 2, 0],
+  [-3, -2, 0, 2, 4, 5, 3, 1],
+];
+
+/** One band as the device stores it: filter type code, frequency, Q, bandwidth and gain (float32 each). */
+interface Band {
+  type: number;
+  freq: number;
+  q: number;
+  bandwidth: number;
+  gain: number;
+}
+
+/**
+ * Custom1's first eight bands as a real DS3 reported them (devicePEQ community capture, 2026-05-03); its
+ * other bands are all zero, as bands 8 and 9 of that capture were.
+ */
+const CAPTURE_CUSTOM1: Band[] = [
+  { type: 2, freq: 20, q: 1, bandwidth: 0, gain: 9.7 },
+  { type: 2, freq: 88, q: 1, bandwidth: 0, gain: -4 },
+  { type: 2, freq: 300, q: 1.9, bandwidth: 0, gain: 6.6 },
+  { type: 2, freq: 390, q: 2, bandwidth: 0, gain: -5.2 },
+  { type: 2, freq: 580, q: 2, bandwidth: 0, gain: 6 },
+  { type: 2, freq: 980, q: 2, bandwidth: 0, gain: -8.7 },
+  { type: 2, freq: 1700, q: 1.6, bandwidth: 0, gain: 4.8 },
+  { type: 2, freq: 3500, q: 2, bandwidth: 0, gain: 8.6 },
+];
+
+const OFF: Band = { type: 0, freq: 0, q: 0, bandwidth: 0, gain: 0 };
+
+/** How a simulated DS3 behaves. Every option has a default (see `MockFosiLink`). */
+export interface FosiSimOptions {
+  /** Firmware version bytes as the device sends them (two decimal digits per byte). Default 1.5.8. */
+  firmware?: [number, number, number];
+  /** USB audio mode: 0 UAC 2.0 (default), 1 UAC 1.0. */
+  uacMode?: number;
+  /** Returns feature reports with the report id first, as Chrome does (default), or without it. */
+  prefixed?: boolean;
+  /**
+   * Feature reads that return an empty frame (`00 00`) after each frame before the reply, as a device that
+   * has not answered yet might (the official app ignores empty frames). Default 0.
+   */
+  emptyReads?: number;
+}
+
+/**
+ * Simulated Fosi Audio DS3, for UI work without hardware and for tests.
+ *
+ * It takes 63-byte output reports `[0x77, command, payload…]` on report 1 and answers every frame in
+ * feature report 1 as docs/protocols/fosi/hid.md describes the official app's parser, with the report id
+ * first as WebHID returns it. It answers only the commands dacctl may send and throws on others. Its state
+ * is invented (firmware 1.5.8, UAC 2.0, EQ on with Custom1, volume 30, high gain), except for Custom1's
+ * first eight bands, which a real DS3 reported in a devicePEQ capture. Custom2 and Custom3 hold the official
+ * app's 32-band reset. It is not a reference for any real device's behaviour.
+ */
+export class MockFosiLink implements HidLink {
+  /** Every output report sent, in order. */
+  readonly sent: Uint8Array[] = [];
+  /** Every feature report read. */
+  featureReads = 0;
+  firmware: [number, number, number];
+  uacMode: number;
+  eqOn = 1;
+  mode = 7;
+  /** Gain of each EQ mode in whole dB (invented). */
+  gains = [0, -2, -3, -1, -2, -3, -2, -6, 0, 0];
+  bands: Band[][];
+  volume = 30;
+  gain = 1;
+  filter = 0;
+  upsample = 0;
+  led = 1;
+  /** Modes saved with `SET_AND_SAVE_EQ_MODE`, in order. */
+  readonly saved: number[] = [];
+  private feature: number[] = [];
+  private emptyLeft = 0;
+  private readonly options: Required<FosiSimOptions>;
+  private listeners = new Set<InputListener>();
+
+  constructor(options: FosiSimOptions = {}) {
+    this.options = { firmware: [0x01, 0x05, 0x08], uacMode: 0, prefixed: true, emptyReads: 0, ...options };
+    this.firmware = this.options.firmware;
+    this.uacMode = this.options.uacMode;
+    const builtIn = BUILT_IN_GAINS.map((gains) => [
+      ...gains.map((gain, i) => ({ type: 2, freq: BUILT_IN_FREQS[i], q: 0.71, bandwidth: 1, gain })),
+      ...Array<Band>(24).fill(OFF),
+    ]);
+    const reset = RESET_32.map((freq) => ({ type: 2, freq, q: 0.71, bandwidth: 1, gain: 0 }));
+    this.bands = [...builtIn, [...CAPTURE_CUSTOM1, ...Array<Band>(24).fill(OFF)], reset, reset.map((b) => ({ ...b }))];
+  }
+
+  async sendReport(reportId: number, data: Uint8Array<ArrayBuffer>): Promise<void> {
+    if (reportId !== REPORT_ID) throw new Error("the DS3 takes report 1 only");
+    if (data.length !== FRAME_LEN || data[0] !== SYNC) throw new Error("the DS3 takes 63-byte frames starting with 0x77");
+    this.sent.push(data.slice());
+    this.feature = this.handle(Array.from(data));
+    this.emptyLeft = this.options.emptyReads;
+  }
+
+  async receiveFeatureReport(reportId: number): Promise<Uint8Array> {
+    if (reportId !== REPORT_ID) throw new Error("the DS3 has feature report 1 only");
+    this.featureReads++;
+    const empty = this.emptyLeft > 0;
+    if (empty) this.emptyLeft--;
+    const frame = Array<number>(FRAME_LEN).fill(0);
+    if (!empty) frame.splice(0, this.feature.length, ...this.feature);
+    return Uint8Array.from(this.options.prefixed ? [REPORT_ID, ...frame] : frame);
+  }
+
+  onInput(listener: InputListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  outputReportLength(reportId: number): number | null {
+    return reportId === REPORT_ID ? FRAME_LEN : null;
+  }
+
+  async close(): Promise<void> {
+    this.listeners.clear();
+  }
+
+  /** Turns the volume on the device, which reports it in an input report as the official app parses them. */
+  turnVolume(volume: number): void {
+    this.volume = volume;
+    const report = Array<number>(FRAME_LEN).fill(0);
+    report.splice(0, 3, SYNC, 0x94, volume);
+    for (const listener of this.listeners) listener(REPORT_ID, Uint8Array.from(report));
+  }
+
+  /** The feature report after a frame: `[0x77, command, …]`. */
+  private handle(frame: number[]): number[] {
+    const [, c, ...p] = frame;
+    const reply = (...bytes: number[]) => [SYNC, c, ...bytes];
+    switch (c) {
+      case 0xa6:
+        return reply(...this.firmware);
+      case 0x91:
+        return reply(10, 7);
+      case 0x9e:
+        return reply(this.eqOn, this.mode);
+      case 0x9d:
+        this.eqOn = p[0];
+        return reply(0, this.eqOn, this.mode);
+      case 0x8b:
+        return this.modeInfo(c, p[0] === 0xff ? this.mode : p[0]);
+      case 0x8a:
+        this.mode = p[0];
+        return reply(p[0]);
+      case 0x92:
+        this.saved.push(p[0]);
+        return reply(0);
+      case 0x8c:
+        this.gains[p[0]] = int32(p.slice(1, 5));
+        return this.modeInfo(c, p[0]);
+      case 0x8e:
+        return reply(p[0], p[1], ...bandBytes(this.bands[p[0]][p[1]] ?? OFF));
+      case 0x8d: {
+        const view = new DataView(Uint8Array.from(p.slice(3, 19)).buffer);
+        const f = (at: number) => view.getFloat32(at, true);
+        this.bands[p[0]][p[1]] = { type: p[2], freq: f(0), q: f(4), bandwidth: f(8), gain: f(12) };
+        return reply(...p.slice(0, 19));
+      }
+      case 0x9c:
+        return reply(this.uacMode, ...ascii(this.uacMode === 0 ? "UAC2.0" : "UAC1.0", 8));
+      case 0x97:
+        return reply(p[0], this.led);
+      case 0x96:
+        this.led = p[1];
+        return reply(0);
+      case 0x98:
+        // LED 0, colour #FF4D00, steady (invented).
+        return reply(p[0], 0xff, 0x4d, 0x00, 1);
+      case 0x94:
+        return reply(this.volume);
+      case 0x93:
+        this.volume = p[0];
+        return reply(this.volume);
+      case 0x9f:
+        // 48 kHz PCM (invented).
+        return reply(0x80, 0xbb, 0x00, 0x00, 0);
+      case 0xa1:
+        return reply(this.gain);
+      case 0xa0:
+        this.gain = p[0];
+        return reply(this.gain);
+      case 0xa5:
+        return reply(0);
+      case 0xa3:
+        return reply(this.filter);
+      case 0xa2:
+        this.filter = p[0];
+        return reply(this.filter);
+      case 0x81:
+        return reply(this.upsample);
+      case 0x80:
+        this.upsample = p[0];
+        return reply(this.upsample);
+      default:
+        throw new Error(`command 0x${c.toString(16)} is not one dacctl may send to a DS3`);
+    }
+  }
+
+  /** `[0x77, command, mode, gain (int32 LE), name (16 bytes)]`. The built-in names are invented. */
+  private modeInfo(command: number, mode: number): number[] {
+    const name = mode >= 7 ? `Custom${mode - 6}` : `Preset ${mode + 1}`;
+    return [SYNC, command, mode, ...le32(this.gains[mode] ?? 0), ...ascii(name, 16)];
+  }
+}
+
+function bandBytes({ type, freq, q, bandwidth, gain }: Band): number[] {
+  const view = new DataView(new ArrayBuffer(16));
+  [freq, q, bandwidth, gain].forEach((v, i) => view.setFloat32(i * 4, v, true));
+  return [type, ...new Uint8Array(view.buffer)];
+}
+
+function le32(value: number): number[] {
+  const view = new DataView(new ArrayBuffer(4));
+  view.setInt32(0, value, true);
+  return [...new Uint8Array(view.buffer)];
+}
+
+function int32(bytes: number[]): number {
+  return new DataView(Uint8Array.from(bytes).buffer).getInt32(0, true);
+}
+
+function ascii(text: string, length: number): number[] {
+  const out = Array<number>(length).fill(0);
+  [...text].forEach((ch, i) => i < length && (out[i] = ch.charCodeAt(0)));
+  return out;
+}
