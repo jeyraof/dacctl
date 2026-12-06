@@ -3,5 +3,6 @@
 
 pub mod fiio;
 pub mod ibasso;
+pub mod moondrop;
 pub mod nicehck;
 pub mod walkplay;

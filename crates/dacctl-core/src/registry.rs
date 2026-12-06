@@ -1,13 +1,14 @@
-use crate::devices::{fiio, ibasso, nicehck};
+use crate::devices::{fiio, ibasso, moondrop, nicehck};
 use crate::model::{DeviceModel, UnsupportedModel};
 use crate::transport::{HidDeviceInfo, HidFilter, HidId};
 
 /// Every brand's model list, in the order the web app shows the brands. Each brand keeps its own list
 /// in `devices/<brand>/mod.rs`, so adding a model does not touch this file; adding a brand does.
-static BRANDS: &[&[&DeviceModel]] = &[ibasso::MODELS, nicehck::MODELS, fiio::MODELS];
+static BRANDS: &[&[&DeviceModel]] = &[ibasso::MODELS, nicehck::MODELS, fiio::MODELS, moondrop::MODELS];
 
 /// Every brand's list of models it does not support, in the same brand order. Also kept per brand.
-static UNSUPPORTED: &[&[&UnsupportedModel]] = &[ibasso::UNSUPPORTED, nicehck::UNSUPPORTED, fiio::UNSUPPORTED];
+static UNSUPPORTED: &[&[&UnsupportedModel]] =
+    &[ibasso::UNSUPPORTED, nicehck::UNSUPPORTED, fiio::UNSUPPORTED, moondrop::UNSUPPORTED];
 
 /// Devices that no driver may open, whatever they are called: firmware bootloaders and repair modes that
 /// official apps also ask the browser for.
@@ -95,6 +96,7 @@ mod tests {
         assert_eq!(identify(&info(0x2FC6, 0xF0B5, "")).unwrap().id, "ibasso.dc-elite");
         assert_eq!(identify(&info(0x3302, 0x39C3, "")).unwrap().id, "nicehck.octave");
         assert_eq!(identify(&info(0x2972, 0x0095, "")).unwrap().id, "fiio.btr25");
+        assert_eq!(identify(&info(0x35D8, 0x011D, "")).unwrap().id, "moondrop.dawn-pro-2");
     }
 
     /// Also: no two models claim the same USB ids.
@@ -293,7 +295,7 @@ mod tests {
                 assert!(covered, "{}", model.id);
             }
         }
-        for vendor_id in [0x0661, 0x2972, 0x2FC6, 0x3302] {
+        for vendor_id in [0x0661, 0x2972, 0x2FC6, 0x3302, 0x35D8] {
             assert!(filters.contains(&HidFilter::vendor(vendor_id)));
         }
     }
@@ -308,7 +310,8 @@ mod tests {
                 HidFilter::product(0x0A12, 0x4007),
                 HidFilter::vendor(0x2972),
                 HidFilter::vendor(0x2FC6),
-                HidFilter::vendor(0x3302)
+                HidFilter::vendor(0x3302),
+                HidFilter::vendor(0x35D8)
             ]
         );
     }
