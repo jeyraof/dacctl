@@ -22,6 +22,9 @@
   --ok: light-dark(#15803d, #4ade80);
   --warn: light-dark(#b45309, #fbbf24);
   --error: light-dark(#b91c1c, #f87171);
+  /* The plate behind product photos on the start screen, lighter in the middle: black devices show in the dark. */
+  --plate: light-dark(#f2f4f6, #2b3038);
+  --plate-hi: light-dark(#fbfcfd, #474e5a);
   --radius: 10px;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 15px;
@@ -45,6 +48,16 @@
 /* Author display rules must not override the hidden attribute. */
 [hidden] {
   display: none !important;
+}
+
+/* Read out but not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 body {
@@ -861,7 +874,8 @@ button.primary[aria-disabled="true"] {
   overflow-wrap: anywhere;
 }
 
-.device-card-tag {
+/* "Unverified" in a pill: in the rail's device card and on the start screen's tiles. */
+:is(.device-card-tag, .start-tag) {
   flex: none;
   padding: 0 7px;
   border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
@@ -926,21 +940,860 @@ button.primary[aria-disabled="true"] {
   color: var(--muted);
 }
 
-.intro {
-  max-width: 720px;
+/*
+ * The start screen (start.ts), shown while no device is open: a hero with a still copy of an EQ page, the
+ * kinds of settings, then the models (Verified as photo cards, Unverified as tiles) with their filters. Its
+ * layout follows its own width, which the sidebar changes as much as the window does.
+ */
+.start {
+  container: start / inline-size;
+  display: grid;
+  gap: 32px;
+  width: 100%;
+  max-width: 1120px;
 }
 
-.intro h1 {
-  margin: 0 0 8px;
-  font-size: 20px;
+.start :is(h1, h2, h3, h4, p) {
+  margin: 0;
 }
 
-.intro p {
-  margin: 0 0 10px;
+/* Icons (icons.ts) are stroked in the text colour; the simulator's ▸ is filled. */
+:is(.start-actions, .start-facts, .start-search, .start-card-actions) svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.intro p:last-child {
-  margin-bottom: 0;
+.start svg:has(> .play) {
+  flex: none;
+  fill: currentColor;
+  stroke: none;
+}
+
+/* A link that looks like a button: the simulators. */
+.start-button {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.start-button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Small capitals with a rule to the edge, like the sidebar's section labels but in the muted colour. */
+.start-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.start-label::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.start-label .verified-mark {
+  width: 14px;
+  height: 14px;
+}
+
+/* "Verified · 4": the count after a dot that is not read out. */
+.start-label .start-count::before {
+  content: "· " / "";
+}
+
+.start-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  align-items: center;
+  gap: 36px;
+  padding-top: 4px;
+}
+
+.start-hero-text {
+  display: grid;
+  gap: 16px;
+}
+
+.start-eyebrow {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.start-hero h1 {
+  font-size: 34px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.start-lead {
+  font-size: 16px;
+  color: var(--muted);
+}
+
+.start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.start-actions > * {
+  gap: 8px;
+  padding: 10px 16px;
+  font-weight: 600;
+}
+
+.start-actions button {
+  display: inline-flex;
+  align-items: center;
+}
+
+.start-actions svg {
+  width: 16px;
+  height: 16px;
+}
+
+.start-actions svg:has(> .play) {
+  width: 14px;
+  height: 14px;
+}
+
+.start-facts {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+
+.start-facts li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.start-facts svg {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  stroke: var(--ok);
+  stroke-width: 2.4;
+}
+
+/*
+ * The still EQ page: eq.ts's classes, smaller. Inert (start.ts), so nothing in it reacts to the pointer.
+ * The label sits on its top edge.
+ */
+.start-preview {
+  position: relative;
+  margin: 0;
+}
+
+.start-preview-label {
+  position: absolute;
+  top: -11px;
+  left: 18px;
+  z-index: 1;
+  padding: 1px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.start .start-eq {
+  gap: 10px;
+  padding: 18px 18px 16px;
+  box-shadow:
+    0 12px 32px light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.4)),
+    0 2px 6px light-dark(rgb(0 0 0 / 0.04), rgb(0 0 0 / 0.2));
+  user-select: none;
+}
+
+.start-eq * {
+  cursor: default;
+}
+
+.start-eq .device-head {
+  margin: 0;
+}
+
+.start-eq-title {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.start-eq .device-head .muted {
+  font-size: 13px;
+}
+
+.start-eq .eq-preset {
+  min-width: 150px;
+}
+
+.start-eq .eq-curve {
+  display: block;
+  height: auto;
+}
+
+.start-eq .eq-curve .dot {
+  fill: var(--card);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+/* One column per band, however narrow (`--bands` from start.ts). */
+.start-eq .eq-sliders {
+  grid-template-columns: repeat(var(--bands), minmax(0, 1fr));
+}
+
+.start-eq .eq-column {
+  gap: 4px;
+  font-size: 12px;
+}
+
+.start-eq .eq-column .box {
+  width: 100%;
+  max-width: 46px;
+  padding: 1px 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  text-align: center;
+}
+
+.start-eq .eq-column.changed .box.value {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.start-eq .eq-column input.vertical {
+  height: 84px;
+}
+
+.start-eq .eq-preamp .setting-label {
+  white-space: nowrap;
+}
+
+.start-eq .eq-actions button {
+  padding: 5px 12px;
+  font-size: 14px;
+}
+
+.start-preview figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 10px 4px 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* The legend: a solid accent line for the edit, a dashed muted one for the device, as on the chart. */
+.start-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.start-key::before {
+  content: "";
+  width: 18px;
+  border-top: 2px solid var(--accent);
+}
+
+.start-key-device::before {
+  border-top: 2px dashed var(--muted);
+}
+
+/* The kinds of settings, each with a still miniature of its control. */
+.start-settings {
+  display: grid;
+  gap: 12px;
+}
+
+.start-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.start-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  font-size: 13px;
+}
+
+.start-chip-name {
+  font-weight: 600;
+}
+
+.start-mini-segmented {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.start-mini-segmented span {
+  padding: 0 8px;
+}
+
+.start-mini-segmented .on {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.start-mini-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.start-mini-select::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin: 0 2px 3px 0;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  rotate: 45deg;
+}
+
+/* A slider at `--at` (0..1): the track filled up to the thumb. */
+.start-mini-range {
+  --at: 0.5;
+  position: relative;
+  width: 70px;
+  height: 14px;
+}
+
+.start-mini-range::before {
+  content: "";
+  position: absolute;
+  inset: 4px 0;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--accent) calc(var(--at) * 100%), var(--track) calc(var(--at) * 100%));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--track-border) 40%, transparent);
+}
+
+.start-mini-range::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: calc(var(--at) * (100% - 14px));
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.start-mini-value {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.start-spark {
+  display: block;
+  width: 64px;
+  height: 22px;
+}
+
+.start-spark path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.start-spark line {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.start-mini-switch {
+  position: relative;
+  width: 30px;
+  height: 17px;
+  border-radius: 9px;
+  background: var(--accent);
+}
+
+.start-mini-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+}
+
+.start-note {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* The models, with the search box and brand chips that filter them. */
+.start-devices {
+  display: grid;
+  gap: 14px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+
+.start-devices-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.start-devices-head h2 {
+  font-size: 22px;
+}
+
+.start-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 260px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--muted);
+}
+
+.start-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.start-search svg {
+  width: 16px;
+  height: 16px;
+}
+
+.start-search input {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.start-brands {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.start-brands button {
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+.start-brands button:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.start-brands button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.start-brands .start-count {
+  margin-left: 5px;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
+.start-group {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.start-group-head {
+  display: grid;
+  gap: 4px;
+}
+
+.start-group-head p {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.start-inline-play {
+  width: 10px;
+  height: 10px;
+  vertical-align: 0;
+}
+
+/* The plate behind a photo. */
+:is(.start-plate, .start-thumb) {
+  display: grid;
+  place-items: center;
+  background: radial-gradient(closest-side, var(--plate-hi), var(--plate));
+}
+
+:is(.start-plate, .start-thumb) img {
+  object-fit: contain;
+}
+
+/* Verified models: large photo cards with what they control and two buttons. */
+.start-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.start-card {
+  display: grid;
+  grid-template-rows: auto auto auto 1fr auto;
+  gap: 2px;
+  padding: 10px 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.start-plate {
+  height: 200px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+}
+
+.start-plate img {
+  width: 170px;
+  height: 170px;
+}
+
+.start-card-brand {
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.start-card-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  font-size: 21px;
+  line-height: 1.2;
+}
+
+.start-card-name .verified-mark {
+  width: 0.8em;
+  height: 0.8em;
+}
+
+.start-card-does {
+  padding: 4px 6px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.start-card-does span {
+  display: inline-block;
+}
+
+.start-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 6px 0;
+}
+
+.start-card-actions > * {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.start-card-actions svg {
+  width: 15px;
+  height: 15px;
+}
+
+.start-card-actions svg:has(> .play) {
+  width: 11px;
+  height: 11px;
+}
+
+/*
+ * Unverified models: compact tiles. The tile is one button; the simulator's ▸ sits over its right end, so it
+ * is not inside the button.
+ */
+.start-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.start-tile {
+  position: relative;
+}
+
+.start-tile-main {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  padding: 7px 46px 7px 7px;
+  border-radius: 12px;
+  text-align: left;
+}
+
+.start-tile:hover .start-tile-main {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 4%, var(--card));
+}
+
+.start-thumb {
+  width: 56px;
+  height: 56px;
+  border-radius: 9px;
+}
+
+.start-thumb img {
+  width: 46px;
+  height: 46px;
+}
+
+.start-tile-text {
+  display: grid;
+  min-width: 0;
+}
+
+.start-tile-name {
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.start-tile-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.start-tile-meta .start-tag {
+  line-height: 17px;
+}
+
+.start-tile-sim {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--muted);
+  translate: 0 -50%;
+}
+
+.start-tile:hover .start-tile-sim,
+.start-tile-sim:focus-visible {
+  background: color-mix(in srgb, var(--accent) 14%, var(--card));
+  color: var(--accent);
+}
+
+.start-tile-sim svg {
+  width: 13px;
+  height: 13px;
+}
+
+.start-empty {
+  padding: 18px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.start-empty button {
+  margin-left: 6px;
+  padding: 3px 11px;
+  font-size: 14px;
+}
+
+.start-footnote {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* A button that reads as part of its sentence. */
+.start-inline-link {
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--text) 35%, transparent);
+  text-underline-offset: 2px;
+}
+
+.start-inline-link:hover {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+
+/* Room for one column of text beside the EQ page no more: one column, Verified cards two by two. */
+@container start (width < 860px) {
+  .start-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .start-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Phone width: the EQ page without its band columns, smaller cards, tiles two abreast. */
+@container start (width < 560px) {
+  .start-hero h1 {
+    font-size: 28px;
+  }
+
+  .start-lead {
+    font-size: 15px;
+  }
+
+  .start-eq :is(.eq-sliders, .eq-curve .axis) {
+    display: none;
+  }
+
+  .start-search {
+    width: 100%;
+  }
+
+  .start-cards {
+    gap: 10px;
+  }
+
+  .start-plate {
+    height: 130px;
+  }
+
+  .start-plate img {
+    width: 110px;
+    height: 110px;
+  }
+
+  .start-card-name {
+    font-size: 17px;
+  }
+
+  .start-card-does {
+    font-size: 12px;
+  }
+
+  .start-card-actions > * {
+    padding: 3px 8px;
+    font-size: 12px;
+  }
+
+  .start-tiles {
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 6px;
+  }
+
+  .start-tile-main {
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 9px;
+    padding: 6px 30px 6px 6px;
+  }
+
+  .start-thumb {
+    width: 44px;
+    height: 44px;
+  }
+
+  .start-thumb img {
+    width: 38px;
+    height: 38px;
+  }
+
+  .start-tile-name {
+    font-size: 14px;
+  }
+
+  .start-tile-sim {
+    top: 4px;
+    right: 4px;
+    width: 26px;
+    height: 26px;
+    translate: none;
+  }
+
+  .start-tile-sim svg {
+    width: 10px;
+    height: 10px;
+  }
 }
 
 .device {

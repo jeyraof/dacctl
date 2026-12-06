@@ -119,7 +119,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 - **JS API:** `models()`, `unsupportedModels()`, `hidFilters()`, `identify(vid, pid, name)`, `identifyUnsupported(vid, pid, name)`, `new Driver(modelId)`.
   설정은 `SettingId::key()` 문자열(`"gain"` 등)로 다룹니다. 타입은 생성된 `wasm/dacctl_wasm.d.ts`에 있습니다.
 - **화면 구성:** 왼쪽 사이드바 맨 위에 로고와 접기 버튼, 그 아래 지원 장비 목록(제조사 이름별, 제품 사진), 맨 아래에 "Connect device"와 테마 버튼이 있고,
-  오른쪽에 연결한 장치의 설정과 EQ, 본문 맨 아래에 Protocol log를 여닫는 줄이 있습니다. 장비 목록은 사이드바 안에서 따로 스크롤되므로 로고 줄과 아래 버튼은 늘 보입니다. 열린 장비는 목록 맨 위 "Connected" 묶음으로 올라가고 상태("Reading settings…",
+  오른쪽에 연결한 장치의 설정과 EQ(열린 장치가 없으면 시작 화면), 본문 맨 아래에 Protocol log를 여닫는 줄이 있습니다. 장비 목록은 사이드바 안에서 따로 스크롤되므로 로고 줄과 아래 버튼은 늘 보입니다. 열린 장비는 목록 맨 위 "Connected" 묶음으로 올라가고 상태("Reading settings…",
   "Connected", "Simulated")를 보여 주며, 나머지는 제조사별로 흐리게 보입니다.
   나머지 중 Verified 모델은 "Supported", Unverified 모델은 "Unverified" 묶음에 있습니다 (빈 묶음은 숨김).
   Verified 모델은 사이드바와 장치 헤더의 이름 오른쪽에 확인 표시가 있고, 마우스를 올리거나 키보드로 초점을 주면 "Verified" 풍선 도움말이 나옵니다.
@@ -135,6 +135,23 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   키보드, 터치, 화면 낭독기 사용자는 이 길을 씁니다. 마우스를 올리면 사이드바 오른쪽(좁은 화면에서는 줄 아래나 위)에 레일의 장비 카드와 같은 모양의 카드(제조사, 이름, 긴 이유)가 뜹니다.
   카드는 `popover`(manual)로 최상위 층에 떠서 스크롤되는 목록에 잘리지 않고, 포인터를 받지 않으며, 줄을 벗어나거나 Escape, 스크롤로 사라집니다. 같은 내용을 펼침으로 볼 수 있으므로 보조 기술에서는 숨기고(`aria-hidden`), 이미 펼친 줄에는 뜨지 않습니다.
   고른 장치를 코어가 식별하지 못하지만 product string이 이 목록의 모델이면(`identify_unsupported`), "not supported yet" 대신 그 이유를 알림에 보여 줍니다.
+- **시작 화면:** 열린 장치가 없을 때(`?demo` 없이 열 때, Disconnect 뒤, 장치가 빠졌을 때) 본문에 [`src/start.ts`](../apps/web/src/start.ts)의 시작 화면이 나옵니다. 위에서부터:
+  - 소개: 지원 제조사(모델 목록에서 뽑음), 제목, 모델 수(`models().length`)가 들어간 한 문단, "Connect device"(사이드바의 Connect와 같음)와 "Try the BTR25 simulator"(`?demo=btr25`),
+    체크 표시가 붙은 세 문장(먼저 읽고 바꾼 것만 씀, EQ는 "Apply to device"를 눌러야 씀, 모든 모델에 시뮬레이터가 있음).
+    오른쪽은 BTR25 EQ 패널을 본뜬 정지 화면입니다. `eq.ts`와 같은 클래스로 만들어 모양이 같고, `inert`라서 초점도 클릭도 받지 않습니다.
+    장치의 곡선은 점선, 아직 적용하지 않은 편집은 실선이고, 실제 패널처럼 코어의 `eqResponse`로 그립니다(전체 게인 −3 dB 포함). 보조 기술에는 요약 문장 하나(`role="img"`와 `aria-label`)로만 보입니다.
+  - "Settings you can change": 설정 종류마다 작은 정지 컨트롤 모양이 붙은 칩(장식이라 보조 기술에는 이름 목록만)과 "모델마다 다름" 한 줄.
+  - "Devices": Verified 모델은 큰 사진 카드(제조사, 이름과 확인 표시, 모델의 설정과 EQ로 만든 짧은 요약 `controlSummary()`(예: "10-band PEQ · Presets · Global gain"), "Connect"와 "Try simulator"),
+    Unverified 모델은 작은 타일(사진, 이름, 제조사, "Unverified" 꼬리표)입니다. 타일 전체가 연결 버튼이고, 오른쪽 끝의 ▸는 버튼 밖의 시뮬레이터 링크입니다.
+    Connect는 사이드바에서 그 모델을 누른 것과 같습니다(`openModel`: 허용한 장치가 있으면 바로 열고, 없으면 그 모델의 필터로 선택 창).
+    "Try simulator"는 `?demo=<줄임 이름 또는 모델 id>`로 갑니다. 시뮬레이터가 없는 모델은 이 링크를 숨기지만, 지금은 모든 모델에 있습니다(`test/start.test.ts`가 확인).
+  - 거르기: 제조사 칩("All brands"와 제조사별 모델 수, `aria-pressed`)과 "Find your model" 검색칸이 카드와 타일을 함께 거릅니다.
+    검색은 대소문자, 공백, 문장부호를 무시하고 입력한 낱말이 모두 제조사와 이름에 들어 있으면 맞습니다("btr 25", "fiio btr25", "dc-tonfa").
+    묶음 제목의 수("Verified · 4")는 보이는 모델 수이고, 빈 묶음은 숨깁니다. 하나도 맞지 않으면 "No model matches."와 "Reset filters"(검색칸으로 초점)가 나옵니다.
+    보이는 모델 수는 화면 낭독기용 상태 줄(`role="status"`)로 잠시 뒤 알립니다. 거르기 상태는 저장하지 않습니다.
+  - 맨 아래 각주: `unsupportedModels()`의 수와 "Unsupported" 버튼. 누르면 사이드바를 펴고(레일이면), Unsupported 묶음을 열어(접힘 상태와 같이 저장) 보이게 스크롤하고 그 제목 버튼에 초점을 옮깁니다(`DeviceList.revealSection`, `Shell.expandSidebar`).
+  - 배치는 시작 화면 자신의 너비를 따릅니다(container query, 사이드바를 접고 펴도 바뀜): 860px 미만이면 한 단에 Verified 카드 2×2, 560px 미만이면 EQ 정지 화면에서 밴드 열과 축 글자를 빼고 타일을 두 줄로 놓습니다.
+    사진은 가운데가 밝은 판(`--plate`, `--plate-hi`) 위에 놓여 어두운 테마에서도 검은 장비가 보이고, 늦게 읽습니다(`loading="lazy"`). 장치를 열거나 닫으면 본문을 맨 위로 스크롤합니다.
 - **접히는 묶음:** "Unverified"와 "Unsupported" 제목은 펼치고 접는 버튼(`aria-expanded`, 제목 왼쪽의 꺾쇠)입니다. 접으면 제목 아래에 제조사별 모델 수("iBasso 6 · FiiO 23")가 한 줄로 나오고, 그 줄을 눌러도 펼쳐집니다.
   모델 수는 지금 그 묶음에 있는 모델만 셉니다 (연결되어 "Connected"로 올라간 모델은 빠짐).
   상태는 localStorage `dacctl.unverifiedOpen`, `dacctl.unsupportedOpen`("1"/"0")에 저장하고, 처음에는 Unverified는 펼쳐져 있고 Unsupported는 접혀 있습니다.
@@ -166,15 +183,17 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   본문 맨 위 알림(`#notice`, `role="alert"`)에 이유와 시뮬레이터 안내를 보여 줍니다. 같은 알림이 이미 떠 있으면 알림이 화면에 다 보이게 스크롤한 뒤 잠깐 강조하고
   (`prefers-reduced-motion`이면 강조와 부드러운 스크롤 없음), 화면 낭독기가 다시 읽도록 문구 끝에 줄바꿈 없는 공백(U+00A0)을 번갈아 붙였다 뗍니다.
   Connect의 접근 가능한 이름과 레일의 풍선 도움말에도 이유가 붙습니다(예: "Connect device: not available in this browser").
-  처음 화면에서는 경고를 띄우지 않습니다. 소개 카드의 "Plug in your DAC…" 문단을 이유를 설명하는 한 문장으로 바꾸고, 시뮬레이터 링크는 "You can still try a simulated …"로 그대로 둡니다.
-  시뮬레이터(`?demo=`, 시뮬레이터 중 목록에서 다른 시뮬레이터로 바꾸기)는 그대로 됩니다.
+  처음 화면에서는 경고를 띄우지 않습니다. 시작 화면의 소개 문단을 이유를 설명하는 한 문장(`HID_BLOCKER_TEXT[…].intro`)으로 바꾸고,
+  소개와 Verified 카드의 Connect도 `aria-disabled="true"`로 흐리게 보이며(그 문장이 `aria-describedby`) 누르면 같은 알림을 띄웁니다.
+  Unverified 타일은 사이드바 목록처럼 그대로 보이고, 누르면 알림을 띄웁니다.
+  시뮬레이터(`?demo=`, 시작 화면의 "Try simulator", 시뮬레이터 중 목록에서 다른 시뮬레이터로 바꾸기)는 그대로 됩니다.
   WebHID가 있는 브라우저에서 `requestDevice`나 `getDevices`가 `SecurityError`로 거부되면(위 검사가 놓친 권한 정책) 오류 문구 대신 `blocked` 안내를 보여 줍니다.
   그 밖의 오류는 전처럼 "Could not open the device picker: …"입니다.
 - **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 예전 줄임 이름
   `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`도 됩니다. 시뮬레이터 중에 사이드바에서 다른 모델을 누르면 그 모델의 시뮬레이터로 바뀝니다.
   시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`)가 모델 id별로 등록하고
   (iBasso의 리포트 `0x4B` 모델은 `ibasso-hid64.ts`에 두고 `ibasso.ts`가 합침),
-  여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`). `index.ts`는 모으기만 합니다. 첫 화면의 시뮬레이터 링크에는 Verified 모델만 나옵니다.
+  여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`). `index.ts`는 모으기만 합니다. 시작 화면은 모든 모델에 시뮬레이터 링크를 둡니다.
   시뮬레이터는 프로토콜 문서에 적힌 응답(실기기에서 잡은 응답 바이트 포함)대로만 답하므로, 실기기 동작의 근거가 되지 않습니다.
 - **EQ 편집기:** 응답 곡선, 세로 슬라이더(게인과 Q, Q는 로그 눈금) 또는 표 보기, 전체 게인(Global Gain).
   편집은 "Apply to device"를 누를 때만 장치에 씁니다 (EQ 적용은 장치 플래시에 저장되기 때문).

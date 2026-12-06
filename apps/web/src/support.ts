@@ -55,7 +55,7 @@ export function hidBlocker(env: HidEnvironment): HidBlocker | null {
 export interface HidBlockerText {
   /** Shown in the notice each time the user tries to connect. Ends with a pointer to the simulators. */
   readonly notice: string;
-  /** One calm sentence in the intro card, in place of the "plug in your DAC" paragraph. */
+  /** One calm sentence on the start screen (start.ts), in place of its lead paragraph. */
   readonly intro: string;
   /** Connect's accessible name, and its tooltip in the collapsed sidebar. Starts with "Connect device". */
   readonly tip: string;

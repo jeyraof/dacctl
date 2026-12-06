@@ -25,6 +25,11 @@ export interface DeviceList {
   setActive(modelId: string | null, label?: string): void;
   /** The open device's firmware version, once read (`null`: unknown). Another device clears it. */
   setFirmware(version: string | null): void;
+  /**
+   * Opens a collapsible section (remembered, as its button would), scrolls it into view and moves focus
+   * to its title. Used by the start screen's pointer to "Unsupported".
+   */
+  revealSection(section: ListSection): void;
 }
 
 export interface DeviceListOptions {
@@ -61,8 +66,8 @@ const QUESTION = [
   "M12 16.9h.01",
 ];
 
-/** The seal with its check, without a tooltip or a name. */
-function seal(): HTMLElement {
+/** The seal with its check, without a tooltip or a name: for places that say "Verified" in words too. */
+export function seal(): HTMLElement {
   return el(
     "span",
     { className: "verified-mark" },
@@ -147,6 +152,11 @@ interface Section {
   show(open: Row | undefined): void;
 }
 
+interface CollapsibleSection extends Section {
+  /** Opens the section, scrolls it into view and focuses its title button. */
+  reveal(): void;
+}
+
 /** A titled section of the device list, grouped by vendor. */
 function vendorSection(title: string, rows: readonly Row[]): Section {
   const { groups, show } = vendorGroups(rows);
@@ -170,7 +180,7 @@ function collapsibleSection(
   title: string,
   rows: readonly Row[],
   ...extras: HTMLElement[]
-): Section {
+): CollapsibleSection {
   const { groups, show } = vendorGroups(rows);
   const bodyId = `device-section-${section}`;
   const summaryId = `${bodyId}-summary`;
@@ -217,6 +227,12 @@ function collapsibleSection(
           ` ${n}`,
         ]),
       );
+    },
+    reveal: () => {
+      if (!open) setOpen(true);
+      toggle.focus({ preventScroll: true });
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      root.scrollIntoView({ block: "start", behavior: reduced ? "instant" : "smooth" });
     },
   };
 }
@@ -510,16 +526,20 @@ export function createDeviceList({ models, unsupported, onPick, reportUrl }: Dev
     el("h2", { className: "nav-title" }, "Connected"),
     el("section", { className: "vendor" }, connectedVendor, connectedList),
   );
-  const sections = [
-    vendorSection("Supported", items.filter((i) => i.model.verified)),
-    collapsibleSection(
+  const collapsible: Record<ListSection, CollapsibleSection> = {
+    unverified: collapsibleSection(
       "unverified",
       "Unverified",
       items.filter((i) => !i.model.verified),
       help.button,
       help.popover,
     ),
-    collapsibleSection("unsupported", "Unsupported", unsupportedRows),
+    unsupported: collapsibleSection("unsupported", "Unsupported", unsupportedRows),
+  };
+  const sections = [
+    vendorSection("Supported", items.filter((i) => i.model.verified)),
+    collapsible.unverified,
+    collapsible.unsupported,
   ];
   const root = el("div", { className: "device-list" }, connected, ...sections.map((s) => s.root), reasonHover.element);
 
@@ -582,5 +602,7 @@ export function createDeviceList({ models, unsupported, onPick, reportUrl }: Dev
     showCard();
   };
 
-  return { root, reread, disconnect, setActive, setFirmware };
+  const revealSection = (section: ListSection) => collapsible[section].reveal();
+
+  return { root, reread, disconnect, setActive, setFirmware, revealSection };
 }

@@ -1,4 +1,4 @@
-import { icon, setTip } from "./icons.ts";
+import { icon, PLUG, setTip } from "./icons.ts";
 import {
   loadSidebarCollapsed,
   loadTheme,
@@ -12,8 +12,6 @@ import {
 const PANEL = ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z", "M9 3v18"];
 const CHEVRON_LEFT = "m16 9-3 3 3 3";
 const CHEVRON_RIGHT = "m14 9 3 3-3 3";
-/** A two-pin plug on its cable. */
-const PLUG = ["M9 2v5", "M15 2v5", "M6 7h12v4a6 6 0 0 1-12 0Z", "M12 17v5"];
 const SUN = [
   "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8Z",
   "M12 2v2",
@@ -33,12 +31,17 @@ function byId<T extends HTMLElement>(id: string): T {
   return node as T;
 }
 
+export interface Shell {
+  /** Opens the sidebar if it is collapsed to a rail, as its button would (and remembered the same way). */
+  expandSidebar(): void;
+}
+
 /**
  * The app shell's own buttons: collapsing the sidebar to a rail and switching between the light and dark
  * theme. Both choices are remembered (prefs.ts) and live as attributes on `<html>`, `data-sidebar` and
  * `data-theme`, which style.css follows. Needs no wasm, so it runs before the core loads.
  */
-export function setupShell(): void {
+export function setupShell(): Shell {
   const root = document.documentElement;
   const toggle = byId<HTMLButtonElement>("sidebar-toggle");
   const connect = byId<HTMLButtonElement>("connect");
@@ -57,11 +60,12 @@ export function setupShell(): void {
     setTip(toggle, collapsed ? "Expand sidebar" : "Collapse sidebar");
   };
   showSidebar();
-  toggle.addEventListener("click", () => {
-    collapsed = !collapsed;
+  const setCollapsed = (value: boolean) => {
+    collapsed = value;
     saveSidebarCollapsed(localStorage, collapsed);
     showSidebar();
-  });
+  };
+  toggle.addEventListener("click", () => setCollapsed(!collapsed));
 
   // With nothing picked, the theme follows the system's, as the page did before it had a theme button.
   const systemDark = matchMedia("(prefers-color-scheme: dark)");
@@ -83,4 +87,10 @@ export function setupShell(): void {
     showTheme();
   });
   systemDark.addEventListener("change", showTheme);
+
+  return {
+    expandSidebar: () => {
+      if (collapsed) setCollapsed(false);
+    },
+  };
 }
