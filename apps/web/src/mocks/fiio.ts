@@ -5,9 +5,44 @@ import type { Simulators } from "./index.ts";
 export const SIMULATORS: Simulators = {
   "fiio.btr25": { alias: "btr25", create: () => new MockFiioLink() },
   // fiio-legacy-dongles
+  // The official app's legacy path: unpadded frames, no EQ switch. The KA17 and KA15 answer as in devicePEQ
+  // captures (2026-05-03): a KA17 on report 1 in 32-byte reports with sequence 00 00 and CRC 00 and no write
+  // echo, a KA15 with sequence numbers, CRCs and write echoes; they start on the captured presets. The flat
+  // starting bands are invented. No BTR13 or BTR17 capture is known: they are assumed to answer like a KA15.
+  "fiio.ka17": { create: () => new MockFiioLink({ reportId: 0x01, inputLength: 32, padded: false, echoWrites: false, hasSwitch: false, eqOn: 1, bandQ: 100, preset: 4, presetValues: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }) },
+  "fiio.ka15": { create: () => new MockFiioLink({ padded: false, replyStyle: "echoSeq", hasSwitch: false, eqOn: 1, bandQ: 100, preset: 9, presetValues: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }) },
+  "fiio.btr13": { create: () => new MockFiioLink({ padded: false, replyStyle: "echoSeq", hasSwitch: false, eqOn: 1, bandQ: 100, preset: 7, presetValues: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11] }) },
+  "fiio.btr17": { create: () => new MockFiioLink({ padded: false, replyStyle: "echoSeq", hasSwitch: false, eqOn: 1, bandQ: 100, preset: 0xa0, presetValues: [0, 1, 2, 3, 4, 5, 6, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xf0] }) },
   // snowsky-jade-legacy
-  // fiio-dsp-cables
+  // Official presets and band counts; reply styles and echoes assumed (see SNOWSKY_SIM).
+  "fiio.snowsky-melody": { create: () => new MockFiioLink({ ...SNOWSKY_SIM, presetValues: SNOWSKY_PRESETS }) },
+  "fiio.snowsky-tiny-a": { create: () => new MockFiioLink({ ...SNOWSKY_SIM, presetValues: SNOWSKY_PRESETS }) },
+  "fiio.snowsky-tiny-b": { create: () => new MockFiioLink({ ...SNOWSKY_SIM, presetValues: SNOWSKY_PRESETS }) },
+  "fiio.snowsky-retro-nano": {
+    // 0–6, Retro, De-essing 1 and 2, USER1–USER3, Close EQ (11). Its band count (10) is a guess.
+    create: () => new MockFiioLink({ ...SNOWSKY_SIM, presetValues: [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 0xa0, 0xa1, 0xa2, 11] }),
+  },
+  "fiio.jadeaudio-jiezi": { create: () => new MockFiioLink({ ...SNOWSKY_SIM, presetValues: SNOWSKY_PRESETS }) },
+  "fiio.jadeaudio-ja11": {
+    // Report 2, 5 bands, Vocal, Classic, Bass, USER1 (3), Close EQ (4). Assumed: replies with sequence and CRC
+    // zero, no write echoes (KT firmware family; nothing captured).
+    create: () =>
+      new MockFiioLink({ ...SNOWSKY_SIM, reportId: 0x02, replyStyle: "zero", echoWrites: false, bands: 5, preset: 3, presetValues: [0, 1, 2, 3, 4] }),
+  },
+  // fiio-dsp-cables: the official app's legacy path (unpadded frames), 8 bands at its flat Q 1.00, its preset
+  // table, USER1 selected. Assumed, as no device has been seen: replies with sequence and CRC 00 (as a BTR25),
+  // no write echo, EQ off at start. All but the FX25 answer only the switch while the EQ is off (the official
+  // changelog says so of the OAK NANO; the official app checks the switch first on all four).
+  "fiio.fx17": { create: () => new MockFiioLink({ padded: false, replyStyle: "zero", echoWrites: false, bands: 8, bandQ: 100, preset: 0xa0, presetValues: [0, 1, 2, 3, 4, 5, 6, 0xa0], hasSwitch: true, eqOn: 0, readsNeedOn: true }) },
+  "fiio.fp3": { create: () => new MockFiioLink({ padded: false, replyStyle: "zero", echoWrites: false, bands: 8, bandQ: 100, preset: 0xa0, presetValues: [0, 1, 2, 3, 4, 5, 6, 0xa0], hasSwitch: true, eqOn: 0, readsNeedOn: true }) },
+  "fiio.ls-tc2": { create: () => new MockFiioLink({ padded: false, replyStyle: "zero", echoWrites: false, bands: 8, bandQ: 100, preset: 0xa0, presetValues: [0, 1, 2, 3, 4, 5, 6, 0xa0], hasSwitch: true, eqOn: 0, readsNeedOn: true }) },
+  "fiio.oak-nano": { create: () => new MockFiioLink({ padded: false, replyStyle: "zero", echoWrites: false, bands: 8, bandQ: 100, preset: 0xa0, presetValues: [0, 1, 2, 3, 4, 5, 6, 0xa0], hasSwitch: true, eqOn: 0, readsNeedOn: true }) },
+  "fiio.fx25": { create: () => new MockFiioLink({ padded: false, replyStyle: "zero", echoWrites: false, bands: 8, bandQ: 100, preset: 0xa0, presetValues: [0, 1, 2, 3, 4, 5, 6, 0xa0], hasSwitch: true, eqOn: 0, readsNeedOn: false }) },
   // fiio-desktop-legacy
+  "fiio.k13": { create: () => new MockFiioLink({ ...DESKTOP_LEGACY, presetValues: BYPASS_FIRST_PRESETS }) },
+  "fiio.k13-r2r": { create: () => new MockFiioLink({ ...DESKTOP_LEGACY, presetValues: BYPASS_FIRST_PRESETS }) },
+  "fiio.br15-r2r": { create: () => new MockFiioLink({ ...DESKTOP_LEGACY, presetValues: BYPASS_FIRST_PRESETS }) },
+  "fiio.air-amp": { create: () => new MockFiioLink({ ...DESKTOP_LEGACY, presetValues: AIR_AMP_PRESETS }) },
   // fiio-adapter-hid
   // The official app's adapter path: frames padded to the output report length, assumed 63 as on a BTR25.
   // The BTR19 answers like a BTR25 (same handler in the official app); the reply styles and write echoes
@@ -257,3 +292,52 @@ function be16(value: number): [number, number] {
   const v = value & 0xffff;
   return [v >> 8, v & 0xff];
 }
+
+// snowsky-jade-legacy
+
+/**
+ * The SNOWSKY and JadeAudio models on the official app's legacy path (docs/protocols/fiio/snowsky-melody.md
+ * and its siblings): unpadded frames on report 0x07, no EQ switch (the EQ counts as on), 10 bands at the
+ * official flat values, starting on USER1. The reply style and the write echoes are assumed: they are those a
+ * real KA15 (same SPV40V2 firmware family as the Melody, TINY and JIEZI) sent in a devicePEQ capture.
+ */
+const SNOWSKY_SIM: FiioSimOptions = {
+  padded: false,
+  replyStyle: "echoSeq",
+  echoWrites: true,
+  hasSwitch: false,
+  eqOn: 1,
+  bands: 10,
+  bandQ: 100,
+  preset: 0xa0,
+  knownPresets: {},
+};
+
+/** The official preset table of the SNOWSKY Melody, TINY A, TINY B and JadeAudio JIEZI: 0–6, USER1–USER3, Close EQ. */
+const SNOWSKY_PRESETS = [0, 1, 2, 3, 4, 5, 6, 0xa0, 0xa1, 0xa2, 0xf0];
+
+// fiio-desktop-legacy
+/**
+ * FiiO K13, K13 R2R, BR15 R2R and AIR AMP as the official app 4.5.2 treats them (its legacy path): unpadded
+ * frames on report 0x07, an EQ switch, 10 bands starting at its flat Q 1.00. How these models reply is not
+ * known. Assumed here: replies in the BTR25 style (sequence `00 00`, CRC `00`), 63-byte input reports, write
+ * echoes (the official legacy path waits for a report after most writes), and the starting state (EQ on,
+ * USER1). Built-in presets load flat bands: their real values are not known.
+ */
+const DESKTOP_LEGACY: FiioSimOptions = {
+  padded: false,
+  replyStyle: "zero",
+  echoWrites: true,
+  hasSwitch: true,
+  eqOn: 1,
+  bands: 10,
+  bandQ: 100,
+  preset: 0xa0,
+  knownPresets: {},
+};
+
+const USER_PRESETS = [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9];
+/** The official preset table of the K13, K13 R2R and BR15 R2R: Bypass, the built-in presets (no 7), USER1–USER10. */
+const BYPASS_FIRST_PRESETS = [0xf0, 0, 1, 2, 3, 4, 5, 6, 8, 9, 10, ...USER_PRESETS];
+/** The official preset table of the AIR AMP: the same with Bypass last. */
+const AIR_AMP_PRESETS = [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, ...USER_PRESETS, 0xf0];

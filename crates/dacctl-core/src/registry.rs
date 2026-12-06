@@ -107,14 +107,15 @@ mod tests {
         unreachable!("test model")
     }
 
-    /// A model found by product string alone, as FiiO models are (PID unknown).
+    /// A model found by product string alone, as FiiO models are (PID unknown). Its product string is
+    /// made up, so that no real model answers to it.
     static BY_NAME: DeviceModel = DeviceModel {
-        id: "test.ka15",
+        id: "test.by-name",
         vendor: "FiiO",
-        name: "KA15",
+        name: "Test",
         verified: false,
         hid_ids: &[],
-        product_names: &["FIIO KA15"],
+        product_names: &["FIIO TEST"],
         name_filters: fiio::APP_FILTERS,
         settings: &[],
         eq: None,
@@ -128,17 +129,17 @@ mod tests {
     #[test]
     fn identifies_by_product_name_under_name_filters() {
         let found = |vid, pid, name| identify_among(with_by_name(), &info(vid, pid, name)).map(|m| m.id);
-        assert_eq!(found(0x2972, 0x7777, "FIIO KA15"), Some("test.ka15"));
-        assert_eq!(found(0x2972, 0x0104, " fiio ka15 "), Some("test.ka15"));
-        assert_eq!(found(0x3302, 0x3BC1, "FIIO KA15"), Some("test.ka15"));
-        assert_eq!(found(0x0A12, 0x4007, "FIIO KA15"), Some("test.ka15"));
+        assert_eq!(found(0x2972, 0x7777, "FIIO TEST"), Some("test.by-name"));
+        assert_eq!(found(0x2972, 0x7778, " fiio test "), Some("test.by-name"));
+        assert_eq!(found(0x3302, 0x3BC1, "FIIO TEST"), Some("test.by-name"));
+        assert_eq!(found(0x0A12, 0x4007, "FIIO TEST"), Some("test.by-name"));
         // Whole names only, and only under the filters.
-        assert_eq!(found(0x2972, 0x7777, "FIIO KA15 Pro"), None);
-        assert_eq!(found(0x3302, 0x3BC3, "FIIO KA15"), None);
-        assert_eq!(found(0x1234, 0x7777, "FIIO KA15"), None);
+        assert_eq!(found(0x2972, 0x7777, "FIIO TEST Pro"), None);
+        assert_eq!(found(0x3302, 0x3BC3, "FIIO TEST"), None);
+        assert_eq!(found(0x1234, 0x7777, "FIIO TEST"), None);
         // Known PIDs still win.
-        assert_eq!(found(0x3302, 0x39C3, "FIIO KA15"), Some("nicehck.octave"));
-        assert_eq!(found(0x2972, 0x0095, "FIIO KA15"), Some("fiio.btr25"));
+        assert_eq!(found(0x3302, 0x39C3, "FIIO TEST"), Some("nicehck.octave"));
+        assert_eq!(found(0x2972, 0x0095, "FIIO TEST"), Some("fiio.btr25"));
     }
 
     /// The official FiiO app also lists its firmware bootloader and repair device. dacctl never opens
@@ -146,7 +147,7 @@ mod tests {
     #[test]
     fn bootloader_and_repair_devices_are_never_identified() {
         for &HidId { vendor_id, product_id } in fiio::NEVER_OPEN {
-            for name in ["FIIO KA15", "FIIO BTR25", ""] {
+            for name in ["FIIO TEST", "FIIO KA15", "FIIO BTR25", ""] {
                 assert!(identify_among(with_by_name(), &info(vendor_id, product_id, name)).is_none());
             }
             assert!(!hid_filters().iter().any(|f| f.matches(vendor_id, product_id)));
