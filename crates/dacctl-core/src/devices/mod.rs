@@ -2,6 +2,7 @@
 //! the registry collects. Protocols shared by several brands get their own module.
 
 pub mod fiio;
+pub mod fosi;
 pub mod ibasso;
 pub mod nicehck;
 pub mod walkplay;

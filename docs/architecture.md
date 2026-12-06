@@ -41,7 +41,7 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | `Driver::handle_input(report_id, bytes)` | 입력 리포트를 해석해 상태 갱신 목록(`Update`: 설정 값, 펌웨어, EQ, 사용자에게 보일 경고)을 돌려줌. 번호 없는 리포트의 `report_id`는 0 |
 | `Driver::take_requests()` | 방금 알게 된 것 때문에 필요한 요청 (밴드 수를 읽은 뒤의 밴드 읽기 등). 러너가 요청마다 부름 |
 | `DeviceModel.eq`, `Driver::eq()`, `Driver::set_eq(eq)` | 파라메트릭 EQ가 있는 장비의 범위, 현재 값, 적용 요청. 밴드 계산과 응답 곡선은 `eq` 모듈 |
-| `Request` | 보낼 바이트, 응답 판별 규칙, 타임아웃, 재시도 횟수, 다음 요청까지 기다릴 시간(`settle_ms`) |
+| `Request` | 보낼 바이트, 응답 판별 규칙(입력 리포트, 또는 보낸 뒤 읽는 기능 리포트), 타임아웃, 재시도 횟수, 다음 요청까지 기다릴 시간(`settle_ms`) |
 
 설정은 제조사와 상관없이 같은 `SettingId`(예: `volume`, `digital_filter`, `balance`)로 표현합니다.
 그래서 UI 컴포넌트와 프리셋을 장비 사이에서 공유할 수 있습니다.
@@ -54,6 +54,8 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 2. `Request`를 **하나씩** 보낸다. `reply`가 있으면 `is_reply`를 만족하는 입력을 `timeout_ms`만큼 기다리고,
    오지 않으면 `retries`만큼 다시 보낸다. 그다음 `settle_ms`만큼 기다리고, `take_requests()`가 돌려준 요청을 남은 요청보다 먼저 보낸다
    (초기 조회, 설정 변경, EQ 적용 모두). `Packet::HidOutputPadded`는 장치 설명자의 출력 리포트 길이까지 0으로 채워 보낸다.
+   응답이 기능 리포트로 오는 요청(`ReplyMatch::Feature`, `Request::feature_report_id`, Fosi Audio)은 보낸 뒤 그 기능 리포트를 읽고(WebHID `receiveFeatureReport`),
+   읽은 데이터에서 리포트 ID를 뗀 것(`Request::feature_data`)을 입력 리포트처럼 `handle_input`에 넘긴다. `is_reply`를 만족할 때까지 `timeout_ms` 안에서 다시 읽는다.
 3. 돌아온 `Update`를 UI 상태에 반영한다.
 
 WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있습니다. 위 세 가지에 더해 다음 규칙을 따릅니다.
@@ -64,6 +66,9 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
 - **쓰기는 초기 조회 뒤에 줄을 섭니다.** 같은 설정의 쓰기가 아직 시작되지 않았으면 마지막 값 하나로 합칩니다.
   프레임은 차례가 왔을 때 만들므로, 그룹 쓰기는 그 시점의 최신 상태를 씁니다.
 - **슬라이더는 드래그 중 100ms에 한 번만 쓰고**, 놓을 때 마지막 값을 씁니다 ([`controls.ts`](../apps/web/src/controls.ts)).
+- **기능 리포트 응답은 20ms마다 다시 읽습니다.** 요청에 `featureReportId`가 있으면 응답 대기를 등록하지 않고, 보낸 뒤 `HidLink.receiveFeatureReport`로 읽어
+  `featureData`로 리포트 ID를 뗀 데이터를 `handleInput`과 로그(`01: 77 … (feature report)`)에 넘깁니다. 응답이면 끝, 아니면 `timeoutMs`까지 다시 읽고, 그래도 없으면 `retries`만큼 다시 보냅니다.
+  `receiveFeatureReport`는 `HidLink`의 선택 메서드로, `WebHidLink`와 그런 장비의 시뮬레이터만 구현합니다 (없는데 필요하면 오류).
 
 ## 크레이트와 앱 구성 (계획)
 
@@ -97,6 +102,9 @@ devices/
            hid.rs      FiiO 전용 프로토콜 (드라이버 `FiioDriver`, 모델별 `Profile`)
            btr25.rs    모델 정의 (FiiO `Profile`)
            testing.rs  모델 테스트용 도우미 (테스트 빌드에만)
+  fosi/    mod.rs      MODELS, UNSUPPORTED, VENDOR_ID, PRODUCT_ID_SHARED (DS3 UAC 2.0과 ZH3가 같이 쓰는 PID)
+           hid.rs      Fosi Audio XMOS HID 프로토콜 (드라이버 `FosiDriver`, 모델별 `Profile`, 응답은 기능 리포트)
+           ds3.rs      모델 정의 (Fosi `Profile`)
 ```
 
 모델마다 `DeviceModel.verified`가 있습니다. 실기기 검증(L3)을 마친 모델만 `true`입니다 ([장비 지원 단계](#장비-지원-단계)).
@@ -220,7 +228,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   그 밖의 오류는 전처럼 "Could not open the device picker: …"입니다.
 - **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 예전 줄임 이름
   `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`도 됩니다. 시뮬레이터 중에 사이드바에서 다른 모델을 누르면 그 모델의 시뮬레이터로 바뀝니다.
-  시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`)가 모델 id별로 등록하고
+  시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`, `fosi.ts`)가 모델 id별로 등록하고
   (iBasso의 리포트 `0x4B` 모델은 `ibasso-hid64.ts`에 두고 `ibasso.ts`가 합침),
   여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`). `index.ts`는 모으기만 합니다. 시작 화면은 모든 모델에 시뮬레이터 링크를 둡니다.
   시뮬레이터는 프로토콜 문서에 적힌 응답(실기기에서 잡은 응답 바이트 포함)대로만 답하므로, 실기기 동작의 근거가 되지 않습니다.

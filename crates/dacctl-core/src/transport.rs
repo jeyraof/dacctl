@@ -87,7 +87,8 @@ impl Packet {
     }
 }
 
-/// How to recognise the reply to a request among incoming input reports.
+/// How to recognise the reply to a request among incoming input reports, or, for
+/// [`ReplyMatch::Feature`], in a feature report the platform reads after sending.
 ///
 /// Input reports are passed with their report id (0 for unnumbered reports) and without a report id
 /// prefix in the data, the way WebHID and hidapi deliver them.
@@ -100,6 +101,12 @@ pub enum ReplyMatch {
     /// A report with any id that has every listed `(offset, value)` byte. For protocols whose replies
     /// are recognised by content alone (FiiO HID).
     Content { bytes: Vec<(usize, u8)> },
+    /// For devices that answer in a feature report (Fosi Audio): after sending, the platform reads feature
+    /// report `report_id` (WebHID `receiveFeatureReport`, a HID GET_REPORT request) and takes it as the
+    /// reply when it has every listed `(offset, value)` byte. Until one does, it reads again within
+    /// [`Request::timeout_ms`]. Every report read goes to [`crate::Driver::handle_input`] with `report_id`,
+    /// like an input report, after [`ReplyMatch::feature_data`] has dropped the report id prefix.
+    Feature { report_id: u8, bytes: Vec<(usize, u8)> },
 }
 
 fn has_bytes(report: &[u8], bytes: &[(usize, u8)]) -> bool {
@@ -110,8 +117,31 @@ impl ReplyMatch {
     pub fn matches(&self, report_id: u8, report: &[u8]) -> bool {
         match self {
             ReplyMatch::FirstByte(b) => report_id == 0 && report.first() == Some(b),
-            ReplyMatch::Bytes { report_id: id, bytes } => *id == report_id && has_bytes(report, bytes),
+            ReplyMatch::Bytes { report_id: id, bytes } | ReplyMatch::Feature { report_id: id, bytes } => {
+                *id == report_id && has_bytes(report, bytes)
+            }
             ReplyMatch::Content { bytes } => has_bytes(report, bytes),
+        }
+    }
+
+    /// The feature report to read for the reply ([`ReplyMatch::Feature`]).
+    pub fn feature_report_id(&self) -> Option<u8> {
+        match self {
+            ReplyMatch::Feature { report_id, .. } => Some(*report_id),
+            _ => None,
+        }
+    }
+
+    /// Feature report data as the platform read it, without the report id prefix. WebHID in Chrome, like
+    /// hidapi, returns a numbered feature report with its id as the first byte, but not every platform
+    /// does: the first byte is dropped when it is the report id, unless only the data with it is a reply.
+    /// Unnumbered reports (`report_id` 0) are returned as they are.
+    pub fn feature_data<'a>(&self, report_id: u8, data: &'a [u8]) -> &'a [u8] {
+        match data.split_first() {
+            Some((&first, rest)) if report_id != 0 && first == report_id => {
+                if self.matches(report_id, data) && !self.matches(report_id, rest) { data } else { rest }
+            }
+            _ => data,
         }
     }
 }
@@ -134,6 +164,21 @@ pub struct Request {
 impl Request {
     pub fn is_reply(&self, report_id: u8, report: &[u8]) -> bool {
         self.reply.as_ref().is_some_and(|m| m.matches(report_id, report))
+    }
+
+    /// The feature report the platform reads for the reply ([`ReplyMatch::Feature`]); `None` when the
+    /// reply is an input report or there is none.
+    pub fn feature_report_id(&self) -> Option<u8> {
+        self.reply.as_ref().and_then(ReplyMatch::feature_report_id)
+    }
+
+    /// Feature report data read for this request's reply, without the report id prefix
+    /// ([`ReplyMatch::feature_data`]). Data of requests without a feature reply is returned as it is.
+    pub fn feature_data<'a>(&self, report_id: u8, data: &'a [u8]) -> &'a [u8] {
+        match &self.reply {
+            Some(m @ ReplyMatch::Feature { .. }) => m.feature_data(report_id, data),
+            _ => data,
+        }
     }
 }
 
@@ -187,6 +232,46 @@ mod tests {
         assert!(!m.matches(0x4B, &[0x80, 0x09, 0, 0, 2, 0]));
         assert!(!m.matches(0x01, &[0x80, 0x09, 0, 0, 3, 0]));
         assert!(!m.matches(0x4B, &[0x80, 0x09]));
+    }
+
+    #[test]
+    fn feature_match_checks_report_id_and_offsets_and_names_the_report_to_read() {
+        let m = ReplyMatch::Feature { report_id: 1, bytes: vec![(0, 0x77), (1, 0x94)] };
+        assert!(m.matches(1, &[0x77, 0x94, 30]));
+        assert!(!m.matches(2, &[0x77, 0x94, 30]));
+        assert!(!m.matches(1, &[0x77, 0x93, 30]));
+        assert_eq!(m.feature_report_id(), Some(1));
+        assert_eq!(ReplyMatch::FirstByte(1).feature_report_id(), None);
+        let request = Request {
+            packet: Packet::HidOutput { report_id: 1, data: vec![0x77, 0x94] },
+            reply: Some(m),
+            timeout_ms: 100,
+            retries: 1,
+            settle_ms: 0,
+        };
+        assert_eq!(request.feature_report_id(), Some(1));
+        assert_eq!(request.feature_data(1, &[0x01, 0x77, 0x94, 30]), &[0x77, 0x94, 30]);
+        let input = Request { reply: Some(ReplyMatch::Bytes { report_id: 1, bytes: vec![(0, 0x01)] }), ..request };
+        assert_eq!(input.feature_report_id(), None);
+        assert_eq!(input.feature_data(1, &[0x01, 0x77]), &[0x01, 0x77]);
+        assert_eq!(Request { reply: None, ..input }.feature_report_id(), None);
+    }
+
+    #[test]
+    fn feature_data_drops_the_report_id_prefix_when_there_is_one() {
+        let m = ReplyMatch::Feature { report_id: 1, bytes: vec![(0, 0x77), (1, 0x94)] };
+        // As WebHID returns it (report id first), and without it.
+        assert_eq!(m.feature_data(1, &[0x01, 0x77, 0x94, 30]), &[0x77, 0x94, 30]);
+        assert_eq!(m.feature_data(1, &[0x77, 0x94, 30]), &[0x77, 0x94, 30]);
+        // Data that is a reply only with its first byte keeps it.
+        let starts_with_id = ReplyMatch::Feature { report_id: 1, bytes: vec![(0, 0x01), (1, 0x94)] };
+        assert_eq!(starts_with_id.feature_data(1, &[0x01, 0x94, 30]), &[0x01, 0x94, 30]);
+        // A reply either way, or neither: dropped, as WebHID puts the id first.
+        assert_eq!(starts_with_id.feature_data(1, &[0x01, 0x01, 0x94]), &[0x01, 0x94]);
+        assert_eq!(m.feature_data(1, &[0x01, 0x00, 0x00]), &[0x00, 0x00]);
+        // Unnumbered reports have no prefix.
+        assert_eq!(m.feature_data(0, &[0x00, 0x77]), &[0x00, 0x77]);
+        assert_eq!(m.feature_data(1, &[]), &[] as &[u8]);
     }
 
     #[test]

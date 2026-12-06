@@ -105,6 +105,7 @@
 - **초기 조회 (`init_requests`):** 공식 앱의 초기 조회 순서를 그대로 따릅니다.
 - **요청 (`Request`)**
   - 응답은 `ReplyMatch::Bytes { report_id, bytes }`로 짝짓습니다. 명령 바이트에 더해, 같은 명령의 응답을 구분하는 바이트(밴드 번호, 채널)도 봅니다.
+    공식 앱이 보낸 뒤 `receiveFeatureReport`로 응답을 읽는 장비(Fosi Audio)는 `ReplyMatch::Feature { report_id, bytes }`를 씁니다. 러너가 그 기능 리포트를 읽어 리포트 ID를 떼고 `handle_input`에 넘깁니다.
   - `timeout_ms`/`retries`를 둡니다. 응답이 가끔 빠져서 1회 재시도가 실제로 필요했습니다.
   - 장치가 연속 프레임을 놓치면 `settle_ms`를 둡니다 (WalkPlay 20 ms, DAC 설정 변경 뒤 700 ms).
   - 앞 응답을 보고 정해지는 요청(밴드 수를 읽은 뒤의 밴드 읽기 등)은 `take_requests`로 넘깁니다. 러너는 요청마다(초기 조회, 설정 변경, EQ 적용) 이것을 불러 먼저 보냅니다.
