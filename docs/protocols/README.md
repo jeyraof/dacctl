@@ -99,12 +99,33 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | BT11, Air Link | USB 블루투스 송신기. 공식 웹앱은 블루투스 설정(코덱, 페어링, 이름, LED)만 바꾸고 EQ 화면이 없습니다. 그 설정은 dacctl이 보내지 않는 블루투스 명령(`0x40`–`0x51`)으로 씁니다 | 같음 |
 | FG3, JD1 GAMING, GAME ENGINE, GAME ENGINE MINI, SNOWSKY MAGE, KG13, QX11 (게임 모드, PID `0x4014`) | 게이밍 화면: 게임·시네마 프리셋 번호가 1바이트를 넘어(257–260 등) dacctl의 프리셋 표현에 맞지 않고, 장치가 먼저 보내는 상태 보고, 마이크·잔향·7.1 같은 모델별 기능이 많습니다. 따로 조사하고 코어를 바꿔야 합니다 | 같음 |
 
+### TANCHJIM
+
+코어: `crates/dacctl-core/src/devices/tanchjim/`. 공식 TANCHJIM Android 앱이 쓰는 프로토콜마다 표를 하나씩 둡니다. 공식 웹앱은 없습니다.
+
+프로토콜: [TANCHJIM TTGK](tanchjim/ttgk.md) (`ttgk.rs`, 리포트 `0x4B`, WalkPlay 계열).
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| STARGATE II | USB HID | [tanchjim/stargate-ii.md](tanchjim/stargate-ii.md) | L2 구현 (공식 Android 앱 2.5.8 기준: 8밴드 PEQ, 전체 게인, 마이크 게인) | Unverified |
+
+<!-- TTGK 표의 줄 순서: STARGATE II, SPACE 계열, 유선 이어폰과 DSP M. KT Micro 프로토콜(DSP 이어폰)은 이 아래에 표를 따로 둠 -->
+
+지원하지 않는 모델 (product string은 공식 앱의 것. 이 문자열의 장치를 고르면 웹앱이 아래 이유를 알려 줌):
+
+| 모델 | 이유 | 출처 |
+| --- | --- | --- |
+| LUNA (`TANCHJIM-LUNA`) | 공식 앱이 HID 리포트가 아니라 USB 벤더 제어 요청(7바이트 `C1 A5 …` 프레임을 bmRequestType `0x43`, bRequest `0xA0`, wIndex `0x09A0`로 쓰고 `0xC3`/`0xA1`로 읽음)으로 제어합니다. dacctl 웹앱은 WebHID만 씁니다 | 공식 Android 앱 2.5.8 정적 분석 (`LUNACommand`, `UsbConnectProvider`), 2026-12-07 ([TTGK 전송 계층](tanchjim/ttgk.md#전송-계층)) |
+| LUNA AT (`TANCHJIM-LUNA AT`, 공식 앱 표시 이름 LUNA SILVER SWORD, 중국어 LUNA浅野天琪银之剑限定版) | LUNA와 같음 | 같음 |
+| SPACE (`TANCHJIM-SPACE`, 첫 SPACE. SPACE II·SPACE PRO와 다른 제품) | LUNA와 같음 (공식 앱이 LUNA와 같은 명령 클래스로 제어) | 같음 |
+
 ## 공통 프로토콜 문서
 
 - [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite, DC07 Pro, DC07 Ultra, DC-Nunchaku가 쓰는 8바이트 HID 프로토콜
 - [iBasso HID64](ibasso/hid64.md): DC04 Ultra, Macchiato, D18이 쓰는 리포트 `0x4B` 프로토콜 (63바이트, 명령 `0x3F`가 HID8 그룹 명령을 실어 나름)
 - [WalkPlay HID](walkplay/hid.md): NiceHCK Octave 등 여러 브랜드의 DSP 동글이 쓰는 리포트 `0x4B` 프로토콜
 - [FiiO HID](fiio/hid.md): FiiO BTR25 등 FiiO·JadeAudio·SNOWSKY 장비가 쓰는 프로토콜 (`AA 0A` / `BB 0B` 프레임, CRC-8, 리포트 `0x07` 등). 장치는 product string으로 식별
+- [TANCHJIM TTGK](tanchjim/ttgk.md): TANCHJIM STARGATE II 등 공식 TANCHJIM 앱의 TTGK 장비가 쓰는 리포트 `0x4B` 프로토콜 (WalkPlay 계열, 63바이트 프레임, 400 ms 간격)
 
 ## 작성 규칙
 
