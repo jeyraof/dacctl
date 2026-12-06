@@ -1,12 +1,16 @@
 //! MOONDROP devices. Those the official web app MOONDROP HUB drives with its "MOONDROP HID" protocol class
 //! speak [`hid`]; each model is a [`DeviceModel`] with a [`hid::Profile`] for its driver.
+//! Those it drives with its KTMicro register class speak [`ktmicro`], with a [`ktmicro::Profile`].
 
+pub mod chu_ii_dsp;
 pub mod dawn_pro_2;
 pub mod dha15;
 pub mod freedsp_mini;
 pub mod freedsp_pro;
 pub mod hid;
+pub mod ktmicro;
 pub mod moonriver_3;
+pub mod old_fashioned;
 
 use crate::model::{DeviceModel, UnsupportedModel};
 
@@ -22,6 +26,8 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &freedsp_pro::FREEDSP_PRO,
     &freedsp_mini::FREEDSP_MINI,
     &dha15::DHA15,
+    &chu_ii_dsp::CHU_II_DSP,
+    &old_fashioned::OLD_FASHIONED,
 ];
 
 /// MOONDROP models dacctl does not support, with the reason, in the order the web app lists them. None yet;
