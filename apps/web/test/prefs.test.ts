@@ -88,13 +88,15 @@ describe("device list section preferences", () => {
 });
 
 /**
- * The inline script in index.html's <head> applies the stored choices before the first paint. It is run
- * here against stand-ins for `document` and `localStorage`.
+ * The first inline script in index.html's <head> applies the stored choices before the first paint. It is
+ * run here against stand-ins for `document` and `localStorage`. (The other one is the Google tag,
+ * test/gtm.test.ts.)
  */
 describe("index.html head script", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const head = html.slice(0, html.indexOf("</head>"));
-  const code = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const scripts = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const code = scripts.filter((s) => s.includes("localStorage"));
 
   function run(stored: Record<string, string> | "throws") {
     const dataset: Record<string, string> = {};
@@ -112,8 +114,9 @@ describe("index.html head script", () => {
     return { dataset, colorScheme: meta.content };
   }
 
-  it("is the only inline script there", () => {
+  it("is the first inline script there, and the only one that reads storage", () => {
     expect(code).toHaveLength(1);
+    expect(scripts[0]).toBe(code[0]);
   });
 
   it("applies the stored sidebar and theme to <html> and the color-scheme meta", () => {

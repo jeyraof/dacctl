@@ -165,7 +165,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   고른 적이 없으면 시스템 설정을 따르고, 고르면 localStorage `dacctl.theme`("light"/"dark")에 저장합니다.
   색은 `style.css` 맨 위의 팔레트 하나에서 옵니다: 색마다 `light-dark(밝은 색, 어두운 색)`이고, 고른 테마는 `<html data-theme>`로 `color-scheme`을 고정하므로
   Chrome 기본 컨트롤(select, 슬라이더, 스크롤바)도 같이 바뀝니다. 빌드(lightningcss)는 `light-dark()`를 오래된 Chrome용 변수 조합으로 바꿔 내보내지만 동작은 같습니다.
-  두 설정(`data-sidebar`, `data-theme`)은 `index.html` `<head>`의 인라인 스크립트가 첫 그리기 전에 적용하므로 새로고침해도 기본값이 잠깐 보이지 않습니다.
+  두 설정(`data-sidebar`, `data-theme`)은 `index.html` `<head>`의 첫 번째 인라인 스크립트가 첫 그리기 전에 적용하므로 새로고침해도 기본값이 잠깐 보이지 않습니다.
   그 뒤는 [`src/shell.ts`](../apps/web/src/shell.ts)가 맡고, 키와 값은 [`src/prefs.ts`](../apps/web/src/prefs.ts)와 같아야 합니다 (`test/prefs.test.ts`가 인라인 스크립트를 실행해 확인).
 - **파비콘:** `public/favicon.svg`(파란 타일 위 EQ 슬라이더 셋)와 이것을 헤드리스 Chrome으로 그린 `public/favicon-32.png`(SVG 파비콘을 쓰지 않는 Safari용), `public/apple-touch-icon.png`(180px, 모서리까지 채운 정사각형)입니다. SVG를 바꾸면 PNG도 다시 그립니다.
 - **제품 사진:** `src/assets/devices/<brand>/<model>.webp`가 모델 id `<brand>.<model>`의 사진입니다. `src/devices.ts`가 `import.meta.glob`으로 모두 읽으므로 사진만 넣으면 됩니다.
@@ -214,6 +214,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 - **배포:** `main`에 푸시하면 `.github/workflows/pages.yml`이 `cargo test`, 웹 테스트, 빌드를 거쳐 `dist/`를 GitHub Pages에 올립니다.
   주소는 https://dac.leejaeyoung.org 입니다 (저장소 Pages 설정의 사용자 도메인, DNS는 Cloudflare의 CNAME `dac` → `jeyraof.github.io`).
   WebHID는 HTTPS에서만 동작하므로 Pages의 "Enforce HTTPS"를 켜 둡니다. 워크플로의 `wasm-bindgen` CLI 버전은 `Cargo.lock`에서 읽습니다.
+  방문 통계: `index.html` `<head>`의 두 번째 인라인 스크립트가 `location.hostname`이 `dac.leejaeyoung.org`일 때만 Google Tag Manager(`GTM-WXPJJ742`)를 불러옵니다. 개발 서버, `vite preview`, 테스트에서는 아무것도 하지 않습니다 (`test/gtm.test.ts`).
 
 ## 전송 방식별 플랫폼 지원
 
