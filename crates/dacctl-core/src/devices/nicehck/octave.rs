@@ -149,6 +149,7 @@ pub static OCTAVE: DeviceModel = DeviceModel {
     verified: true,
     hid_ids: &[HidId { vendor_id: VENDOR_ID, product_id: PRODUCT_ID_OCTAVE }],
     product_names: &["Octave"],
+    name_filters: &[],
     settings: OCTAVE_SETTINGS,
     eq: Some(&OCTAVE_EQ),
     open: open_octave,

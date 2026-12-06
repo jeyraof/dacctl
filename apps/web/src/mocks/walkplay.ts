@@ -47,6 +47,11 @@ export class MockWalkplayLink implements HidLink {
     return () => this.listeners.delete(listener);
   }
 
+  /** The Octave's output report 0x4B is 63 bytes (docs/protocols/walkplay/hid.md). */
+  outputReportLength(reportId: number): number | null {
+    return reportId === WALKPLAY_REPORT_ID ? 63 : null;
+  }
+
   async close(): Promise<void> {
     this.listeners.clear();
   }

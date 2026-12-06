@@ -9,6 +9,11 @@ export interface HidLink {
    * the id. Returns a function that stops it.
    */
   onInput(listener: InputListener): () => void;
+  /**
+   * Length in bytes of the device's output report `reportId`, from its report descriptor, or `null` when
+   * the descriptor gives none. Requests marked `padToReportSize` are zero-padded to it.
+   */
+  outputReportLength(reportId: number): number | null;
   close(): Promise<void>;
 }
 
@@ -29,6 +34,21 @@ export class WebHidLink implements HidLink {
       listener(e.reportId, new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength));
     this.device.addEventListener("inputreport", handler);
     return () => this.device.removeEventListener("inputreport", handler);
+  }
+
+  /**
+   * The sum of report size × report count over the output items with this report id in every top-level
+   * collection, in bytes rounded up; `null` when that is 0. The official FiiO app computes it this way.
+   */
+  outputReportLength(reportId: number): number | null {
+    let bits = 0;
+    for (const collection of this.device.collections ?? []) {
+      for (const report of collection.outputReports ?? []) {
+        if ((report.reportId ?? 0) !== reportId) continue;
+        for (const item of report.items ?? []) bits += (item.reportSize ?? 0) * (item.reportCount ?? 0);
+      }
+    }
+    return bits > 0 ? Math.ceil(bits / 8) : null;
   }
 
   async close(): Promise<void> {

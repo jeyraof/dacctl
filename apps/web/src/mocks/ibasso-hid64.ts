@@ -105,6 +105,11 @@ export class MockHid64Link implements HidLink {
     return () => this.listeners.delete(listener);
   }
 
+  /** HID64 output report 0x4B is 63 bytes (docs/protocols/ibasso/hid64.md). */
+  outputReportLength(reportId: number): number | null {
+    return reportId === REPORT_ID ? REPORT_LEN : null;
+  }
+
   async close(): Promise<void> {
     this.listeners.clear();
   }

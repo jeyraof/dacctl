@@ -102,6 +102,11 @@ export class MockHid8Link implements HidLink {
     return () => this.listeners.delete(listener);
   }
 
+  /** HID8 devices have one unnumbered 8-byte output report. */
+  outputReportLength(reportId: number): number | null {
+    return reportId === 0 ? 8 : null;
+  }
+
   async close(): Promise<void> {
     this.listeners.clear();
   }

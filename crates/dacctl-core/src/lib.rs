@@ -9,7 +9,9 @@
 //! 1. Identify the connected device with [`identify`] and open a [`Driver`] for it.
 //! 2. Send every [`Request`] the driver returns, one at a time. When a request expects a reply,
 //!    wait up to [`Request::timeout_ms`] for an input report that [`Request::is_reply`] accepts,
-//!    and resend it up to [`Request::retries`] times. Then wait [`Request::settle_ms`] before the next one.
+//!    and resend it up to [`Request::retries`] times. Then wait [`Request::settle_ms`] before the next one,
+//!    and send whatever [`Driver::take_requests`] returns before the remaining requests.
+//!    [`Packet::HidOutputPadded`] data is zero-padded to the device's output report length first.
 //! 3. Pass **every** input report, with its report id, to [`Driver::handle_input`], whether or not a
 //!    request is waiting.
 //!
@@ -46,5 +48,5 @@ mod transport;
 pub use driver::{Driver, Error, Update};
 pub use eq::{DevicePresets, Eq, EqBand, EqPreset, EqSpec, FilterType};
 pub use model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec, Unit};
-pub use registry::{hid_vendor_ids, identify, models};
-pub use transport::{HidDeviceInfo, HidId, Packet, ReplyMatch, Request};
+pub use registry::{hid_filters, identify, models};
+pub use transport::{HidDeviceInfo, HidFilter, HidId, Packet, ReplyMatch, Request};

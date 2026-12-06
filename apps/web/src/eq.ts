@@ -3,8 +3,9 @@ import { exportPresets, loadPresets, mergePresets, readPresetFile, savePresets, 
 
 /**
  * Parametric EQ editor. Edits stay local until "Apply", because applying writes the device's flash.
- * Devices that keep their own presets (`spec.devicePresets`) get their EQ switch and preset choice in
- * the panel and edit only their user presets.
+ * Devices that keep their own presets (`spec.devicePresets`) get their EQ switch (if the model has the
+ * `eq_enabled` setting) and preset choice in the panel and edit only their user presets. Without the
+ * setting the EQ counts as on unless the driver reports `eq_enabled` 0.
  */
 export interface EqPanel {
   readonly root: HTMLElement;
@@ -310,6 +311,10 @@ export function createEqPanel(
   eqSwitch.addEventListener("change", () => void setSetting("eq_enabled", eqSwitch.checked ? 1 : 0));
   deviceSelect.addEventListener("change", () => void setSetting("eq_preset", Number(deviceSelect.value)));
   const presetLabel = (n: number | undefined) => presetChoices.find((c) => c.value === n)?.label ?? (n === undefined ? "—" : `#${n}`);
+  // Without an EQ switch here, the EQ counts as on unless the driver reported it off on the device.
+  const hasSwitch = deviceSettings.enabled !== undefined;
+  const isOn = () => (hasSwitch ? eqOn === 1 : eqOn !== 0);
+  const offHint = hasSwitch ? "The EQ is off. Turn it on to choose a preset or edit one." : "The EQ is off on the device.";
 
   // Sliders view
   const viewToggle = segmented<View>(
@@ -453,7 +458,7 @@ export function createEqPanel(
       ? el(
           "div",
           { className: "eq-toolbar" },
-          el("label", { className: "eq-switch" }, eqSwitch, deviceSettings.enabled?.label ?? "EQ"),
+          ...(hasSwitch ? [el("label", { className: "eq-switch" }, eqSwitch, deviceSettings.enabled?.label ?? "EQ")] : []),
           deviceSelect,
         )
       : el(
@@ -569,7 +574,9 @@ export function createEqPanel(
     table.hidden = view !== "table";
     if (!devicePresets) renderPresets();
     // On devices that keep their own presets only a user preset with the EQ on can be edited.
-    const canEdit = !devicePresets || (eqOn === 1 && editable(devicePreset));
+    const on = isOn();
+    const off = eqOn === 0;
+    const canEdit = !devicePresets || (on && editable(devicePreset));
     // Nothing to read, rather than not read yet: the EQ is off or a preset without readable values is on.
     const unreadable = !known && noEq && eqOn !== undefined && !canEdit;
 
@@ -582,12 +589,10 @@ export function createEqPanel(
     deviceSelect.value = devicePreset === undefined ? "" : String(devicePreset);
     unknownPreset.hidden = devicePreset !== undefined;
     // As the official app, presets are chosen only with the EQ on.
-    deviceSelect.disabled = devicePreset === undefined || eqOn !== 1 || busy;
-    hint.hidden = !devicePresets || (!known && !unreadable) || canEdit;
-    hint.textContent =
-      eqOn !== 1
-        ? "The EQ is off. Turn it on to choose a preset or edit one."
-        : `Built-in presets are read-only. Choose ${userPresetNames} to edit.`;
+    deviceSelect.disabled = devicePreset === undefined || !on || busy;
+    // Shown once the EQ is known to be off (its values may never be read then), or on a built-in preset.
+    hint.hidden = !devicePresets || !(off || ((known || unreadable) && on && !canEdit));
+    hint.textContent = off ? offHint : `Built-in presets are read-only. Choose ${userPresetNames} to edit.`;
     const currentPreset = currentUser();
     saveButton.disabled = !known || busy || !currentPreset || sameEq(currentPreset.eq, draft) || invalid !== null;
     saveAsButton.disabled = !known || busy || invalid !== null;
@@ -598,8 +603,10 @@ export function createEqPanel(
     flatButton.disabled = !known || busy || !canEdit;
     status.textContent = !known
       ? unreadable
-        ? `On the device: ${eqOn === 1 ? presetLabel(devicePreset) : "EQ off"}`
-        : "Reading…"
+        ? `On the device: ${off ? "EQ off" : presetLabel(devicePreset)}`
+        : off
+          ? "EQ off"
+          : "Reading…"
       : edited
         ? "Edited, not applied"
         : `On the device: ${devicePresets ? presetLabel(devicePreset) : eqName(device!)}`;

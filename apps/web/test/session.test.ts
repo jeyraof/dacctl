@@ -1,10 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { Driver, type Update } from "../wasm/dacctl_wasm.js";
+import { type DeviceRequest, Driver, type Update } from "../wasm/dacctl_wasm.js";
+import type { HidLink } from "../src/link.ts";
 import { MockHid8Link } from "../src/mocks/ibasso.ts";
-import { hex, Session } from "../src/session.ts";
+import { hex, type LogEntry, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
 
-// The runner, driven through simulated iBasso HID8 devices. Other brands' devices are in <brand>.test.ts.
+// The runner, driven through simulated iBasso HID8 devices, and through stand-in drivers for rules no
+// current model's frames show. Other brands' devices are in <brand>.test.ts.
 
 beforeAll(initWasm);
 
@@ -102,5 +104,56 @@ describe("Session", () => {
     await session.init();
     await session.close();
     await expect(session.set("volume", 10)).rejects.toThrow(/disconnected/);
+  });
+});
+
+/** A fire-and-forget request, as a driver builds it. */
+function stubRequest(data: number[], padToReportSize = false): DeviceRequest {
+  return {
+    reportId: 7,
+    data: Uint8Array.from(data),
+    padToReportSize,
+    expectsReply: false,
+    timeoutMs: 0,
+    retries: 0,
+    settleMs: 0,
+    isReply: () => false,
+  } as unknown as DeviceRequest;
+}
+
+/** A link that records what it sends and declares a 16-byte output report 7. */
+function stubLink() {
+  const sent: number[][] = [];
+  const link: HidLink = {
+    sendReport: async (_reportId, data) => void sent.push(Array.from(data)),
+    onInput: () => () => undefined,
+    outputReportLength: (reportId) => (reportId === 7 ? 16 : null),
+    close: async () => undefined,
+  };
+  return { link, sent };
+}
+
+describe("Session rules", () => {
+  it("pads requests marked padToReportSize to the output report length, and logs what it sent", async () => {
+    const { link, sent } = stubLink();
+    const driver = {
+      initRequests: () => [stubRequest([1, 2, 3], true), stubRequest([4, 5])],
+      takeRequests: () => [],
+    } as unknown as Driver;
+    const log: LogEntry[] = [];
+    await new Session(link, driver, { onLog: (e) => log.push(e) }).init();
+    expect(sent).toEqual([[1, 2, 3, ...Array<number>(13).fill(0)], [4, 5]]);
+    expect(log.filter((e) => e.kind === "tx").map((e) => e.text)).toEqual([`07: 01 02 03${" 00".repeat(13)}`, "07: 04 05"]);
+  });
+
+  it("sends what the driver asks for after each request of a change, before the rest", async () => {
+    const { link, sent } = stubLink();
+    const followUps = [[stubRequest([0xc])]];
+    const driver = {
+      set: () => [stubRequest([0xa]), stubRequest([0xb])],
+      takeRequests: () => followUps.shift() ?? [],
+    } as unknown as Driver;
+    await new Session(link, driver).set("eq_enabled", 1);
+    expect(sent).toEqual([[0xa], [0xc], [0xb]]);
   });
 });

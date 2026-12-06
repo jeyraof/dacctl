@@ -87,9 +87,11 @@
 ### 코어 (`crates/dacctl-core`)
 
 - **위치:** 제조사마다 `devices/<brand>/` 폴더가 있습니다. 모델을 추가할 때는 그 폴더만 고칩니다.
-  - 등록: 제조사의 `mod.rs`에 있는 `MODELS`에 한 줄로 추가합니다. `registry.rs`가 제조사 목록을 이어 붙이고, `hid_vendor_ids()`도 여기서 만들어집니다.
+  - 등록: 제조사의 `mod.rs`에 있는 `MODELS`에 한 줄로 추가합니다. `registry.rs`가 제조사 목록을 이어 붙이고, 장치 선택 창 필터(`hid_filters()`)도 여기서 만들어집니다.
     `registry.rs`와 `devices/mod.rs`는 새 제조사를 추가할 때만 고칩니다.
-  - 모델 정의: `devices/<brand>/<model>.rs`. 예: `nicehck/octave.rs`(WalkPlay `Profile`), `fiio/btr25.rs`. 제조사 VID는 `mod.rs`의 `VENDOR_ID`.
+  - 모델 정의: `devices/<brand>/<model>.rs`. 예: `nicehck/octave.rs`(WalkPlay `Profile`), `fiio/btr25.rs`(FiiO `Profile`). 제조사 VID는 `mod.rs`의 `VENDOR_ID`.
+  - 식별: PID를 알면 `hid_ids`에 적습니다. 공식 앱이 product string으로 모델을 고르고 PID를 모르면 `name_filters`(예: FiiO `APP_FILTERS`)와 `product_names`로 찾습니다.
+    이 필터는 장치 선택 창에도 들어가므로 공식 앱의 필터에서 부트로더·복구 장치를 뺀 것만 둡니다.
   - 한 제조사 전용 프로토콜: `devices/<brand>/<protocol>.rs`. 예: `ibasso/hid8.rs`, `fiio/hid.rs`.
   - 여러 제조사가 쓰는 프로토콜: `devices/<protocol>.rs`. 예: `walkplay.rs`.
   - 모델 id는 `<brand>.<model>`이고 소문자, 숫자, `-`만 씁니다 (웹앱이 사진과 시뮬레이터를 이 id로 찾음).
@@ -99,6 +101,8 @@
   - 응답은 `ReplyMatch::Bytes { report_id, bytes }`로 짝짓습니다. 명령 바이트에 더해, 같은 명령의 응답을 구분하는 바이트(밴드 번호, 채널)도 봅니다.
   - `timeout_ms`/`retries`를 둡니다. 응답이 가끔 빠져서 1회 재시도가 실제로 필요했습니다.
   - 장치가 연속 프레임을 놓치면 `settle_ms`를 둡니다 (WalkPlay 20 ms, DAC 설정 변경 뒤 700 ms).
+  - 앞 응답을 보고 정해지는 요청(밴드 수를 읽은 뒤의 밴드 읽기 등)은 `take_requests`로 넘깁니다. 러너는 요청마다(초기 조회, 설정 변경, EQ 적용) 이것을 불러 먼저 보냅니다.
+  - 공식 앱이 장치 설명자의 출력 리포트 길이까지 채워 보내는데 그 길이를 모르면 `Packet::HidOutputPadded`로 플랫폼에 맡깁니다 (FiiO 어댑터 경로).
 - **입력 (`handle_input(report_id, data)`):** 다른 리포트 ID(미디어 키 등)는 무시합니다.
 - **쓰기 (`set`):** 여러 필드를 한 프레임에 쓰는 장비는 read-modify-write로 씁니다. 현재 값을 모르면 `NotReady`를 돌려줍니다.
 - **설정 (`SettingSpec`)**
@@ -121,6 +125,8 @@
 - **시뮬레이터:** 제조사 모듈 `src/mocks/<brand>.ts`의 `SIMULATORS`에 모델 id로 등록하고 `?demo=<모델 id>`로 엽니다.
   여러 제조사가 쓰는 프로토콜의 시뮬레이터는 `src/mocks/<protocol>.ts`에 둡니다 (예: `walkplay.ts`). 새 제조사만 `src/mocks/index.ts`에 추가합니다.
   문서에 적힌 응답과 실기기에서 잡은 응답 형식대로 답하게 합니다. 줄임 이름(`alias`)은 예전 링크용이라 새 모델에는 두지 않습니다.
+  FiiO 시뮬레이터(`MockFiioLink`)는 옵션(`FiioSimOptions`: 리포트 ID, 프레임 길이, 응답 형식, 밴드 수, 프리셋, 스위치 등)으로 모델마다 한 줄씩 등록합니다.
+  시뮬레이터가 지어낸 값(내장 프리셋의 밴드 값 등)은 주석에 지어낸 값이라고 적습니다.
 - **테스트:** 실제 wasm과 시뮬레이터로 하는 러너 테스트를 제조사 파일 `test/<brand>.test.ts`에 추가합니다 (없으면 만들고 `beforeAll(initWasm)`).
   `test/session.test.ts`는 러너 자체의 테스트입니다.
 - **화면 확인:** 헤드리스 Chrome으로 `?demo=<model>`을 열어 스크린샷을 찍고, CDP로 조작해 나가는 프레임을 확인합니다.
@@ -160,3 +166,6 @@
 | 배터리가 있는 장비 | BTR25는 USB를 뽑아도 꺼지지 않음 | 저장 여부는 전원을 완전히 껐다 켜서 확인 |
 | 공식 앱의 저장 단계가 필요 없음 | BTR25는 밴드 쓰기만으로 값이 남는데 공식 웹앱은 `0x19` 저장을 따로 보냄 | 실기기로 확인하고, 필요 없는 플래시 쓰기는 빼기 |
 | 백그라운드 탭의 타이머 지연 | 대기 시간이 1초로 늘어남 | 동작에는 문제없음. 로그 해석할 때만 참고 |
+| 커뮤니티 자료의 밴드 수가 틀림 | devicePEQ는 FiiO FX17·FP3·OAK NANO를 10밴드, TINY A/B·JIEZI를 5밴드로 적었지만 제품 페이지는 8밴드, 10밴드 | 밴드 수는 제품 페이지에서 확인하고, 드라이버는 장치가 보고한 밴드 수가 모델과 다르면 EQ를 건드리지 않기 (FiiO 드라이버의 밴드 수 검사) |
+| 공식 앱이 PID가 아니라 product string으로 모델을 고름 | FiiO Control은 VID `0x2972` 전체를 열고 `HIDDevice.productName`으로 모델을 정함. 대부분의 PID는 공개 자료에 없음 | `name_filters`와 `product_names`로 식별. 필터는 공식 앱의 목록에서 부트로더·복구 장치를 뺀 것만 |
+| 커뮤니티 구현의 명령 이름이 틀림 | devicePEQ는 FiiO BTR17·K17·K19의 "저장"을 `0x21`로 적었지만 공식 앱에서 `0x21`은 공장 초기화 | 명령의 뜻은 공식 앱으로 확인. 커뮤니티 구현의 명령은 공식 앱이 같은 용도로 보낼 때만 씀 |
