@@ -99,6 +99,25 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | BT11, Air Link | USB 블루투스 송신기. 공식 웹앱은 블루투스 설정(코덱, 페어링, 이름, LED)만 바꾸고 EQ 화면이 없습니다. 그 설정은 dacctl이 보내지 않는 블루투스 명령(`0x40`–`0x51`)으로 씁니다 | 같음 |
 | FG3, JD1 GAMING, GAME ENGINE, GAME ENGINE MINI, SNOWSKY MAGE, KG13, QX11 (게임 모드, PID `0x4014`) | 게이밍 화면: 게임·시네마 프리셋 번호가 1바이트를 넘어(257–260 등) dacctl의 프리셋 표현에 맞지 않고, 장치가 먼저 보내는 상태 보고, 마이크·잔향·7.1 같은 모델별 기능이 많습니다. 따로 조사하고 코어를 바꿔야 합니다 | 같음 |
 
+### SHANLING
+
+공식 제어 소프트웨어는 Android용 Eddict Player의 "USB Control" 화면 하나입니다. 모델별 전송과 출처는 [SHANLING 개요](shanling/overview.md)에 있습니다.
+코어: `crates/dacctl-core/src/devices/shanling/`. VID `0x20B1`은 XMOS의 것이라 모델마다 공식 앱이 받는 PID와 product string으로 찾습니다.
+
+프로토콜: [SHANLING AA 55 HID](shanling/aa55.md) (`aa55.rs`, 리포트 `0x01`의 40바이트 `AA 55` 프레임).
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| UA6 | USB HID | [shanling/ua6.md](shanling/ua6.md) | L2 구현 (공식 Android 앱 Eddict Player 2.3.8 기준: 볼륨, 게인, DAC 모드, 디지털 필터, 밸런스, 동축 출력, 버튼 기능, 화면 설정. 글꼴·글꼴 색은 뺌) | Unverified |
+| UA6 II | USB HID | [shanling/ua6-ii.md](shanling/ua6-ii.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, DAC 모드, 디지털 필터, 밸런스, 버튼 기능, 화면 설정) | Unverified |
+
+지원하지 않는 모델 (product string은 공식 앱의 것. 이 문자열의 장치를 고르면 웹앱이 아래 이유를 알려 줌):
+
+| 모델 | 이유 | 출처 |
+| --- | --- | --- |
+| UA1, UA1 Pro, UA2, UA3, UA1s, UA1 Plus, UA2 Plus, UA4, UA5 | 공식 앱이 USB HID가 아니라 USB 제어 전송의 벤더 요청(`bmRequestType 0x43`/`0xC3`, `bRequest 0xA0`/`0xA1`, `wIndex 0x09A0`)으로 제어합니다. WebHID로는 보낼 수 없고 dacctl에는 WebUSB 전송이 없습니다 | 공식 앱 Eddict Player 2.3.8 정적 분석, 2026-12-07 ([SHANLING 개요](shanling/overview.md#usb-벤더-요청-ua1-ua1-pro-ua2-ua3-ua1s-ua1-plus-ua2-plus-ua4-ua5)) |
+| UA Mini | 공식 앱이 HID 클래스 SET_REPORT로 코덱(I2C 주소 `0x60`) 레지스터와 USB 칩 EEPROM에 값을 직접 씁니다. dacctl은 레지스터 명령을 보내지 않습니다 | 같음 ([SHANLING 개요](shanling/overview.md#ua-mini-코덱-레지스터와-eeprom-직접-쓰기)) |
+
 ## 공통 프로토콜 문서
 
 - [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite, DC07 Pro, DC07 Ultra, DC-Nunchaku가 쓰는 8바이트 HID 프로토콜

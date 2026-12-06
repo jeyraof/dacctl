@@ -9,6 +9,7 @@ import type { HidLink } from "../link.ts";
 import { SIMULATORS as FIIO } from "./fiio.ts";
 import { SIMULATORS as IBASSO } from "./ibasso.ts";
 import { SIMULATORS as NICEHCK } from "./nicehck.ts";
+import { SIMULATORS as SHANLING } from "./shanling.ts";
 
 export interface Simulator {
   /**
@@ -23,7 +24,7 @@ export interface Simulator {
 /** Simulators by model id. */
 export type Simulators = Readonly<Record<string, Simulator>>;
 
-const SIMULATORS = new Map<string, Simulator>(Object.entries({ ...IBASSO, ...NICEHCK, ...FIIO }));
+const SIMULATORS = new Map<string, Simulator>(Object.entries({ ...IBASSO, ...NICEHCK, ...FIIO, ...SHANLING }));
 
 /** The simulator a `?demo=` value names by model id or alias, with its model id. */
 export function findSimulator(demo: string): (Simulator & { modelId: string }) | undefined {
