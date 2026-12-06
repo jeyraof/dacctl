@@ -541,6 +541,32 @@ impl JsDriver {
         let requests = self.inner.set_eq(&eq_from_js(eq)?)?;
         Ok(requests.into_iter().map(DeviceRequest::from).collect())
     }
+
+    /// What to send every `intervalMs` while connected (a heartbeat some devices need), or `undefined`.
+    /// Ask once the init requests are done and again at each tick; stop when it returns `undefined`.
+    pub fn keepalive(&self) -> Option<Keepalive> {
+        self.inner.keepalive().map(|k| Keepalive { interval_ms: k.interval_ms, requests: k.requests })
+    }
+}
+
+/// Requests to repeat while connected, and how often.
+#[wasm_bindgen]
+pub struct Keepalive {
+    interval_ms: u32,
+    requests: Vec<core::Request>,
+}
+
+#[wasm_bindgen]
+impl Keepalive {
+    #[wasm_bindgen(getter, js_name = intervalMs)]
+    pub fn interval_ms(&self) -> u32 {
+        self.interval_ms
+    }
+
+    /// The requests to send at each tick, in order.
+    pub fn requests(&self) -> Vec<DeviceRequest> {
+        self.requests.iter().cloned().map(DeviceRequest::from).collect()
+    }
 }
 
 /// One packet to send, and how to recognise its reply.

@@ -58,6 +58,8 @@ interface WaitingSet {
  * - After each request the session waits `settleMs`, then sends whatever `driver.takeRequests()`
  *   returns before the remaining requests.
  * - A request marked `padToReportSize` is zero-padded to the device's output report length.
+ * - Once the init queries are done, whatever `driver.keepalive()` returns (a heartbeat some devices need)
+ *   is sent every `intervalMs` in the same queue, for as long as it returns something.
  */
 export class Session {
   private queue: Promise<unknown> = Promise.resolve();
@@ -65,6 +67,8 @@ export class Session {
   private waitingSets = new Map<string, WaitingSet>();
   private stopInput: () => void;
   private closed = false;
+  private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
+  private keepaliveQueued = false;
 
   constructor(
     private readonly link: HidLink,
@@ -85,6 +89,7 @@ export class Session {
       await this.runAll(this.driver.initRequests(), async (request) => {
         if (!(await this.run(request))) unanswered++;
       });
+      this.startKeepalive();
       return unanswered;
     });
   }
@@ -123,9 +128,49 @@ export class Session {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.stopKeepalive();
     this.stopInput();
     this.reply?.resolve(false);
     await this.link.close();
+  }
+
+  /** Starts the driver's keepalive timer, if it wants one and none runs yet. */
+  private startKeepalive(): void {
+    if (this.closed || this.keepaliveTimer !== null) return;
+    const keepalive = this.driver.keepalive();
+    if (!keepalive) return;
+    const interval = keepalive.intervalMs;
+    keepalive.free();
+    this.keepaliveTimer = setInterval(() => this.sendKeepalive(), interval);
+  }
+
+  private stopKeepalive(): void {
+    if (this.keepaliveTimer !== null) clearInterval(this.keepaliveTimer);
+    this.keepaliveTimer = null;
+  }
+
+  /**
+   * Queues one keepalive behind whatever is running, asking the driver again when its turn comes. A tick
+   * while the last one still waits adds nothing.
+   */
+  private sendKeepalive(): void {
+    if (this.closed || this.keepaliveQueued) return;
+    this.keepaliveQueued = true;
+    void this.enqueue(async () => {
+      this.keepaliveQueued = false;
+      const keepalive = this.driver.keepalive();
+      if (!keepalive) {
+        this.stopKeepalive();
+        return;
+      }
+      const requests = keepalive.requests();
+      keepalive.free();
+      await this.runAll(requests, async (request) => {
+        await this.run(request);
+      });
+    }).catch(() => {
+      this.keepaliveQueued = false;
+    });
   }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {

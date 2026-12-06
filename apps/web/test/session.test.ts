@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { type DeviceRequest, Driver, type Update } from "../wasm/dacctl_wasm.js";
 import type { HidLink } from "../src/link.ts";
 import { MockHid8Link } from "../src/mocks/ibasso.ts";
@@ -148,6 +148,7 @@ describe("Session rules", () => {
     const driver = {
       initRequests: () => [stubRequest([1, 2, 3], true), stubRequest([4, 5])],
       takeRequests: () => [],
+      keepalive: () => undefined,
     } as unknown as Driver;
     const log: LogEntry[] = [];
     await new Session(link, driver, { onLog: (e) => log.push(e) }).init();
@@ -164,5 +165,50 @@ describe("Session rules", () => {
     } as unknown as Driver;
     await new Session(link, driver).set("eq_enabled", 1);
     expect(sent).toEqual([[0xa], [0xc], [0xb]]);
+  });
+
+  describe("keepalive", () => {
+    afterEach(() => void vi.useRealTimers());
+
+    /** A keepalive as the wasm driver returns it. */
+    const keepalive = (data: number[]) => ({ intervalMs: 1000, requests: () => [stubRequest(data)], free: () => undefined });
+
+    it("sends the driver's keepalive at its interval once init is done, asking again each time", async () => {
+      vi.useFakeTimers();
+      const { link, sent } = stubLink();
+      let ticks = 2;
+      const driver = {
+        initRequests: () => [stubRequest([1])],
+        takeRequests: () => [],
+        // Asked once after init, then at each tick; nothing after the second ask.
+        keepalive: () => (ticks-- > 0 ? keepalive([9]) : undefined),
+      } as unknown as Driver;
+      await new Session(link, driver).init();
+      expect(sent).toEqual([[1]]);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(sent).toEqual([[1]]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent).toEqual([[1], [9]]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sent).toEqual([[1], [9]]);
+    });
+
+    it("sends what the driver queued after a keepalive, and stops when closed", async () => {
+      vi.useFakeTimers();
+      const { link, sent } = stubLink();
+      const queued = [[stubRequest([7])]];
+      const driver = {
+        initRequests: () => [],
+        takeRequests: () => queued.shift() ?? [],
+        keepalive: () => keepalive([9]),
+      } as unknown as Driver;
+      const session = new Session(link, driver);
+      await session.init();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(sent).toEqual([[9], [7], [9]]);
+      await session.close();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sent).toHaveLength(3);
+    });
   });
 });

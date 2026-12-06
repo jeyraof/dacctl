@@ -99,12 +99,21 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | BT11, Air Link | USB 블루투스 송신기. 공식 웹앱은 블루투스 설정(코덱, 페어링, 이름, LED)만 바꾸고 EQ 화면이 없습니다. 그 설정은 dacctl이 보내지 않는 블루투스 명령(`0x40`–`0x51`)으로 씁니다 | 같음 |
 | FG3, JD1 GAMING, GAME ENGINE, GAME ENGINE MINI, SNOWSKY MAGE, KG13, QX11 (게임 모드, PID `0x4014`) | 게이밍 화면: 게임·시네마 프리셋 번호가 1바이트를 넘어(257–260 등) dacctl의 프리셋 표현에 맞지 않고, 장치가 먼저 보내는 상태 보고, 마이크·잔향·7.1 같은 모델별 기능이 많습니다. 따로 조사하고 코어를 바꿔야 합니다 | 같음 |
 
+### TOPPING
+
+프로토콜: [TOPPING HID](topping/hid.md). 코어: `crates/dacctl-core/src/devices/topping/`. 모델은 USB `152A:8750`과 product string으로 식별합니다.
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| DX5 II | USB HID | [topping/dx5-ii.md](topping/dx5-ii.md) | L2 구현 (공식 웹앱 기준: PCM 필터, 헤드폰 게인, 밸런스, 극성, 화면, 11밴드 PEQ 설정 고르기·저장 (피킹만 편집), 하트비트) | Unverified |
+
 ## 공통 프로토콜 문서
 
 - [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite, DC07 Pro, DC07 Ultra, DC-Nunchaku가 쓰는 8바이트 HID 프로토콜
 - [iBasso HID64](ibasso/hid64.md): DC04 Ultra, Macchiato, D18이 쓰는 리포트 `0x4B` 프로토콜 (63바이트, 명령 `0x3F`가 HID8 그룹 명령을 실어 나름)
 - [WalkPlay HID](walkplay/hid.md): NiceHCK Octave 등 여러 브랜드의 DSP 동글이 쓰는 리포트 `0x4B` 프로토콜
 - [FiiO HID](fiio/hid.md): FiiO BTR25 등 FiiO·JadeAudio·SNOWSKY 장비가 쓰는 프로토콜 (`AA 0A` / `BB 0B` 프레임, CRC-8, 리포트 `0x07` 등). 장치는 product string으로 식별
+- [TOPPING HID](topping/hid.md): TOPPING Home WEB 공식 웹앱이 제어하는 TOPPING 장비(`152A:8750`)의 16바이트 프레임 (`22 33 … 66 77`, CRC-16), 여러 프레임 값, PEQ 설정 형식, 하트비트. 장치는 product string으로 식별
 
 ## 작성 규칙
 

@@ -14,6 +14,8 @@
 //!    [`Packet::HidOutputPadded`] data is zero-padded to the device's output report length first.
 //! 3. Pass **every** input report, with its report id, to [`Driver::handle_input`], whether or not a
 //!    request is waiting.
+//! 4. Once the init requests are done, send what [`Driver::keepalive`] returns every
+//!    [`Keepalive::interval_ms`] for as long as it returns something (a heartbeat some devices need).
 //!
 //! ```
 //! use dacctl_core::{identify, HidDeviceInfo, SettingId, Update};
@@ -45,7 +47,7 @@ mod model;
 mod registry;
 mod transport;
 
-pub use driver::{Driver, Error, Update};
+pub use driver::{Driver, Error, Keepalive, Update};
 pub use eq::{DevicePresets, Eq, EqBand, EqPreset, EqSpec, FilterType};
 pub use model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec, Unit, UnsupportedModel};
 pub use registry::{hid_filters, identify, identify_unsupported, models, unsupported};
