@@ -118,7 +118,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   `wasm-bindgen` 버전과 정확히 같아야 합니다: `cargo install wasm-bindgen-cli --version <버전> --locked`.
 - **JS API:** `models()`, `unsupportedModels()`, `hidFilters()`, `identify(vid, pid, name)`, `identifyUnsupported(vid, pid, name)`, `new Driver(modelId)`.
   설정은 `SettingId::key()` 문자열(`"gain"` 등)로 다룹니다. 타입은 생성된 `wasm/dacctl_wasm.d.ts`에 있습니다.
-- **화면 구성:** 왼쪽 사이드바 맨 위에 로고와 접기 버튼, 그 아래 지원 장비 목록(제조사 이름별, 제품 사진), 맨 아래에 "Connect device"와 테마 버튼이 있고,
+- **화면 구성:** 왼쪽 사이드바 맨 위에 로고와 접기 버튼, 그 아래 지원 장비 목록(제조사 이름별, 제품 사진), 맨 아래에 "Connect device"와 언어 버튼, 테마 버튼이 있고,
   오른쪽에 연결한 장치의 설정과 EQ(열린 장치가 없으면 시작 화면), 본문 맨 아래에 Protocol log를 여닫는 줄이 있습니다. 장비 목록은 사이드바 안에서 따로 스크롤되므로 로고 줄과 아래 버튼은 늘 보입니다. 열린 장비는 목록 맨 위 "Connected" 묶음으로 올라가고 상태("Reading settings…",
   "Connected", "Simulated")를 보여 주며, 나머지는 제조사별로 흐리게 보입니다.
   나머지 중 Verified 모델은 "Supported", Unverified 모델은 "Unverified" 묶음에 있습니다 (빈 묶음은 숨김).
@@ -158,15 +158,44 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   목록은 wasm을 읽은 뒤 만들어지므로, 저장된 상태를 화면에 넣기 전에 적용합니다 (키와 기본값은 `src/prefs.ts`). "Connected"와 "Supported"는 접히지 않습니다.
 - **사이드바 접기:** 로고 오른쪽 버튼("Collapse sidebar"/"Expand sidebar")으로 사이드바를 56px 너비의 레일로 접고 폅니다. 레일에는 접기 버튼, 연결된 장비의 사진
   (마우스를 올리거나 키보드로 초점을 주면 오른쪽에 제조사, 이름과 Verified 표시 또는 "Unverified" 꼬리표, 상태, 읽은 펌웨어 버전을 담은 작은 카드가 나오고 Escape로 닫힘.
-  같은 내용이 버튼의 접근 가능한 이름이 됨, 예: "BTR25, FiiO, Verified, Simulated"), 아이콘으로 바뀐 "Connect device"와 테마 버튼만 남고, Supported·Unverified·Unsupported 목록과 다시 읽기·연결 끊기 아이콘은 숨깁니다.
+  같은 내용이 버튼의 접근 가능한 이름이 됨, 예: "BTR25, FiiO, Verified, Simulated"), 아이콘으로 바뀐 "Connect device"와 그 아래 언어 버튼, 테마 버튼만 남고, Supported·Unverified·Unsupported 목록과 다시 읽기·연결 끊기 아이콘은 숨깁니다.
   좁은 화면(760px 이하, 사이드바가 본문 위에 놓임)에서 접으면 같은 버튼들이 한 줄짜리 머리줄이 되고, 풍선 도움말과 장비 카드는 아래로 열립니다.
   접힘 여부는 브라우저 localStorage `dacctl.sidebarCollapsed`("1"/"0")에 저장하고, 처음에는 펼쳐져 있습니다. 여닫을 때 너비가 짧게 바뀌는 효과는 `prefers-reduced-motion`이면 끕니다.
 - **테마:** 사이드바 아래 테마 버튼으로 밝은 테마와 어두운 테마를 오갑니다. 아이콘은 바꿀 테마를 보여 줍니다(밝을 때 달, 어두울 때 해).
   고른 적이 없으면 시스템 설정을 따르고, 고르면 localStorage `dacctl.theme`("light"/"dark")에 저장합니다.
   색은 `style.css` 맨 위의 팔레트 하나에서 옵니다: 색마다 `light-dark(밝은 색, 어두운 색)`이고, 고른 테마는 `<html data-theme>`로 `color-scheme`을 고정하므로
   Chrome 기본 컨트롤(select, 슬라이더, 스크롤바)도 같이 바뀝니다. 빌드(lightningcss)는 `light-dark()`를 오래된 Chrome용 변수 조합으로 바꿔 내보내지만 동작은 같습니다.
-  두 설정(`data-sidebar`, `data-theme`)은 `index.html` `<head>`의 인라인 스크립트가 첫 그리기 전에 적용하므로 새로고침해도 기본값이 잠깐 보이지 않습니다.
-  그 뒤는 [`src/shell.ts`](../apps/web/src/shell.ts)가 맡고, 키와 값은 [`src/prefs.ts`](../apps/web/src/prefs.ts)와 같아야 합니다 (`test/prefs.test.ts`가 인라인 스크립트를 실행해 확인).
+  세 설정(`data-sidebar`, `data-theme`, `lang`)은 `index.html` `<head>`의 인라인 스크립트가 첫 그리기 전에 적용하므로 새로고침해도 기본값이 잠깐 보이지 않습니다.
+  그 뒤는 [`src/shell.ts`](../apps/web/src/shell.ts)가 맡고, 키와 값, 기본 언어를 고르는 규칙은 [`src/prefs.ts`](../apps/web/src/prefs.ts)와 같아야 합니다 (`test/prefs.test.ts`가 인라인 스크립트를 실행해 확인).
+- **언어:** 영어와 한국어. 사이드바 아래 테마 버튼 왼쪽의 언어 버튼 하나로 오갑니다. 버튼은 바꿀 언어의 국기(영어일 때 태극기, 한국어일 때 미국 국기)를 보여 주고,
+  풍선 도움말과 접근 가능한 이름도 바꿀 언어로 씁니다("한국어로 보기"/"View in English", 버튼에 그 언어의 `lang`).
+  국기는 이모지가 아니라 `shell.ts`의 인라인 SVG입니다(Windows Chrome은 국기 이모지를 글자 두 개로 보여 줌). 태극기는 국기법 시행령의 비율대로 그립니다:
+  태극 지름은 세로의 1/2, 4괘는 대각선 위에서 태극과 지름의 1/4 떨어져 건(왼쪽 위)·곤(오른쪽 아래)·감(오른쪽 위)·리(왼쪽 아래). 미국 국기는 13줄과 왼쪽 위 파란 칸(별은 점으로 줄임)입니다.
+  둘 다 3:2이고 밝은 테마에서 흰 부분이 보이도록 옅은 테두리가 있습니다.
+  고른 언어는 localStorage `dacctl.lang`("en"/"ko")에 저장합니다. 고른 적이 없으면 브라우저 언어(`navigator.languages`, 없으면 `navigator.language`)를 앞에서부터 보고
+  처음 나오는 한국어(`ko`, `ko-*`)나 영어를 고르고, 둘 다 없으면 영어입니다(`preferredLang`). 인라인 스크립트가 이 결과를 첫 그리기 전에 `<html lang>`에 넣고,
+  [`src/i18n.ts`](../apps/web/src/i18n.ts)가 시작할 때 `<html lang>`을 한 번 읽어 그 언어로 화면을 만듭니다.
+  **바꾸면 페이지를 다시 불러옵니다** (저장한 뒤 `location.reload()`). 모든 화면 조각을 그 자리에서 다시 그리지 않아도 되고, 다시 불러와도 잃는 것이 거의 없기 때문입니다:
+  허용한 WebHID 장치는 자동으로 다시 연결해 설정을 읽기만 하고(쓰기 없음), `?demo=`는 시뮬레이터를 그대로 열고, Protocol log는 `sessionStorage`에 남습니다.
+  열린 장치의 EQ 패널에 아직 적용하지 않은 편집("Edited, not applied", `EqPanel.hasUnappliedEdits()`)이 있을 때만 지금 언어로 `confirm()`을 띄우고, 취소하면 아무것도 하지 않습니다.
+  - **문구:** 화면의 모든 문구는 `i18n.ts`의 메시지 목록 `en`과 `ko`에서 옵니다. `t(key, params)`는 `{name}` 자리를 채우고, 수가 들어가는 문구는 복수형(`one`/`other`, `Intl.PluralRules`)을 고릅니다.
+    문장 안에 굵은 글자나 버튼이 있는 문구는 `tNodes()`로 그 자리에 요소를 넣습니다. `ko`는 `en`과 키가 같아야 해서(타입 검사) 빠진 번역은 빌드가 막고,
+    `test/i18n.test.ts`가 자리 표시자가 같은지, 한국어가 영어를 그대로 베끼지 않았는지 확인합니다. `index.html`의 고정 문구도 영어를 쓰지 않고 `data-i18n`(글자), `data-i18n-label`(`aria-label`),
+    `data-i18n-tip`(풍선 도움말) 키만 두며 `shell.ts`가 시작할 때 채웁니다.
+  - **한국어 문체:** 해요체입니다. 버튼과 이름표는 명사형("장치 연결", "장치에 적용", "되돌리기")이고, 용어는 문서와 같게 씁니다(장치, 연결, 적용, 시뮬레이터, 실기기).
+  - **두 언어에서 같은 것:** 모델과 제조사 이름, 상태 이름 Verified·Unverified·Unsupported(묶음 제목, 꼬리표, 확인 표시의 풍선 도움말. 둘러싼 문장은 번역),
+    Protocol log의 내용(GitHub 보고에 붙여 넣음. 로그를 여닫는 단추와 Copy·Clear는 번역), GitHub 장비 보고 양식. 브라우저가 돌려주는 오류 문구(WebHID의 `DOMException`)도 그대로 붙습니다.
+    러너의 오류(`SessionError`: 연결 끊김, 응답 없음)는 로그에는 영어로, 알림에는 지금 언어로 씁니다.
+  - **코어의 문구:** 코어는 설정 이름, 선택지 이름, 지원하지 않는 모델의 요약과 이유를 영어로만 줍니다. 코어 문자열은 바꾸지 않고
+    웹의 [`src/core-text.ts`](../apps/web/src/core-text.ts)가 안정된 키로 옮깁니다: 설정은 `SettingSpec.key`(모델마다 영어 이름이 다른 키는 영어 이름별로),
+    선택지는 `Choice.key`(한 설정에만 다른 말이 필요하면 `<설정 키>.<선택지 키>`), 지원하지 않는 모델은 같은 이유를 가진 모델끼리 같은 영어 `summary`별로,
+    번역한 영어 `reason`을 함께 적어 코어의 이유가 바뀌면 다시 번역할 때까지 영어로 보입니다. 코어 경고(`Update::Warning`)는 알려진 문장만 옮깁니다. 번역이 없으면 코어의 영어를 그대로 씁니다.
+    **이름은 옮기지 않습니다:** `NAMED_CHOICES`의 설정(디지털 필터, DSD 필터, DAC 모드, PCM 트림, EQ 프리셋)의 선택지는 제조사가 붙인 이름, 모드 부호, dB 값이라 두 언어에서 같고
+    ("FAST-LL", "NOS", "Phase-compensated Fast (D1)", "USER1", "Rock"), 코어의 공식 EQ 프리셋 이름("Balanced")과 EQ 필터의 짧은 이름(PK, LS…)도 같습니다.
+    낮음·높음, 켬·끔, 시간, 색, 언어 같은 보통 낱말과 EQ 필터 종류의 긴 이름(피킹, 로우 셸프…)은 옮깁니다.
+    `test/core-text.test.ts`가 wasm의 `models()`와 `unsupportedModels()`에 있는 모든 설정, 선택지, 지원하지 않는 모델을 훑어 한국어가 없으면 실패합니다.
+  - **조판:** 한국어(`:lang(ko)`)는 낱말 안에서 줄을 바꾸지 않고(`word-break: keep-all`), 대문자로 넓게 띄운 작은 이름표의 자간을 줄입니다.
+    선택지를 단추로 둘지 메뉴로 둘지(`controls.ts`)는 설정이 두 언어에서 같은 모양이 되도록 코어의 영어 이름 길이로 정합니다.
 - **파비콘:** `public/favicon.svg`(파란 타일 위 EQ 슬라이더 셋)와 이것을 헤드리스 Chrome으로 그린 `public/favicon-32.png`(SVG 파비콘을 쓰지 않는 Safari용), `public/apple-touch-icon.png`(180px, 모서리까지 채운 정사각형)입니다. SVG를 바꾸면 PNG도 다시 그립니다.
 - **제품 사진:** `src/assets/devices/<brand>/<model>.webp`가 모델 id `<brand>.<model>`의 사진입니다. `src/devices.ts`가 `import.meta.glob`으로 모두 읽으므로 사진만 넣으면 됩니다.
   원본 주소는 제조사 폴더의 `README.md`에 적습니다.
@@ -178,12 +207,12 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   `insecure`(보안 컨텍스트가 아님, 곧 HTTPS도 `localhost`도 아님. Chrome은 이때 `navigator.hid`도 숨기므로 맨 먼저 봄),
   `unsupported`(`navigator.hid`가 없음: Firefox, Safari, 모바일 브라우저),
   `blocked`(권한 정책이 `hid`를 막음: `allow="hid"` 없이 다른 출처의 iframe에 들어간 경우. `document.permissionsPolicy`, 없으면 `document.featurePolicy`로 확인).
-  사용자 에이전트 문자열은 보지 않습니다. 문구는 같은 파일의 `HID_BLOCKER_TEXT`에 있습니다.
+  사용자 에이전트 문자열은 보지 않습니다. 문구는 같은 파일의 `hidBlockerText(reason)`이 `i18n.ts`의 메시지(`blocker.*`)로 만듭니다.
   이때 "Connect device"는 `disabled`가 아니라 `aria-disabled="true"`로 흐리게 보이지만 눌립니다. Connect를 누르거나 목록에서 장비를 누를 때마다
   본문 맨 위 알림(`#notice`, `role="alert"`)에 이유와 시뮬레이터 안내를 보여 줍니다. 같은 알림이 이미 떠 있으면 알림이 화면에 다 보이게 스크롤한 뒤 잠깐 강조하고
   (`prefers-reduced-motion`이면 강조와 부드러운 스크롤 없음), 화면 낭독기가 다시 읽도록 문구 끝에 줄바꿈 없는 공백(U+00A0)을 번갈아 붙였다 뗍니다.
   Connect의 접근 가능한 이름과 레일의 풍선 도움말에도 이유가 붙습니다(예: "Connect device: not available in this browser").
-  처음 화면에서는 경고를 띄우지 않습니다. 시작 화면의 소개 문단을 이유를 설명하는 한 문장(`HID_BLOCKER_TEXT[…].intro`)으로 바꾸고,
+  처음 화면에서는 경고를 띄우지 않습니다. 시작 화면의 소개 문단을 이유를 설명하는 한 문장(`hidBlockerText(…).intro`)으로 바꾸고,
   소개와 Verified 카드의 Connect도 `aria-disabled="true"`로 흐리게 보이며(그 문장이 `aria-describedby`) 누르면 같은 알림을 띄웁니다.
   Unverified 타일은 사이드바 목록처럼 그대로 보이고, 누르면 알림을 띄웁니다.
   시뮬레이터(`?demo=`, 시작 화면의 "Try simulator", 시뮬레이터 중 목록에서 다른 시뮬레이터로 바꾸기)는 그대로 됩니다.

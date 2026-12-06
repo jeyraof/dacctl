@@ -1,4 +1,6 @@
 import type { ModelInfo, UnsupportedModelInfo } from "../wasm/dacctl_wasm.js";
+import { unsupportedText } from "./core-text.ts";
+import { t } from "./i18n.ts";
 import { icon, iconButton, svgIcon } from "./icons.ts";
 import { type ListSection, loadSectionOpen, saveSectionOpen } from "./prefs.ts";
 
@@ -82,8 +84,8 @@ export function seal(): HTMLElement {
 export function verifiedMark(focusable = false): HTMLElement {
   const mark = seal();
   mark.setAttribute("role", "img");
-  mark.setAttribute("aria-label", "Verified");
-  mark.dataset.tip = "Verified";
+  mark.setAttribute("aria-label", t("status.verified"));
+  mark.dataset.tip = t("status.verified");
   if (focusable) mark.tabIndex = 0;
   return mark;
 }
@@ -407,7 +409,7 @@ function reasonCard(container: () => HTMLElement) {
   const show = (anchor: HTMLElement, model: UnsupportedModelInfo) => {
     vendor.textContent = model.vendor;
     name.textContent = model.name;
-    reason.textContent = model.reason;
+    reason.textContent = unsupportedText(model).reason;
     if (!row) {
       if (native) element.showPopover();
       else element.hidden = false;
@@ -457,7 +459,8 @@ export function createDeviceList({ models, unsupported, onPick, reportUrl }: Dev
   // the mouse also shows the reason in a card beside the list, unless it is already shown.
   const reasonHover = reasonCard(() => root.parentElement ?? root);
   const unsupportedRows: Row[] = unsupported.map((model) => {
-    const reason = el("p", { className: "unsupported-reason", id: `unsupported-reason-${model.id}` }, model.reason);
+    const text = unsupportedText(model);
+    const reason = el("p", { className: "unsupported-reason", id: `unsupported-reason-${model.id}` }, text.reason);
     reason.hidden = true;
     const button = el(
       "button",
@@ -467,11 +470,11 @@ export function createDeviceList({ models, unsupported, onPick, reportUrl }: Dev
         "span",
         { className: "unsupported-text" },
         el("span", { className: "unsupported-name" }, model.name),
-        el("span", { className: "unsupported-summary" }, model.summary),
+        el("span", { className: "unsupported-summary" }, text.summary),
       ),
     );
     // Named like a device button, with a pause between the name and the summary.
-    button.setAttribute("aria-label", `${model.name}, ${model.summary}`);
+    button.setAttribute("aria-label", `${model.name}, ${text.summary}`);
     button.setAttribute("aria-expanded", "false");
     button.setAttribute("aria-controls", reason.id);
     button.addEventListener("click", () => {
@@ -486,9 +489,9 @@ export function createDeviceList({ models, unsupported, onPick, reportUrl }: Dev
     return { vendor: model.vendor, li: el("li", { className: "unsupported-row" }, button, reason) };
   });
 
-  const reread = iconButton("Re-read settings", icon("M20 12a8 8 0 1 1-2.34-5.66", "M20 4v4h-4"));
+  const reread = iconButton(t("sidebar.reread"), icon("M20 12a8 8 0 1 1-2.34-5.66", "M20 4v4h-4"));
   const disconnect = iconButton(
-    "Disconnect",
+    t("sidebar.disconnect"),
     // A chain link pulled apart, with marks at the break.
     icon("M9 7H7a5 5 0 0 0 0 10h2", "M15 7h2a5 5 0 0 1 0 10h-2", "M12 3v2", "M12 19v2"),
   );
@@ -497,23 +500,13 @@ export function createDeviceList({ models, unsupported, onPick, reportUrl }: Dev
   // The same words as the callout shown for an open unverified model (index.html).
   const help = helpPopover(
     "unverified-help",
-    "About Unverified models",
+    t("sidebar.helpLabel"),
+    el("p", {}, t("sidebar.help1")),
+    el("p", {}, t("sidebar.help2")),
     el(
       "p",
       {},
-      "Unverified models are built from the maker's official app but haven't been tested on a real device yet. " +
-        "They work the same: connect one and try it.",
-    ),
-    el(
-      "p",
-      {},
-      "If you own one, please report what works and what doesn't. Once someone confirms a model on a real " +
-        "device, it becomes Verified.",
-    ),
-    el(
-      "p",
-      {},
-      el("a", { className: "link-button", href: reportUrl, target: "_blank", rel: "noopener" }, "Report a device on GitHub"),
+      el("a", { className: "link-button", href: reportUrl, target: "_blank", rel: "noopener" }, t("sidebar.reportDevice")),
     ),
   );
 
@@ -523,21 +516,21 @@ export function createDeviceList({ models, unsupported, onPick, reportUrl }: Dev
   const connected = el(
     "section",
     { className: "device-section connected" },
-    el("h2", { className: "nav-title" }, "Connected"),
+    el("h2", { className: "nav-title" }, t("sidebar.connected")),
     el("section", { className: "vendor" }, connectedVendor, connectedList),
   );
   const collapsible: Record<ListSection, CollapsibleSection> = {
     unverified: collapsibleSection(
       "unverified",
-      "Unverified",
+      t("status.unverified"),
       items.filter((i) => !i.model.verified),
       help.button,
       help.popover,
     ),
-    unsupported: collapsibleSection("unsupported", "Unsupported", unsupportedRows),
+    unsupported: collapsibleSection("unsupported", t("status.unsupported"), unsupportedRows),
   };
   const sections = [
-    vendorSection("Supported", items.filter((i) => i.model.verified)),
+    vendorSection(t("sidebar.supported"), items.filter((i) => i.model.verified)),
     collapsible.unverified,
     collapsible.unsupported,
   ];
@@ -557,8 +550,8 @@ export function createDeviceList({ models, unsupported, onPick, reportUrl }: Dev
   /** Names `item`'s button by its details, such as "BTR25, FiiO, Verified, Connected, firmware 1.2". */
   const describe = (item: Item) => {
     const { name, vendor, verified } = item.model;
-    const details = [name, vendor, verified ? "Verified" : "Unverified", item.status.textContent ?? ""];
-    if (item === openItem && firmware) details.push(`firmware ${firmware}`);
+    const details = [name, vendor, t(verified ? "status.verified" : "status.unverified"), item.status.textContent ?? ""];
+    if (item === openItem && firmware) details.push(t("sidebar.firmware", { version: firmware }));
     item.button.setAttribute("aria-label", details.join(", "));
   };
 
@@ -566,21 +559,21 @@ export function createDeviceList({ models, unsupported, onPick, reportUrl }: Dev
     if (!openItem) return card.remove();
     const { name, vendor, verified } = openItem.model;
     cardVendor.textContent = vendor;
-    cardName.replaceChildren(name, verified ? seal() : el("span", { className: "device-card-tag" }, "Unverified"));
+    cardName.replaceChildren(name, verified ? seal() : el("span", { className: "device-card-tag" }, t("status.unverified")));
     cardStatus.textContent = openItem.status.textContent;
-    cardFirmware.textContent = firmware ? `Firmware ${firmware}` : "";
+    cardFirmware.textContent = firmware ? t("device.firmware", { version: firmware }) : "";
     cardFirmware.hidden = !firmware;
     openItem.button.append(card);
   };
 
-  const setActive = (modelId: string | null, label = "Connected") => {
+  const setActive = (modelId: string | null, label = t("device.connected")) => {
     const open = items.find((i) => i.model.id === modelId);
     if (open !== openItem) firmware = null;
     openItem = open;
     for (const item of items) {
       const active = item === open;
       item.button.dataset.state = active ? "active" : "idle";
-      item.status.textContent = active ? label : "Not connected";
+      item.status.textContent = active ? label : t("device.notConnected");
       describe(item);
       if (active) item.button.setAttribute("aria-current", "true");
       else item.button.removeAttribute("aria-current");

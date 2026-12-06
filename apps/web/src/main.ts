@@ -10,17 +10,19 @@ import init, {
   unsupportedModels,
 } from "../wasm/dacctl_wasm.js";
 import { type Control, createControl } from "./controls.ts";
+import { unsupportedText, warningText } from "./core-text.ts";
 import { createDeviceList, deviceImage, verifiedMark } from "./devices.ts";
 import { createEqPanel, EQ_PANEL_SETTINGS, type EqPanel } from "./eq.ts";
+import { t, tNodes } from "./i18n.ts";
 import { setTip } from "./icons.ts";
 import { type HidLink, WebHidLink } from "./link.ts";
 import { demoName, findSimulator } from "./mocks/index.ts";
-import { type LogEntry, Session } from "./session.ts";
+import { type LogEntry, Session, SessionError } from "./session.ts";
 import { setupShell } from "./shell.ts";
 import { createStartScreen } from "./start.ts";
-import { HID_BLOCKER_TEXT, type HidBlocker, hidBlocker } from "./support.ts";
+import { type HidBlocker, hidBlocker, hidBlockerText } from "./support.ts";
 
-// The sidebar and theme buttons work while the wasm core is still loading.
+// The sidebar, language and theme buttons work while the wasm core is still loading.
 const shell = setupShell();
 await init();
 
@@ -129,7 +131,7 @@ function answerAttempt(text: string): void {
 
 /** Answers an attempt to connect that can't work here. */
 function explainBlocker(reason: HidBlocker): void {
-  answerAttempt(HID_BLOCKER_TEXT[reason].notice);
+  answerAttempt(hidBlockerText(reason).notice);
 }
 
 /** How WebHID refuses a page whose permissions policy disallows `hid`. */
@@ -137,8 +139,15 @@ function isSecurityError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "SecurityError";
 }
 
+/** An error as the Protocol log shows it, in English. */
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** An error as the notices show it: the runner's own in the page's language, the browser's as it words them. */
+function uiMessage(error: unknown): string {
+  if (!(error instanceof SessionError)) return message(error);
+  return error.code === "noReply" ? t("error.noReply", { bytes: error.bytes }) : t("error.disconnected");
 }
 
 function hex4(n: number): string {
@@ -155,6 +164,9 @@ const unsupported = unsupportedModels();
 
 const heroVerified = verifiedMark(true);
 ui.deviceNameRow.append(heroVerified);
+// How to report an unverified model, naming the log's buttons as they read.
+const strong = (text: string) => Object.assign(document.createElement("strong"), { textContent: text });
+byId("report-howto").replaceChildren(...tNodes("callout.howto", { log: strong(t("log.title")), copy: strong(t("log.copy")) }));
 
 // Protocol log. Kept in sessionStorage so a reload or reconnect does not lose the evidence.
 
@@ -253,12 +265,12 @@ function applyUpdates(updates: Update[]): void {
       active.eq?.showSetting(update.key, update.value);
     }
     else if (update.type === "firmware") {
-      ui.firmware.textContent = `Firmware ${update.version}`;
+      ui.firmware.textContent = t("device.firmware", { version: update.version });
       deviceList.setFirmware(update.version);
     }
     else if (update.type === "warning") {
       logInfo("warn", update.text);
-      showNotice(update.text);
+      showNotice(warningText(update.text));
     }
     else active.eq?.show(active.session.driver.eq());
   }
@@ -271,7 +283,7 @@ async function change(key: string, value: number): Promise<void> {
     await current.session.set(key, value);
   } catch (error) {
     logInfo("error", `set ${key} = ${value}: ${message(error)}`);
-    showNotice(`Could not change this setting: ${message(error)}`);
+    showNotice(t("notice.setFailed", { error: uiMessage(error) }));
   } finally {
     if (active === current) {
       const value = current.session.driver.value(key);
@@ -312,7 +324,7 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
   ui.unverified.hidden = model.verified;
   ui.reportLink.href = reportUrl(model.id);
   ui.firmware.textContent = "";
-  deviceList.setActive(model.id, hid ? "Connected" : "Simulated");
+  deviceList.setActive(model.id, t(hid ? "device.connected" : "device.simulated"));
   ui.settings.replaceChildren(
     ...model.settings.filter((spec) => !inEqPanel.has(spec.key)).map((spec) => {
       const control = createControl(spec, (value) => void change(spec.key, value));
@@ -333,24 +345,19 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
 
 /** Runs the driver's status queries and reports the outcome. Used on connect and by "Re-read". */
 async function readSettings(current: Active): Promise<void> {
-  deviceList.setActive(current.modelId, "Reading…");
+  deviceList.setActive(current.modelId, t("device.reading"));
   deviceList.reread.disabled = true;
   deviceList.reread.classList.add("spinning");
   try {
     const unanswered = await current.session.init();
     if (active !== current) return;
-    deviceList.setActive(current.modelId, current.hid ? "Connected" : "Simulated");
-    if (unanswered > 0) {
-      showNotice(
-        `${unanswered} of the device's status queries got no reply. Settings that depend on them stay disabled. ` +
-          "Reconnecting the device may help.",
-      );
-    }
+    deviceList.setActive(current.modelId, t(current.hid ? "device.connected" : "device.simulated"));
+    if (unanswered > 0) showNotice(t("notice.unanswered", { count: unanswered }));
   } catch (error) {
     if (active !== current) return;
     logInfo("error", message(error));
     await stop();
-    showNotice(`Lost the device while reading its settings: ${message(error)}`);
+    showNotice(t("notice.lost", { error: uiMessage(error) }));
   } finally {
     deviceList.reread.disabled = false;
     deviceList.reread.classList.remove("spinning");
@@ -398,9 +405,11 @@ async function connectHid(device: HIDDevice, modelId: string): Promise<void> {
   try {
     await start(await WebHidLink.open(device), modelId, device);
   } catch (error) {
+    const reason = uiMessage(error);
     showNotice(
-      `Could not open ${device.productName || "the device"}: ${message(error)}. ` +
-        "Another tab or app (such as the vendor's web app) may be using it.",
+      device.productName
+        ? t("notice.openFailed", { name: device.productName, error: reason })
+        : t("notice.openFailedUnnamed", { error: reason }),
     );
   } finally {
     connecting = false;
@@ -421,7 +430,7 @@ async function requestDevice(model?: ModelInfo): Promise<void> {
   } catch (error) {
     // A permissions policy that `hidBlocker` could not see.
     if (isSecurityError(error)) explainBlocker("blocked");
-    else showNotice(`Could not open the device picker: ${message(error)}`);
+    else showNotice(t("notice.pickerFailed", { error: uiMessage(error) }));
     return;
   }
   if (devices.length === 0) return;
@@ -434,8 +443,16 @@ async function requestDevice(model?: ModelInfo): Promise<void> {
       return model ? [{ device, model }] : [];
     })[0];
     const d = known?.device ?? devices[0];
-    const what = `${d.productName || "This device"} (VID ${hex4(d.vendorId)}, PID ${hex4(d.productId)})`;
-    showNotice(known ? `${what} is not supported. ${known.model.reason}` : `${what} is not supported yet.`);
+    const what = t("notice.deviceIds", {
+      name: d.productName || t("notice.unnamedDevice"),
+      vid: hex4(d.vendorId),
+      pid: hex4(d.productId),
+    });
+    showNotice(
+      known
+        ? t("notice.unsupported", { device: what, reason: unsupportedText(known.model).reason })
+        : t("notice.unsupportedYet", { device: what }),
+    );
     return;
   }
   await stop();
@@ -488,7 +505,7 @@ function connectDevice(): void {
 const startScreen = createStartScreen({
   models: models(),
   unsupported,
-  blocker: blocker && HID_BLOCKER_TEXT[blocker],
+  blocker: blocker && hidBlockerText(blocker),
   onConnect: (model) => (model ? void openModel(model) : connectDevice()),
   onShowUnsupported: () => {
     shell.expandSidebar();
@@ -496,6 +513,10 @@ const startScreen = createStartScreen({
   },
 });
 ui.start.append(startScreen.root);
+
+// Switching the language reloads the page: a device reconnects and is read again, a simulator restarts,
+// and the log stays. Only EQ edits not applied yet would be lost, so the user is asked first.
+shell.guardLanguageSwitch(() => !active?.eq?.hasUnappliedEdits() || confirm(t("shell.langUnapplied")));
 
 deviceList.disconnect.addEventListener("click", () => void stop());
 deviceList.reread.addEventListener("click", () => {
@@ -511,7 +532,7 @@ ui.connect.addEventListener("click", connectDevice);
 
 if (blocker) {
   ui.connect.setAttribute("aria-disabled", "true");
-  setTip(ui.connect, HID_BLOCKER_TEXT[blocker].tip);
+  setTip(ui.connect, hidBlockerText(blocker).tip);
 } else {
   navigator.hid.addEventListener("connect", ({ device }) => {
     const picked = active ? null : pickDevice([device]);

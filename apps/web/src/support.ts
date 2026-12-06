@@ -1,3 +1,5 @@
+import { type Lang, lang, type MessageKey, translate } from "./i18n.ts";
+
 /**
  * Whether this page can reach USB devices over WebHID and, if not, why, with the words the UI uses to
  * say so. Pure: the environment comes in as an argument, so tests can fake each case.
@@ -57,28 +59,19 @@ export interface HidBlockerText {
   readonly notice: string;
   /** One calm sentence on the start screen (start.ts), in place of its lead paragraph. */
   readonly intro: string;
-  /** Connect's accessible name, and its tooltip in the collapsed sidebar. Starts with "Connect device". */
+  /** Connect's accessible name, and its tooltip in the collapsed sidebar. Starts with Connect's name ("Connect device: "). */
   readonly tip: string;
 }
 
-const TRY_SIMULATOR = "You can still try a simulated device.";
+/** Every reason, for tests. */
+export const HID_BLOCKERS: readonly HidBlocker[] = ["insecure", "unsupported", "blocked"];
 
-export const HID_BLOCKER_TEXT: Readonly<Record<HidBlocker, HidBlockerText>> = {
-  insecure: {
-    notice: `Connecting to USB devices needs a secure page. Open DACctl over HTTPS or on localhost. ${TRY_SIMULATOR}`,
-    intro: "USB devices can only be connected from a secure page; to use your DAC, open DACctl over HTTPS or on localhost.",
-    tip: "Connect device: needs HTTPS or localhost",
-  },
-  unsupported: {
-    notice:
-      "This browser can't connect to USB devices: it has no WebHID. Use Chrome or Edge on a computer (Windows, " +
-      `macOS, Linux or ChromeOS); Firefox, Safari and mobile browsers don't have it. ${TRY_SIMULATOR}`,
-    intro: "This browser can't connect to USB devices; to use your DAC, open DACctl in Chrome or Edge on a computer.",
-    tip: "Connect device: not available in this browser",
-  },
-  blocked: {
-    notice: `This page is embedded in a way that blocks USB access. Open DACctl in its own tab to connect. ${TRY_SIMULATOR}`,
-    intro: "USB access is blocked because DACctl is embedded in another page; to use your DAC, open it in its own tab.",
-    tip: "Connect device: blocked in this embedded page",
-  },
-};
+/** What the UI says about `reason`, in `language` (the page's by default). */
+export function hidBlockerText(reason: HidBlocker, language: Lang = lang): HidBlockerText {
+  const say = (key: MessageKey) => translate(language, key);
+  return {
+    notice: `${say(`blocker.${reason}.notice`)} ${say("blocker.trySimulator")}`,
+    intro: say(`blocker.${reason}.intro`),
+    tip: say(`blocker.${reason}.tip`),
+  };
+}

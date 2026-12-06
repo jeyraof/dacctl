@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { HID_BLOCKER_TEXT, type HidEnvironment, hidBlocker } from "../src/support.ts";
+import { translate } from "../src/i18n.ts";
+import { HID_BLOCKERS, type HidEnvironment, hidBlocker, hidBlockerText } from "../src/support.ts";
 
 /** A policy API that allows only `allowed`, knowing `known` features (all, if undefined). */
 function policy(allowed: string[], known?: string[]) {
@@ -72,18 +73,23 @@ describe("hidBlocker", () => {
   });
 });
 
-describe("HID_BLOCKER_TEXT", () => {
+describe("hidBlockerText", () => {
+  const texts = (["en", "ko"] as const).flatMap((lang) => HID_BLOCKERS.map((reason) => ({ lang, text: hidBlockerText(reason, lang) })));
+
+  it("is English outside a page", () => {
+    expect(hidBlockerText("unsupported").tip).toBe("Connect device: not available in this browser");
+  });
+
   it("points to the simulators in every notice", () => {
-    for (const text of Object.values(HID_BLOCKER_TEXT)) {
-      expect(text.notice).toMatch(/You can still try a simulated device\.$/);
-    }
+    expect(hidBlockerText("insecure", "en").notice).toMatch(/You can still try a simulated device\.$/);
+    for (const { lang, text } of texts) expect(text.notice.endsWith(` ${translate(lang, "blocker.trySimulator")}`)).toBe(true);
   });
 
   it("keeps Connect's name at the start of its tooltip", () => {
-    for (const text of Object.values(HID_BLOCKER_TEXT)) expect(text.tip).toMatch(/^Connect device: /);
+    for (const { lang, text } of texts) expect(text.tip.startsWith(`${translate(lang, "connect.device")}: `)).toBe(true);
   });
 
   it("explains the intro in one sentence", () => {
-    for (const text of Object.values(HID_BLOCKER_TEXT)) expect(text.intro.match(/[.!?](\s|$)/g)).toHaveLength(1);
+    for (const { text } of texts) expect(text.intro.match(/[.!?](\s|$)/g)).toHaveLength(1);
   });
 });

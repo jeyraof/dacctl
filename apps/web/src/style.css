@@ -41,6 +41,12 @@
   color-scheme: dark;
 }
 
+/* Korean (`<html lang>`, see i18n.ts) breaks lines between words, not inside them, as Korean is set. */
+:root:lang(ko) {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -700,7 +706,7 @@ button.primary[aria-disabled="true"] {
   color: var(--ok);
 }
 
-/* Connect device and the theme button. Keeps its width while the sidebar opens, like the list. */
+/* Connect device, the language button and the theme button. Keeps its width while the sidebar opens, like the list. */
 .sidebar-foot {
   display: flex;
   align-items: center;
@@ -721,13 +727,31 @@ button.primary[aria-disabled="true"] {
   display: none;
 }
 
-/* As tall as Connect beside it, and kept right when Connect is hidden (a device is open). */
-.theme-toggle {
+/* As tall as Connect beside them; kept right, in this order, when Connect is hidden (a device is open). */
+:is(.lang-toggle, .theme-toggle) {
   align-self: stretch;
   width: 44px;
   height: auto;
   min-height: 34px;
+}
+
+.lang-toggle {
   margin-left: auto;
+}
+
+/*
+ * The flag of the language the button switches to (shell.ts): 3:2, a little wider than the 18px stroke
+ * icons, with a faint edge so its white shows on the card. It keeps its colours on hover.
+ */
+.icon-button svg.flag {
+  width: 21px;
+  height: 14px;
+  stroke: none;
+}
+
+.flag-edge {
+  stroke: color-mix(in srgb, var(--text) 28%, transparent);
+  stroke-width: 1px;
 }
 
 /* Tooltips at the bottom of the sidebar open upwards. */
@@ -815,7 +839,7 @@ button.primary[aria-disabled="true"] {
   display: block;
 }
 
-:root[data-sidebar="collapsed"] .theme-toggle {
+:root[data-sidebar="collapsed"] :is(.lang-toggle, .theme-toggle) {
   align-self: auto;
   width: 34px;
   height: 34px;
@@ -1037,6 +1061,11 @@ button.primary[aria-disabled="true"] {
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--muted);
+}
+
+/* Hangul has no capitals to space out: the small labels keep only a little of their tracking in Korean. */
+:root:lang(ko) :is(.nav-title, .start-label, .start-eyebrow) {
+  letter-spacing: 0.04em;
 }
 
 .start-hero h1 {

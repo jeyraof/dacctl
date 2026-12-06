@@ -1,12 +1,17 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  LANG_KEY,
   LIST_SECTIONS,
+  loadLang,
   loadSectionOpen,
   loadSidebarCollapsed,
   loadTheme,
+  otherLang,
   otherTheme,
+  preferredLang,
   SIDEBAR_COLLAPSED_KEY,
+  saveLang,
   saveSectionOpen,
   saveSidebarCollapsed,
   saveTheme,
@@ -55,6 +60,35 @@ describe("theme preference", () => {
   });
 });
 
+describe("language preference", () => {
+  it("follows the browser (null) unless en or ko is stored", () => {
+    expect(loadLang(memoryStore())).toBeNull();
+    expect(loadLang(memoryStore({ [LANG_KEY]: "ja" }))).toBeNull();
+    expect(loadLang(memoryStore({ [LANG_KEY]: "ko-KR" }))).toBeNull();
+    expect(loadLang(memoryStore({ [LANG_KEY]: "en" }))).toBe("en");
+    expect(loadLang(memoryStore({ [LANG_KEY]: "ko" }))).toBe("ko");
+  });
+
+  it("is stored under dacctl.lang and toggles between en and ko", () => {
+    const store = memoryStore();
+    saveLang(store, otherLang("en"));
+    expect(store.items.get("dacctl.lang")).toBe("ko");
+    expect(otherLang("ko")).toBe("en");
+  });
+
+  it("defaults to the first of the browser's languages that is Korean or English, else English", () => {
+    expect(preferredLang(["ko-KR", "en-US"])).toBe("ko");
+    expect(preferredLang(["ko"])).toBe("ko");
+    expect(preferredLang(["KO-kr"])).toBe("ko");
+    expect(preferredLang(["en-US", "ko-KR"])).toBe("en");
+    expect(preferredLang(["ja-JP", "ko", "en"])).toBe("ko");
+    expect(preferredLang(["ja-JP", "en-GB", "ko"])).toBe("en");
+    expect(preferredLang(["ja-JP", "zh-CN"])).toBe("en");
+    expect(preferredLang(["kok-IN"])).toBe("en");
+    expect(preferredLang([])).toBe("en");
+  });
+});
+
 describe("device list section preferences", () => {
   it("open Unverified and collapse Unsupported by default", () => {
     expect(loadSectionOpen(memoryStore(), "unverified")).toBe(true);
@@ -89,17 +123,20 @@ describe("device list section preferences", () => {
 
 /**
  * The inline script in index.html's <head> applies the stored choices before the first paint. It is run
- * here against stand-ins for `document` and `localStorage`.
+ * here against stand-ins for `document`, `localStorage` and `navigator`.
  */
 describe("index.html head script", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const head = html.slice(0, html.indexOf("</head>"));
   const code = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
 
-  function run(stored: Record<string, string> | "throws") {
+  type Navigator = { languages?: readonly string[]; language: string };
+
+  function execute(stored: Record<string, string> | "throws", navigator: Navigator = { languages: ["en-US"], language: "en-US" }) {
     const dataset: Record<string, string> = {};
     const meta = { content: "light dark" };
-    const document = { documentElement: { dataset }, querySelector: () => meta };
+    const root = { dataset, lang: "en" };
+    const document = { documentElement: root, querySelector: () => meta };
     const localStorage =
       stored === "throws"
         ? {
@@ -108,9 +145,36 @@ describe("index.html head script", () => {
             },
           }
         : memoryStore(stored);
-    new Function("document", "localStorage", code[0])(document, localStorage);
-    return { dataset, colorScheme: meta.content };
+    new Function("document", "localStorage", "navigator", code[0])(document, localStorage, navigator);
+    return { dataset, colorScheme: meta.content, lang: root.lang };
   }
+
+  function run(stored: Record<string, string> | "throws") {
+    const { dataset, colorScheme } = execute(stored);
+    return { dataset, colorScheme };
+  }
+
+  /** The `<html lang>` the script sets, with the browser's languages as given. */
+  const langOf = (stored: Record<string, string> | "throws", languages: readonly string[] | undefined, language = "en-US") =>
+    execute(stored, { languages, language }).lang;
+
+  it("sets <html lang> to the stored language", () => {
+    expect(langOf({ [LANG_KEY]: "ko" }, ["en-US"])).toBe("ko");
+    expect(langOf({ [LANG_KEY]: "en" }, ["ko-KR"])).toBe("en");
+  });
+
+  it("else to the browser's language, as preferredLang picks it", () => {
+    const cases: (readonly string[])[] = [["ko-KR", "en-US"], ["en-US", "ko"], ["ja-JP", "ko"], ["ja-JP", "zh-CN"], ["KO"], []];
+    for (const languages of cases) {
+      expect(langOf({}, languages, languages[0] ?? "en-US")).toBe(preferredLang(languages));
+      expect(langOf({ [LANG_KEY]: "fr" }, languages, languages[0] ?? "en-US")).toBe(preferredLang(languages));
+      expect(langOf("throws", languages, languages[0] ?? "en-US")).toBe(preferredLang(languages));
+    }
+    // Without `navigator.languages`, or with it empty, `navigator.language` decides.
+    expect(langOf({}, undefined, "ko-KR")).toBe("ko");
+    expect(langOf({}, [], "ko")).toBe("ko");
+    expect(langOf({}, undefined, "de-DE")).toBe("en");
+  });
 
   it("is the only inline script there", () => {
     expect(code).toHaveLength(1);
