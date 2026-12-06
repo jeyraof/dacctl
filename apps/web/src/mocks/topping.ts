@@ -6,6 +6,7 @@ export const SIMULATORS: Simulators = {
   "topping.dx5-ii": { create: () => new MockDx5IiLink() },
   "topping.e50-ii": { create: () => new MockE50IiLink() },
   "topping.d900": { create: () => new MockD900Link() },
+  "topping.dx9-discrete": { create: () => new MockDx9DiscreteLink() },
 };
 
 // TOPPING HID frames (docs/protocols/topping/hid.md), shared by the simulators of every TOPPING model.
@@ -610,5 +611,76 @@ export class MockD900Link extends MockToppingLink {
     this.reply(UPLOAD, this.configs.length, 2, 0);
     this.reply(UPLOAD, 0, 2, 1);
     for (const c of this.configs) this.replyWords(UPLOAD, configWords(c));
+  }
+}
+
+// DX9 Discrete (docs/protocols/topping/dx9-discrete.md).
+
+const DX9D = {
+  getSettings: 0x710c,
+  peqState: 0x7132,
+  mcuEqEnableState: 0x1204,
+} as const;
+
+/** Settings block words written by the DX9 Discrete's own commands (the others sit where the DX5 II's do). */
+const DX9D_FIELDS: Readonly<Record<number, number>> = {
+  0x7104: 11, // input
+  0x712b: 42, // crossfeed kind
+  0x712c: 43, // convolution room
+  0x712d: 44, // simple variant
+  0x7127: 51, // ambient light
+};
+
+/**
+ * Simulated TOPPING DX9 Discrete. It speaks like the simulated DX5 II (same frames, PEQ configs and writes)
+ * with the DX9 Discrete's 56-word settings block, where the PEQ switch (word 54) and the config in use
+ * (word 55) live, and its own commands. Its settings and PEQ configs are invented. It sends its PEQ configs
+ * in answer to the connect sequence's `agreementConfig`.
+ */
+export class MockDx9DiscreteLink extends MockDx5IiLink {
+  /** The settings block (56 words). Invented values. */
+  override readonly words: number[] = (() => {
+    const w = Array<number>(56).fill(0);
+    w[0] = 1; // on
+    w[9] = 60; // volume −30 dB in 0.5 dB steps (not exposed)
+    w[11] = 0; // input USB
+    w[12] = 0; // output All (not exposed)
+    w[13] = 0; // low gain
+    w[14] = 0; // home screen Normal
+    w[15] = 0; // theme Aurora
+    w[17] = 0; // balance centre
+    w[19] = 0; // preamp mode (not exposed)
+    w[24] = 1; // UAC 2.0
+    w[25] = 1; // medium brightness
+    w[26] = 0; // English
+    w[27] = 2; // 48 kHz (sample rate number)
+    w[30] = 0xff; // every input in the rotation
+    w[31] = 0x0f; // the official default output options
+    w[42] = 2; // crossfeed off
+    w[46] = 0x46; // MCU firmware 0.46
+    w[51] = 1; // ambient light medium
+    return w;
+  })();
+
+  protected override handle(f: ToppingFrame): void {
+    switch (f.cmd) {
+      case DX9D.getSettings:
+        this.words[54] = this.peqOn;
+        this.words[55] = this.current;
+        break;
+      case MCU_EQ_CURRENT_CONFIG:
+        if (f.type === READ_NACK) this.reply(MCU_EQ_CURRENT_CONFIG, this.current);
+        return;
+      case DX9D.mcuEqEnableState:
+        if (f.type === READ_NACK) this.reply(DX9D.mcuEqEnableState, this.peqOn);
+        return;
+    }
+    const word = DX9D_FIELDS[f.cmd];
+    if (word !== undefined && f.type === WRITE_NACK) {
+      this.writes.push([f.cmd, f.data]);
+      this.words[word] = f.data;
+      return;
+    }
+    super.handle(f);
   }
 }

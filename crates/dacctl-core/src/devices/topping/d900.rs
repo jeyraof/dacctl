@@ -226,7 +226,7 @@ const OUTPUT_LEVELS: &[Choice] = &[choice(0, "4v", "4 V"), choice(1, "5v", "5 V"
 const POLARITIES: &[Choice] = &[choice(0, "normal", "Normal"), choice(1, "inverted", "Inverted")];
 
 const HOME_SCREENS: &[Choice] =
-    &[choice(0, "normal", "Normal"), choice(1, "vu", "VU Meter"), choice(2, "fft", "Spectrum (FFT)")];
+    &[choice(0, "normal", "Normal"), choice(1, "vu", "VU Meter"), choice(2, "fft", "Spectrum")];
 
 const BRIGHTNESS: &[Choice] =
     &[choice(0, "low", "Low"), choice(1, "mid", "Medium"), choice(2, "high", "High"), choice(3, "auto", "Auto")];

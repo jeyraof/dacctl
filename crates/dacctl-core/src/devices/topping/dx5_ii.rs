@@ -103,7 +103,7 @@ const GAINS: &[Choice] = &[choice(0, "low", "Low"), choice(1, "high", "High")];
 const POLARITIES: &[Choice] = &[choice(0, "normal", "Normal"), choice(1, "inverted", "Inverted")];
 
 const HOME_SCREENS: &[Choice] =
-    &[choice(0, "normal", "Normal"), choice(1, "vu", "VU Meter"), choice(2, "fft", "Spectrum (FFT)")];
+    &[choice(0, "normal", "Normal"), choice(1, "vu", "VU Meter"), choice(2, "fft", "Spectrum")];
 
 const BRIGHTNESS: &[Choice] = &[choice(0, "low", "Low"), choice(1, "mid", "Medium"), choice(2, "high", "High")];
 
