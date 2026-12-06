@@ -208,6 +208,22 @@ impl DeviceModel {
     }
 }
 
+/// A model that dacctl does not support and, from what research found, cannot support for now. Listed so
+/// that users see why. It is metadata only: no driver, no USB ids, never in the picker filters, and
+/// [`crate::identify`] never returns it.
+#[derive(Debug)]
+pub struct UnsupportedModel {
+    /// Stable id, `vendor.model` like a [`DeviceModel`]'s, and never the id of a supported model.
+    pub id: &'static str,
+    pub vendor: &'static str,
+    pub name: &'static str,
+    /// Why it is not supported: a short English text for the UI, one or two sentences.
+    pub reason: &'static str,
+    /// USB product strings the official app knows the device by (trimmed, case-insensitive, whole
+    /// string), so that a device picked by mistake can be told why it doesn't work. `&[]` when unknown.
+    pub product_names: &'static [&'static str],
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

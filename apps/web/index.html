@@ -5,7 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>DACctl</title>
-    <link rel="icon" href="data:," />
+    <!-- In public/. Browsers that take SVG favicons use the SVG; Safari uses the PNG. -->
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <script>
       // The remembered sidebar and theme choices, applied before the first paint so the page does not
       // flash the defaults. Same keys and values as src/prefs.ts; src/shell.ts takes over from here.

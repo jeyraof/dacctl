@@ -1,5 +1,14 @@
 import "./style.css";
-import init, { Driver, hidFilters, identify, type ModelInfo, models, type Update } from "../wasm/dacctl_wasm.js";
+import init, {
+  Driver,
+  hidFilters,
+  identify,
+  identifyUnsupported,
+  type ModelInfo,
+  models,
+  type Update,
+  unsupportedModels,
+} from "../wasm/dacctl_wasm.js";
 import { type Control, createControl } from "./controls.ts";
 import { createDeviceList, deviceImage, verifiedMark } from "./devices.ts";
 import { createEqPanel, EQ_PANEL_SETTINGS, type EqPanel } from "./eq.ts";
@@ -136,11 +145,13 @@ function hex4(n: number): string {
   return `0x${n.toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
-/** A new GitHub issue from the device report form, with the model filled in. */
-function reportUrl(modelId: string): string {
-  const query = new URLSearchParams({ template: "device-report.yml", model: modelId });
+/** A new GitHub issue from the device report form, with the model filled in if given. */
+function reportUrl(modelId?: string): string {
+  const query = new URLSearchParams({ template: "device-report.yml", ...(modelId ? { model: modelId } : {}) });
   return `https://github.com/jeyraof/dacctl/issues/new?${query}`;
 }
+
+const unsupported = unsupportedModels();
 
 const heroVerified = verifiedMark(true);
 ui.deviceNameRow.append(heroVerified);
@@ -241,7 +252,10 @@ function applyUpdates(updates: Update[]): void {
       active.controls.get(update.key)?.show(update.value);
       active.eq?.showSetting(update.key, update.value);
     }
-    else if (update.type === "firmware") ui.firmware.textContent = `Firmware ${update.version}`;
+    else if (update.type === "firmware") {
+      ui.firmware.textContent = `Firmware ${update.version}`;
+      deviceList.setFirmware(update.version);
+    }
     else if (update.type === "warning") {
       logInfo("warn", update.text);
       showNotice(update.text);
@@ -410,10 +424,15 @@ async function requestDevice(model?: ModelInfo): Promise<void> {
   if (devices.length === 0) return;
   const picked = pickDevice(devices);
   if (!picked) {
-    const d = devices[0];
-    showNotice(
-      `${d.productName || "This device"} (VID ${hex4(d.vendorId)}, PID ${hex4(d.productId)}) is not supported yet.`,
-    );
+    // A model known not to work says why (the "Unsupported" list); any other is not supported yet.
+    const known = devices.flatMap((device) => {
+      const id = identifyUnsupported(device.vendorId, device.productId, device.productName);
+      const model = unsupported.find((m) => m.id === id);
+      return model ? [{ device, model }] : [];
+    })[0];
+    const d = known?.device ?? devices[0];
+    const what = `${d.productName || "This device"} (VID ${hex4(d.vendorId)}, PID ${hex4(d.productId)})`;
+    showNotice(known ? `${what} is not supported. ${known.model.reason}` : `${what} is not supported yet.`);
     return;
   }
   await stop();
@@ -448,7 +467,12 @@ async function openModel(model: ModelInfo): Promise<void> {
 
 // Page setup
 
-const deviceList = createDeviceList(models(), (model) => void openModel(model));
+const deviceList = createDeviceList({
+  models: models(),
+  unsupported,
+  onPick: (model) => void openModel(model),
+  reportUrl: reportUrl(),
+});
 ui.deviceList.replaceChildren(deviceList.root);
 
 // The intro offers verified models' simulators only. The others open with `?demo=<model id>`, or from the

@@ -1,10 +1,13 @@
 use crate::devices::{fiio, ibasso, nicehck};
-use crate::model::DeviceModel;
+use crate::model::{DeviceModel, UnsupportedModel};
 use crate::transport::{HidDeviceInfo, HidFilter, HidId};
 
 /// Every brand's model list, in the order the web app shows the brands. Each brand keeps its own list
 /// in `devices/<brand>/mod.rs`, so adding a model does not touch this file; adding a brand does.
 static BRANDS: &[&[&DeviceModel]] = &[ibasso::MODELS, nicehck::MODELS, fiio::MODELS];
+
+/// Every brand's list of models it does not support, in the same brand order. Also kept per brand.
+static UNSUPPORTED: &[&[&UnsupportedModel]] = &[ibasso::UNSUPPORTED, nicehck::UNSUPPORTED, fiio::UNSUPPORTED];
 
 /// Devices that no driver may open, whatever they are called: firmware bootloaders and repair modes that
 /// official apps also ask the browser for.
@@ -13,6 +16,24 @@ static NEVER_OPEN: &[&[HidId]] = &[fiio::NEVER_OPEN];
 /// Every supported device model, brand by brand.
 pub fn models() -> impl Iterator<Item = &'static DeviceModel> + Clone {
     BRANDS.iter().flat_map(|brand| brand.iter().copied())
+}
+
+/// Every model known not to be supported, with the reason, brand by brand. None of them is ever
+/// identified or offered in the picker.
+pub fn unsupported() -> impl Iterator<Item = &'static UnsupportedModel> + Clone {
+    UNSUPPORTED.iter().flat_map(|brand| brand.iter().copied())
+}
+
+/// For a HID device that [`identify`] does not know, the unsupported model it is, by USB product string
+/// (trimmed, case-insensitive, whole string), so that a UI can say why it doesn't work. `None` for a
+/// supported device, and for a device in [`NEVER_OPEN`].
+pub fn identify_unsupported(info: &HidDeviceInfo) -> Option<&'static UnsupportedModel> {
+    let id = HidId { vendor_id: info.vendor_id, product_id: info.product_id };
+    if NEVER_OPEN.iter().any(|ids| ids.contains(&id)) || identify(info).is_some() {
+        return None;
+    }
+    let name = info.product_name.trim();
+    unsupported().find(|m| m.product_names.iter().any(|n| n.eq_ignore_ascii_case(name)))
 }
 
 /// Finds the model for a HID device: by (VID, PID) first, then by USB product string among models
@@ -174,6 +195,74 @@ mod tests {
         for model in models() {
             let (brand, name) = model.id.split_once('.').unwrap_or_default();
             assert!(part(brand) && part(name), "bad model id `{}`", model.id);
+        }
+    }
+
+    /// Unsupported models get ids like supported ones, under the same brands and vendor names.
+    #[test]
+    fn unsupported_ids_are_brand_dot_model() {
+        let part = |s: &str| !s.is_empty() && s.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'));
+        for entry in unsupported() {
+            let (brand, name) = entry.id.split_once('.').unwrap_or_default();
+            assert!(part(brand) && part(name), "bad id `{}`", entry.id);
+            let vendors: Vec<_> =
+                models().filter(|m| m.id.starts_with(&format!("{brand}."))).map(|m| m.vendor).collect();
+            assert!(!vendors.is_empty(), "{}: no supported model of brand `{brand}`", entry.id);
+            assert!(vendors.iter().all(|&v| v == entry.vendor), "{}: vendor `{}`", entry.id, entry.vendor);
+        }
+    }
+
+    #[test]
+    fn unsupported_ids_are_unique_and_never_a_supported_id() {
+        let mut ids: Vec<_> = models().map(|m| m.id).chain(unsupported().map(|m| m.id)).collect();
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count);
+    }
+
+    /// The UI shows the reason under the name, so both are needed, and the reason is short, ending with a full stop.
+    #[test]
+    fn unsupported_models_have_a_name_and_a_reason() {
+        assert!(unsupported().count() > 0);
+        for entry in unsupported() {
+            assert!(!entry.name.trim().is_empty(), "{}", entry.id);
+            assert!(!entry.reason.trim().is_empty(), "{}", entry.id);
+            assert!(entry.reason.len() <= 120 && entry.reason.ends_with('.'), "{}: `{}`", entry.id, entry.reason);
+            assert!(entry.product_names.iter().all(|n| !n.trim().is_empty()), "{}", entry.id);
+        }
+    }
+
+    #[test]
+    fn unsupported_product_names_never_select_a_supported_model() {
+        for entry in unsupported() {
+            for name in entry.product_names {
+                assert!(!models().any(|m| m.product_names.iter().any(|n| n.eq_ignore_ascii_case(name))), "{name}");
+                for &HidFilter { vendor_id, .. } in &hid_filters() {
+                    assert!(identify(&info(vendor_id, 0x7777, name)).is_none(), "{name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn identifies_unsupported_devices_by_product_name() {
+        let found = |vid, pid, name| identify_unsupported(&info(vid, pid, name)).map(|m| m.id);
+        assert_eq!(found(0x2972, 0x1234, "FIIO K17"), Some("fiio.k17"));
+        assert_eq!(found(0x2972, 0x1234, " fiio k17 r2r "), Some("fiio.k17-r2r"));
+        assert_eq!(found(0x2972, 0x1234, "SNOWSKY MAGE"), Some("fiio.snowsky-mage"));
+        assert_eq!(found(0x262A, 0x1A0B, "Macaron"), Some("ibasso.macaron"));
+        // The QX11 in game mode; in hi-fi mode it is the supported model.
+        assert_eq!(found(0x2972, 0x4014, "FIIO QX11"), Some("fiio.qx11-game"));
+        assert_eq!(found(0x2972, 0x0130, "FIIO QX11"), None);
+        assert_eq!(identify(&info(0x2972, 0x0130, "FIIO QX11")).map(|m| m.id), Some("fiio.qx11"));
+        // Whole names only; supported devices and unknown names are not unsupported models.
+        assert_eq!(found(0x2972, 0x1234, "FIIO K17 Pro"), None);
+        assert_eq!(found(0x2972, 0x1234, "FIIO BTR25"), None);
+        assert_eq!(found(0x2FC6, 0x6011, ""), None);
+        assert_eq!(found(0x2972, 0x1234, ""), None);
+        for &HidId { vendor_id, product_id } in fiio::NEVER_OPEN {
+            assert_eq!(found(vendor_id, product_id, "FIIO K17"), None);
         }
     }
 

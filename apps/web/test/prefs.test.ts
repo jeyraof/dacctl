@@ -1,10 +1,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  LIST_SECTIONS,
+  loadSectionOpen,
   loadSidebarCollapsed,
   loadTheme,
   otherTheme,
   SIDEBAR_COLLAPSED_KEY,
+  saveSectionOpen,
   saveSidebarCollapsed,
   saveTheme,
   THEME_KEY,
@@ -49,6 +52,38 @@ describe("theme preference", () => {
     saveTheme(store, otherTheme("light"));
     expect(store.items.get("dacctl.theme")).toBe("dark");
     expect(otherTheme("dark")).toBe("light");
+  });
+});
+
+describe("device list section preferences", () => {
+  it("open Unverified and collapse Unsupported by default", () => {
+    expect(loadSectionOpen(memoryStore(), "unverified")).toBe(true);
+    expect(loadSectionOpen(memoryStore(), "unsupported")).toBe(false);
+  });
+
+  it("follow a stored 1 or 0, and ignore anything else", () => {
+    const { unverified, unsupported } = LIST_SECTIONS;
+    expect(loadSectionOpen(memoryStore({ [unverified.key]: "0" }), "unverified")).toBe(false);
+    expect(loadSectionOpen(memoryStore({ [unverified.key]: "1" }), "unverified")).toBe(true);
+    expect(loadSectionOpen(memoryStore({ [unverified.key]: "no" }), "unverified")).toBe(true);
+    expect(loadSectionOpen(memoryStore({ [unsupported.key]: "1" }), "unsupported")).toBe(true);
+    expect(loadSectionOpen(memoryStore({ [unsupported.key]: "0" }), "unsupported")).toBe(false);
+    expect(loadSectionOpen(memoryStore({ [unsupported.key]: "true" }), "unsupported")).toBe(false);
+    // Each section has its own key.
+    expect(loadSectionOpen(memoryStore({ [unverified.key]: "0" }), "unsupported")).toBe(false);
+    expect(loadSectionOpen(memoryStore({ [unsupported.key]: "1" }), "unverified")).toBe(true);
+  });
+
+  it("are stored as 1 or 0 under dacctl.unverifiedOpen and dacctl.unsupportedOpen", () => {
+    const store = memoryStore();
+    saveSectionOpen(store, "unverified", false);
+    saveSectionOpen(store, "unsupported", true);
+    expect(Object.fromEntries(store.items)).toEqual({ "dacctl.unverifiedOpen": "0", "dacctl.unsupportedOpen": "1" });
+    expect(loadSectionOpen(store, "unverified")).toBe(false);
+    expect(loadSectionOpen(store, "unsupported")).toBe(true);
+    saveSectionOpen(store, "unverified", true);
+    saveSectionOpen(store, "unsupported", false);
+    expect(Object.fromEntries(store.items)).toEqual({ "dacctl.unverifiedOpen": "1", "dacctl.unsupportedOpen": "0" });
   });
 });
 

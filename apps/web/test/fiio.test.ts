@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { Driver, type Update } from "../wasm/dacctl_wasm.js";
+import { Driver, identify, identifyUnsupported, type Update, unsupportedModels } from "../wasm/dacctl_wasm.js";
 import { ADAPTER_HID, MockFiioLink, SIMULATORS } from "../src/mocks/fiio.ts";
 import { findSimulator } from "../src/mocks/index.ts";
 import { hex, Session } from "../src/session.ts";
@@ -671,4 +671,40 @@ describe("Session with FiiO adapter-path models (BTR19, BTR15, QX13, QX11)", () 
     expect(session.driver.value("eq_preset")).toBe(0x0a);
     await expect(session.setEq(session.driver.eq()!)).rejects.toThrow("built-in");
   }, 15_000);
+});
+
+/** The "Unsupported" list, and the picker's reason for a device on it (main.ts). */
+describe("FiiO models dacctl does not support", () => {
+  it("are listed with a reason, in the official app's groups", () => {
+    const fiio = unsupportedModels().filter((m) => m.vendor === "FiiO");
+    expect(fiio.map((m) => m.name)).toEqual([
+      "K15",
+      "K17",
+      "K17 R2R",
+      "K19",
+      "BT11",
+      "Air Link",
+      "FG3",
+      "JD1 GAMING",
+      "GAME ENGINE",
+      "GAME ENGINE MINI",
+      "SNOWSKY MAGE",
+      "KG13",
+      "QX11 (game mode)",
+    ]);
+    expect(new Set(fiio.map((m) => m.reason)).size).toBe(3);
+    for (const m of fiio) expect(m.id).toMatch(/^fiio\.[a-z0-9-]+$/);
+  });
+
+  it("are found by the official product string, never opened", () => {
+    // A QX11 in game mode; in hi-fi mode (PID 0x0130) it is the supported model.
+    expect(identify(0x2972, 0x4014, "FIIO QX11")).toBeUndefined();
+    expect(identifyUnsupported(0x2972, 0x4014, "FIIO QX11")).toBe("fiio.qx11-game");
+    expect(identify(0x2972, 0x0130, "FIIO QX11")).toBe("fiio.qx11");
+    expect(identifyUnsupported(0x2972, 0x0130, "FIIO QX11")).toBeUndefined();
+    expect(identify(0x2972, 0x1234, "FIIO K17")).toBeUndefined();
+    expect(identifyUnsupported(0x2972, 0x1234, "FIIO K17")).toBe("fiio.k17");
+    expect(identifyUnsupported(0x2972, 0x1234, "FIIO K99")).toBeUndefined();
+    expect(() => new Driver("fiio.k17")).toThrow("unknown model");
+  });
 });

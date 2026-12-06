@@ -8,6 +8,8 @@
   --q: #10a37f;
   --bg: light-dark(#f6f7f9, #111317);
   --card: light-dark(#ffffff, #1a1d23);
+  /* Popovers over the cards. A shade lighter than a card in the dark theme, where shadows hardly show. */
+  --raised: light-dark(#ffffff, #23272e);
   --text: light-dark(#1c1f24, #e6e8eb);
   --muted: light-dark(#6b7280, #9aa1ab);
   /* Fainter than --muted, for labels that only mark sections. */
@@ -192,8 +194,197 @@ button.primary[aria-disabled="true"] {
   gap: 18px;
 }
 
-.device-section .nav-title {
+.device-section > .nav-title {
   margin-bottom: -4px;
+}
+
+/*
+ * Sections that collapse (Unverified, Unsupported, see devices.ts): the title is a disclosure button whose
+ * chevron hangs left of it, so the title lines up with the others, and the rule to the edge comes after
+ * the title and its help button. Neither button makes the row taller.
+ */
+.device-section.collapsible {
+  gap: 0;
+}
+
+.nav-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+}
+
+.nav-head::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  margin-left: 6px;
+  background: var(--line);
+}
+
+.nav-head .nav-title {
+  padding: 0;
+}
+
+.nav-head .nav-title::after {
+  content: none;
+}
+
+.nav-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: -3px -6px -3px -18px;
+  padding: 3px 6px 3px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+
+.nav-toggle:hover,
+.nav-summary:hover {
+  color: var(--text);
+}
+
+.nav-toggle svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: rotate 0.15s;
+}
+
+.nav-toggle[aria-expanded="true"] svg {
+  rotate: 90deg;
+}
+
+.nav-help {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: -3px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint);
+}
+
+.nav-help:hover,
+.nav-help[data-open] {
+  background: color-mix(in srgb, var(--accent) 12%, var(--card));
+  color: var(--accent);
+}
+
+.nav-help svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* A collapsed section's vendors and model counts. Clicking it opens the section. */
+.nav-summary {
+  margin: 8px 0 0;
+  padding: 0 10px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.nav-summary-vendor {
+  font-weight: 600;
+}
+
+/* As far below the title as the groups of a section that does not collapse. */
+.device-section-body {
+  display: grid;
+  gap: 18px;
+  margin-top: 14px;
+}
+
+/*
+ * Models that are not supported, one row per reason: not buttons, so no hover and no thumbnail. The names
+ * and the reason line up with the names of the devices above. Each name and the dot after it make a box,
+ * so lines break between names, after a dot, and within a name only when it does not fit on a line by
+ * itself.
+ */
+.unsupported-row {
+  display: grid;
+  gap: 2px;
+  padding: 6px 10px 6px 74px;
+  color: var(--muted);
+}
+
+.unsupported-names {
+  font-weight: 600;
+}
+
+.unsupported-item {
+  display: inline-block;
+  overflow-wrap: anywhere;
+}
+
+.unsupported-separator {
+  color: var(--faint);
+}
+
+.unsupported-reason {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* Boxes over the page: the help next to "Unverified" and the rail's device card. */
+:is(.help-popover, .device-card) {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--text);
+  box-shadow:
+    0 10px 30px rgb(0 0 0 / 0.16),
+    0 2px 6px rgb(0 0 0 / 0.08);
+  font-size: 13px;
+}
+
+/*
+ * The help next to "Unverified". In the top layer, placed by devices.ts below its button (or above it)
+ * within the viewport, so the scrolling list does not clip it.
+ */
+.help-popover {
+  position: fixed;
+  inset: auto;
+  z-index: 20;
+  width: min(300px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  line-height: 1.5;
+}
+
+.help-popover p {
+  margin: 0 0 8px;
+}
+
+.help-popover p:last-child {
+  margin: 4px 0 0;
+}
+
+.help-popover .link-button {
+  display: inline-block;
+  font-size: 13px;
 }
 
 .device-section > ul {
@@ -315,7 +506,8 @@ button.primary[aria-disabled="true"] {
     animation: none;
   }
 
-  .sidebar {
+  .sidebar,
+  .nav-toggle svg {
     transition: none;
   }
 }
@@ -472,8 +664,8 @@ button.primary[aria-disabled="true"] {
   bottom: calc(100% + 6px);
 }
 
-/* The full sidebar shows these names as text; only the rail needs them as tooltips. */
-:root:not([data-sidebar="collapsed"]) :is(.connect, .device-item)[data-tip]::after {
+/* The full sidebar shows Connect's name as text; only the rail needs it as a tooltip. */
+:root:not([data-sidebar="collapsed"]) .connect[data-tip]::after {
   content: none;
 }
 
@@ -564,6 +756,66 @@ button.primary[aria-disabled="true"] {
   bottom: auto;
   left: calc(100% + 8px);
   translate: 0 -50%;
+}
+
+/*
+ * The open device's details (devices.ts), shown in the rail only, right of its thumbnail and centred on
+ * it, on hover or keyboard focus. Escape hides it until the pointer or focus comes back. It takes no
+ * pointer events, so it never covers the page for the mouse.
+ */
+.device-card {
+  display: none;
+}
+
+:root[data-sidebar="collapsed"] .device-item:is(:hover, :focus-visible):not([data-card="closed"]) .device-card {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 8px);
+  z-index: 10;
+  display: grid;
+  justify-items: start;
+  gap: 1px;
+  width: max-content;
+  min-width: 150px;
+  max-width: min(260px, calc(100vw - 72px));
+  padding: 9px 14px 10px;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+
+.device-card-vendor,
+.device-card-firmware {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* The seal right of the name's first line, as in the list; or an Unverified tag. */
+.device-card-name {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.device-card-tag {
+  flex: none;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn) 8%, var(--raised));
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.device-card-status {
+  color: var(--ok);
 }
 
 .content {
@@ -1015,8 +1267,12 @@ a {
     margin-top: 0;
   }
 
-  /* Tooltips below, kept on screen: left-aligned on the left, right-aligned for the buttons on the right. */
-  :root[data-sidebar="collapsed"] .sidebar [data-tip]::after {
+  /*
+   * Tooltips and the device card below, kept on screen: left-aligned on the left, right-aligned for the
+   * buttons on the right.
+   */
+  :root[data-sidebar="collapsed"] .sidebar [data-tip]::after,
+  :root[data-sidebar="collapsed"] .device-item:is(:hover, :focus-visible):not([data-card="closed"]) .device-card {
     top: calc(100% + 6px);
     left: 0;
     translate: none;
