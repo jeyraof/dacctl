@@ -217,6 +217,10 @@ pub struct UnsupportedModel {
     pub id: &'static str,
     pub vendor: &'static str,
     pub name: &'static str,
+    /// The reason as a label of a few words, such as "Web Serial, not USB HID": the web app shows it under
+    /// the name, where about 24 characters fit on a line (at most 32, no full stop). Models with the same
+    /// reason share it.
+    pub summary: &'static str,
     /// Why it is not supported: a short English text for the UI, one or two sentences.
     pub reason: &'static str,
     /// USB product strings the official app knows the device by (trimmed, case-insensitive, whole

@@ -98,19 +98,24 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &qx11::QX11,
 ];
 
-/// Why the models below are not supported (official app 4.5.2, see `docs/protocols/README.md`).
+/// Why the models below are not supported (official app 4.5.2, see `docs/protocols/README.md`), and the same
+/// as labels.
 const WEB_SERIAL: &str = "Its official app controls it over Web Serial, not USB HID, which is all DACctl speaks.";
 const BLUETOOTH: &str =
     "A USB Bluetooth transmitter with no EQ. Its app only sets Bluetooth options, via commands DACctl doesn't send.";
 const GAMING: &str = "A gaming EQ with game and cinema presets and effects that DACctl can't represent yet.";
+const WEB_SERIAL_SUMMARY: &str = "Web Serial, not USB HID";
+const BLUETOOTH_SUMMARY: &str = "Bluetooth settings only";
+const GAMING_SUMMARY: &str = "Gaming EQ unsupported";
 
 const fn unsupported(
     id: &'static str,
     name: &'static str,
     product_names: &'static [&'static str],
+    summary: &'static str,
     reason: &'static str,
 ) -> UnsupportedModel {
-    UnsupportedModel { id, vendor: "FiiO", name, reason, product_names }
+    UnsupportedModel { id, vendor: "FiiO", name, summary, reason, product_names }
 }
 
 /// Products the official app knows (FiiO's, JadeAudio's and SNOWSKY's) that dacctl does not support, with
@@ -119,20 +124,20 @@ const fn unsupported(
 // One model per line, so that changes adding models touch separate lines.
 #[rustfmt::skip]
 pub(crate) static UNSUPPORTED: &[&UnsupportedModel] = &[
-    &unsupported("fiio.k15", "K15", &["FIIO K15"], WEB_SERIAL),
-    &unsupported("fiio.k17", "K17", &["FIIO K17"], WEB_SERIAL),
-    &unsupported("fiio.k17-r2r", "K17 R2R", &["FIIO K17 R2R"], WEB_SERIAL),
-    &unsupported("fiio.k19", "K19", &["FIIO K19"], WEB_SERIAL),
-    &unsupported("fiio.bt11", "BT11", &["FIIO BT11"], BLUETOOTH),
-    &unsupported("fiio.air-link", "Air Link", &["FIIO Air Link"], BLUETOOTH),
-    &unsupported("fiio.fg3", "FG3", &["FIIO FG3"], GAMING),
-    &unsupported("fiio.jd1-gaming", "JD1 GAMING", &["FIIO JD1 GAMING"], GAMING),
-    &unsupported("fiio.game-engine", "GAME ENGINE", &["FIIO GAME ENGINE"], GAMING),
-    &unsupported("fiio.game-engine-mini", "GAME ENGINE MINI", &["FIIO GAME ENGINE MINI"], GAMING),
-    &unsupported("fiio.snowsky-mage", "SNOWSKY MAGE", &["SNOWSKY MAGE"], GAMING),
-    &unsupported("fiio.kg13", "KG13", &["FIIO KG13"], GAMING),
+    &unsupported("fiio.k15", "K15", &["FIIO K15"], WEB_SERIAL_SUMMARY, WEB_SERIAL),
+    &unsupported("fiio.k17", "K17", &["FIIO K17"], WEB_SERIAL_SUMMARY, WEB_SERIAL),
+    &unsupported("fiio.k17-r2r", "K17 R2R", &["FIIO K17 R2R"], WEB_SERIAL_SUMMARY, WEB_SERIAL),
+    &unsupported("fiio.k19", "K19", &["FIIO K19"], WEB_SERIAL_SUMMARY, WEB_SERIAL),
+    &unsupported("fiio.bt11", "BT11", &["FIIO BT11"], BLUETOOTH_SUMMARY, BLUETOOTH),
+    &unsupported("fiio.air-link", "Air Link", &["FIIO Air Link"], BLUETOOTH_SUMMARY, BLUETOOTH),
+    &unsupported("fiio.fg3", "FG3", &["FIIO FG3"], GAMING_SUMMARY, GAMING),
+    &unsupported("fiio.jd1-gaming", "JD1 GAMING", &["FIIO JD1 GAMING"], GAMING_SUMMARY, GAMING),
+    &unsupported("fiio.game-engine", "GAME ENGINE", &["FIIO GAME ENGINE"], GAMING_SUMMARY, GAMING),
+    &unsupported("fiio.game-engine-mini", "GAME ENGINE MINI", &["FIIO GAME ENGINE MINI"], GAMING_SUMMARY, GAMING),
+    &unsupported("fiio.snowsky-mage", "SNOWSKY MAGE", &["SNOWSKY MAGE"], GAMING_SUMMARY, GAMING),
+    &unsupported("fiio.kg13", "KG13", &["FIIO KG13"], GAMING_SUMMARY, GAMING),
     // The QX11 in game mode (PID `0x4014`). In hi-fi mode it is a supported model, which claims that PID.
-    &unsupported("fiio.qx11-game", "QX11 (game mode)", &["FIIO QX11"], GAMING),
+    &unsupported("fiio.qx11-game", "QX11 (game mode)", &["FIIO QX11"], GAMING_SUMMARY, GAMING),
 ];
 
 #[cfg(test)]

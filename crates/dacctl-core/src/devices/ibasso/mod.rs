@@ -26,15 +26,17 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &hid64::D18,
 ];
 
-/// Why the register-protocol models are not supported (official web app, see `docs/protocols/README.md`).
+/// Why the register-protocol models are not supported (official web app, see `docs/protocols/README.md`),
+/// and the same as a label.
 const REGISTERS: &str =
     "Its official app writes raw DAC registers and never reads settings back. DACctl sends no register commands.";
+const REGISTERS_SUMMARY: &str = "Writes DAC registers";
 
 /// iBasso models dacctl does not support, with the reason, in the order the web app lists them. Product
 /// strings are those of the official web app's name map.
 // One model per line, so that changes adding models touch separate lines.
 #[rustfmt::skip]
 pub(crate) static UNSUPPORTED: &[&UnsupportedModel] = &[
-    &UnsupportedModel { id: "ibasso.dc04-pro", vendor: "iBasso", name: "DC04 Pro", reason: REGISTERS, product_names: &["ibasso-dc04-pro"] },
-    &UnsupportedModel { id: "ibasso.macaron", vendor: "iBasso", name: "Macaron", reason: REGISTERS, product_names: &["macaron"] },
+    &UnsupportedModel { id: "ibasso.dc04-pro", vendor: "iBasso", name: "DC04 Pro", summary: REGISTERS_SUMMARY, reason: REGISTERS, product_names: &["ibasso-dc04-pro"] },
+    &UnsupportedModel { id: "ibasso.macaron", vendor: "iBasso", name: "Macaron", summary: REGISTERS_SUMMARY, reason: REGISTERS, product_names: &["macaron"] },
 ];

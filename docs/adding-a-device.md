@@ -73,8 +73,10 @@
   WalkPlay는 공식 NiceHCK 도구 하나가 여러 브랜드 장비를 지원합니다.
 - **기능 목록:** 공식 앱이 보여 주는 기능 목록. 게인처럼 물리 스위치인 것은 소프트웨어 설정에서 뺍니다.
 - **지원할 수 없으면:** 조사 결과 지금은 지원할 수 없는 모델(레지스터 명령, HID가 아닌 전송, 제조사 서버에만 있는 정보 등)은
-  그 제조사 `mod.rs`의 `UNSUPPORTED`에 한 줄(`UnsupportedModel`: id, 이름, UI에 보일 짧은 영어 이유(한두 문장), 아는 경우 공식 앱의 product string)로 넣고,
+  그 제조사 `mod.rs`의 `UNSUPPORTED`에 한 줄(`UnsupportedModel`: id, 이름, 목록의 이름 아래에 한 줄로 들어갈 요약(`summary`, 영어 24자 안팎, 같은 이유끼리 공유),
+  UI에 보일 짧은 영어 이유(한두 문장), 아는 경우 공식 앱의 product string)로 넣고,
   [장비 목록](protocols/README.md#장비-목록)의 그 제조사 "지원하지 않는 모델" 표에 이유와 출처를 적습니다. 웹앱 사이드바의 "Unsupported" 묶음에 나옵니다.
+  공개된 공식 제품 사진이 있으면 지원 모델처럼 `apps/web/src/assets/devices/<brand>/<model>.webp`로 넣습니다 (없으면 목록에 중립적인 그림이 나옴).
   공개된 제품 정보가 없는 제품(공식 앱의 베타 전용 등)은 넣지 않습니다. 나중에 지원하게 되면 `UNSUPPORTED`와 그 표에서 빼고 `MODELS`에 넣습니다.
 
 ## L1 문서화

@@ -4,7 +4,7 @@ import { type ListSection, loadSectionOpen, saveSectionOpen } from "./prefs.ts";
 
 /**
  * Product pictures, by model id: `assets/devices/<brand>/<model>.webp` is the picture of `<brand>.<model>`.
- * A model without one shows its name only.
+ * A model without one gets a neutral stand-in in the list (`thumbnail`).
  */
 const IMAGES = new Map(
   Object.entries(import.meta.glob<string>("./assets/devices/*/*.webp", { eager: true, import: "default" })).map(
@@ -43,6 +43,13 @@ const SEAL =
   "M15.06 4.61A3.43 3.43 0 0 1 19.39 8.94A3.43 3.43 0 0 1 19.39 15.06A3.43 3.43 0 0 1 15.06 19.39" +
   "A3.43 3.43 0 0 1 8.94 19.39A3.43 3.43 0 0 1 4.61 15.06A3.43 3.43 0 0 1 4.61 8.94A3.43 3.43 0 0 1 8.94 4.61" +
   "A3.43 3.43 0 0 1 15.06 4.61Z";
+
+/** A small box with a knob: the stand-in for a model without a picture. */
+const NO_PICTURE = [
+  "M5 7h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z",
+  "M15.5 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3Z",
+  "M7 12h4",
+];
 
 /** Points right; turned down while its section is open (style.css). */
 const CHEVRON = "m9 6 6 6-6 6";
@@ -86,12 +93,22 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** A row of the list, listed under its vendor's name. */
+/** The thumbnail of a model's row: its picture, or a neutral stand-in when it has none. */
+function thumbnail(modelId: string): HTMLElement {
+  const thumb = el("span", { className: "device-thumb" });
+  const src = deviceImage(modelId);
+  if (src) thumb.append(el("img", { src, alt: "" }));
+  else {
+    thumb.classList.add("no-picture");
+    thumb.append(icon(...NO_PICTURE));
+  }
+  return thumb;
+}
+
+/** A model's row in the list, listed under its vendor's name. */
 interface Row {
   vendor: string;
   li: HTMLLIElement;
-  /** How many models the row stands for: 1, or more for unsupported models that share a reason. */
-  models: number;
 }
 
 /** A supported model's row: a button that opens it. */
@@ -119,8 +136,7 @@ function vendorGroups(rows: readonly Row[]) {
       const rest = v.rows.filter((r) => r !== open);
       v.list.replaceChildren(...rest.map((r) => r.li));
       v.group.hidden = rest.length === 0;
-      const models = rest.reduce((sum, r) => sum + r.models, 0);
-      return models === 0 ? [] : [[v.vendor, models] as [string, number]];
+      return rest.length === 0 ? [] : [[v.vendor, rest.length] as [string, number]];
     });
   return { groups: vendors.map((v) => v.group), show };
 }
@@ -323,19 +339,85 @@ function helpPopover(id: string, label: string, ...content: (Node | string)[]) {
 }
 
 /**
+ * The card that shows an unsupported model's full reason while the mouse is over its row, like the rail's
+ * device card: vendor, name, reason. It sits beside `container` (the sidebar's list), centred on the row, or
+ * below or above the row where there is no room beside it. It is in the top layer (a manual popover), so the
+ * scrolling list doesn't clip it; browsers without popovers get a fixed-position box. It takes no pointer
+ * events, and Escape or scrolling hides it. Keyboard, touch and screen-reader users open the same reason in
+ * the row (createDeviceList), so the card is hidden from assistive technology.
+ */
+function reasonCard(container: () => HTMLElement) {
+  const vendor = el("span", { className: "device-card-vendor" });
+  const name = el("span", { className: "device-card-name" });
+  const reason = el("span", { className: "unsupported-card-reason" });
+  const element = el("div", { className: "unsupported-card" }, vendor, name, reason);
+  element.setAttribute("aria-hidden", "true");
+  const native = typeof element.showPopover === "function";
+  if (native) element.popover = "manual";
+  else element.hidden = true;
+  let row: HTMLElement | null = null;
+
+  const place = () => {
+    if (!row) return;
+    const anchor = row.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    const margin = 8;
+    const gap = 8;
+    let left = container().getBoundingClientRect().right + gap;
+    let top = anchor.top + (anchor.height - box.height) / 2;
+    if (left + box.width > innerWidth - margin) {
+      // The list spans the page (narrow screens): under the row's text, or over it.
+      left = row.querySelector(".unsupported-text")?.getBoundingClientRect().left ?? anchor.left;
+      left = Math.min(left, innerWidth - margin - box.width);
+      const below = anchor.bottom + gap;
+      top = below + box.height <= innerHeight - margin ? below : anchor.top - gap - box.height;
+    }
+    element.style.left = `${Math.round(Math.max(margin, left))}px`;
+    element.style.top = `${Math.round(Math.max(margin, Math.min(top, innerHeight - margin - box.height)))}px`;
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") hide();
+  };
+  function hide() {
+    if (!row) return;
+    row = null;
+    if (native) element.hidePopover();
+    else element.hidden = true;
+    removeEventListener("scroll", hide, { capture: true });
+    removeEventListener("resize", hide);
+    document.removeEventListener("keydown", onKeyDown);
+  }
+  const show = (anchor: HTMLElement, model: UnsupportedModelInfo) => {
+    vendor.textContent = model.vendor;
+    name.textContent = model.name;
+    reason.textContent = model.reason;
+    if (!row) {
+      if (native) element.showPopover();
+      else element.hidden = false;
+      addEventListener("scroll", hide, { capture: true, passive: true });
+      addEventListener("resize", hide);
+      document.addEventListener("keydown", onKeyDown);
+    }
+    row = anchor;
+    place();
+  };
+
+  return { element, show, hide };
+}
+
+/**
  * The sidebar list of devices. The open device sits under "Connected" at the top, under its vendor's name;
  * the others stay grouped by vendor, dimmed: verified models under "Supported", models not yet tested on a
  * real device under "Unverified", with a help button explaining what that means. "Unsupported" lists models
- * known not to work, with the reason once for the models of a vendor that share it; its rows are not
- * buttons. "Unverified" and "Unsupported" can be collapsed to a summary. A collapsed sidebar shows the open
- * device's thumbnail only, with a card of its details (vendor, name, Verified or not, status, firmware) on
- * hover or keyboard focus. Each device button's accessible name carries the same details.
+ * known not to work, each with its thumbnail and a short reason; they can't be opened, and their rows only
+ * show the full reason. "Unverified" and "Unsupported" can be collapsed to a summary. A collapsed sidebar
+ * shows the open device's thumbnail only, with a card of its details (vendor, name, Verified or not, status,
+ * firmware) on hover or keyboard focus. Each device button's accessible name carries the same details.
  */
 export function createDeviceList({ models, unsupported, onPick, reportUrl }: DeviceListOptions): DeviceList {
   const items: Item[] = models.map((model) => {
-    const thumb = el("span", { className: "device-thumb" });
-    const src = deviceImage(model.id);
-    if (src) thumb.append(el("img", { src, alt: "" }));
+    const thumb = thumbnail(model.id);
     const status = el("span", { className: "device-item-status" });
     const name = el(
       "span",
@@ -351,39 +433,42 @@ export function createDeviceList({ models, unsupported, onPick, reportUrl }: Dev
       if (event.key === "Escape") button.dataset.card = "closed";
     });
     for (const type of ["focus", "mouseenter"]) button.addEventListener(type, () => delete button.dataset.card);
-    return { model, vendor: model.vendor, li: el("li", { className: "device-row" }, button), button, status, models: 1 };
+    return { model, vendor: model.vendor, li: el("li", { className: "device-row" }, button), button, status };
   });
 
-  // One row per reason within each vendor, in the order the reasons first come: the models' names, then the
-  // reason once. Each name and the dot after it make a box of their own (style.css), so lines break only at
-  // the spaces between the boxes: after a dot, never before one or inside a name that fits on a line.
-  const byReason = new Map<string, UnsupportedModelInfo[]>();
-  for (const model of unsupported) {
-    const key = `${model.vendor}\n${model.reason}`;
-    byReason.set(key, [...(byReason.get(key) ?? []), model]);
-  }
-  const unsupportedRows: Row[] = [...byReason.values()].map((group) => ({
-    vendor: group[0].vendor,
-    models: group.length,
-    li: el(
-      "li",
-      { className: "unsupported-row" },
+  // One row per model, laid out like a device's and dimmed for good, with the reason's summary under the name.
+  // The row is a disclosure button that shows the full reason below it, for every input; hovering it with
+  // the mouse also shows the reason in a card beside the list, unless it is already shown.
+  const reasonHover = reasonCard(() => root.parentElement ?? root);
+  const unsupportedRows: Row[] = unsupported.map((model) => {
+    const reason = el("p", { className: "unsupported-reason", id: `unsupported-reason-${model.id}` }, model.reason);
+    reason.hidden = true;
+    const button = el(
+      "button",
+      { type: "button", className: "unsupported-item" },
+      thumbnail(model.id),
       el(
         "span",
-        { className: "unsupported-names" },
-        ...group.flatMap((model, i) => [
-          ...(i === 0 ? [] : [" "]),
-          el(
-            "span",
-            { className: "unsupported-item" },
-            el("span", { className: "unsupported-name" }, model.name),
-            ...(i === group.length - 1 ? [] : [el("span", { className: "unsupported-separator" }, " ·")]),
-          ),
-        ]),
+        { className: "unsupported-text" },
+        el("span", { className: "unsupported-name" }, model.name),
+        el("span", { className: "unsupported-summary" }, model.summary),
       ),
-      el("span", { className: "unsupported-reason" }, group[0].reason),
-    ),
-  }));
+    );
+    // Named like a device button, with a pause between the name and the summary.
+    button.setAttribute("aria-label", `${model.name}, ${model.summary}`);
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-controls", reason.id);
+    button.addEventListener("click", () => {
+      reason.hidden = !reason.hidden;
+      button.setAttribute("aria-expanded", String(!reason.hidden));
+      if (!reason.hidden) reasonHover.hide();
+    });
+    button.addEventListener("pointerenter", (event) => {
+      if (event.pointerType === "mouse" && reason.hidden) reasonHover.show(button, model);
+    });
+    button.addEventListener("pointerleave", () => reasonHover.hide());
+    return { vendor: model.vendor, li: el("li", { className: "unsupported-row" }, button, reason) };
+  });
 
   const reread = iconButton("Re-read settings", icon("M20 12a8 8 0 1 1-2.34-5.66", "M20 4v4h-4"));
   const disconnect = iconButton(
@@ -436,7 +521,7 @@ export function createDeviceList({ models, unsupported, onPick, reportUrl }: Dev
     ),
     collapsibleSection("unsupported", "Unsupported", unsupportedRows),
   ];
-  const root = el("div", { className: "device-list" }, connected, ...sections.map((s) => s.root));
+  const root = el("div", { className: "device-list" }, connected, ...sections.map((s) => s.root), reasonHover.element);
 
   // The open device's details, in its button: shown beside the thumbnail when the sidebar is collapsed to a
   // rail (style.css). Its button's accessible name carries the same, so the card itself is hidden from it.
