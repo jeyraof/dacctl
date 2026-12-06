@@ -28,3 +28,22 @@
 | `btr15.webp` | FiiO BTR15 | https://fiiocontrol.fiio.com/static/png/FIIO%20BTR15-BAzzmNzq.png (공식 FiiO Control 웹앱의 사진, 222×151) |
 | `qx13.webp` | FiiO QX13 | https://fiiocontrol.fiio.com/static/png/FIIO%20QX13-K-u52aeN.png (공식 FiiO Control 웹앱의 사진, 222×151) |
 | `qx11.webp` | FiiO QX11 | https://fiiocontrol.fiio.com/static/png/FIIO%20QX11-Djsr7TKs.png (공식 FiiO Control 웹앱의 사진, 222×151. 흰 배경을 지움) |
+
+지원하지 않는 모델 (2026-12-06 받음). fiio.com 제품 페이지 메뉴의 제품 사진(`nwzimg.wezhan.net`, fiio.com이 쓰는 이미지 CDN, 300×260 투명 PNG)과
+공식 FiiO Control 웹앱의 사진(222×151 투명 PNG) 가운데 제품이 더 크게 담긴 쪽을 썼습니다.
+
+| 파일 | 모델 | 원본 |
+|---|---|---|
+| `k15.webp` | FiiO K15 | https://fiiocontrol.fiio.com/static/png/FIIO%20K15-BnYI0Tqc.png (공식 웹앱, 222×151 투명. fiio.com 메뉴 사진은 제품이 더 작음) |
+| `k17.webp` | FiiO K17 | https://fiiocontrol.fiio.com/static/png/FIIO%20K17-BdPtOp8a.png (공식 웹앱, 222×151 투명) |
+| `k17-r2r.webp` | FiiO K17 R2R | https://fiiocontrol.fiio.com/static/png/FIIO%20K17%20R2R-TOoStY8B.png (공식 웹앱, 222×151 투명) |
+| `k19.webp` | FiiO K19 | https://fiiocontrol.fiio.com/static/png/FIIO%20K19-sEBamZZF.png (공식 웹앱, 222×151 투명, 세워 둔 모습. fiio.com 메뉴 사진은 정면이라 목록에서 가는 줄로 보임) |
+| `bt11.webp` | FiiO BT11 | https://fiiocontrol.fiio.com/static/png/FIIO%20BT11-TCLbWSFW.png (공식 웹앱, 222×151 투명) |
+| `air-link.webp` | FiiO Air Link | https://nwzimg.wezhan.net/contents/sitefiles3600/18000638/images/11628081.png (fiio.com 제품 메뉴 사진, 1000×479 투명) |
+| `fg3.webp` | FiiO FG3 | https://nwzimg.wezhan.net/contents/sitefiles3600/18000638/images/174250857.png (fiio.com 제품 메뉴 사진, 300×260 투명) |
+| `jd1-gaming.webp` | FiiO JD1 GAMING | https://nwzimg.wezhan.net/contents/sitefiles3600/18000638/images/174413052.png (fiio.com 제품 메뉴 사진, 300×260 투명. 공식 웹앱에는 사진이 없음) |
+| `snowsky-mage.webp` | SNOWSKY MAGE | https://nwzimg.wezhan.net/contents/sitefiles3600/18000638/images/174413723.png (fiio.com 제품 메뉴 사진, 300×260 투명, 초록색) |
+| `qx11-game.webp` | FiiO QX11 (게임 모드) | `qx11.webp`와 같은 파일 (같은 기기의 다른 모드) |
+
+GAME ENGINE, GAME ENGINE MINI, KG13은 사진이 없습니다. fiio.com에 제품 페이지가 없고(`/kg13` 등은 404, 메뉴에도 없음) 공식 웹앱 4.5.2에도 그림이 없어서,
+목록에는 중립적인 상자 그림이 나옵니다.

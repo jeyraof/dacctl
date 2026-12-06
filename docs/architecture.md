@@ -34,7 +34,7 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | --- | --- |
 | `models()`, `identify(info)` | 지원 장비 목록, 연결된 장비 식별 (VID/PID → product string 순. product string은 같은 VID의 모델이나 `DeviceModel.name_filters`가 받아들이는 장치에서만. 펌웨어 부트로더·복구 장치는 식별하지 않음) |
 | `hid_filters()` | WebHID `requestDevice` 등 장치 선택 창의 필터 (모델의 VID 전체, 그리고 `name_filters`) |
-| `unsupported()`, `identify_unsupported(info)` | 지원하지 않는 모델 목록(`UnsupportedModel`: 이름과 영어로 짧게 쓴 이유. 드라이버도 USB id도 없고 필터에 들어가지 않음), 식별되지 않은 장치가 그중 하나인지 product string으로 찾기 (UI가 이유를 알려 주는 데만 씀) |
+| `unsupported()`, `identify_unsupported(info)` | 지원하지 않는 모델 목록(`UnsupportedModel`: 이름, 영어로 짧게 쓴 이유(한두 문장)와 목록에 쓰는 몇 단어짜리 요약. 드라이버도 USB id도 없고 필터에 들어가지 않음), 식별되지 않은 장치가 그중 하나인지 product string으로 찾기 (UI가 이유를 알려 주는 데만 씀) |
 | `DeviceModel.settings` | 장비가 가진 설정과 값 범위·선택지·기본 라벨·단위 (UI 자동 생성용). 범위 값은 정수이고, 소수가 필요한 설정은 `Unit.decimals`로 표시 배율을 정함 (예: 마이크 게인 0.1 dB 단위) |
 | `Driver::init_requests()` | 연결 직후 보낼 조회 목록 |
 | `Driver::set(id, value)` | 설정 변경에 필요한 요청 목록 |
@@ -128,8 +128,12 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   "Unverified" 제목 오른쪽의 물음표 버튼은 Unverified의 뜻과 Verified가 되는 방법(GitHub 보고)을 작은 팝오버로 보여 주고, 모델이 채워지지 않은 장비 보고 링크를 둡니다.
   팝오버는 `popover` 속성으로 최상위 층에 뜨므로 스크롤되는 목록에 잘리지 않고, `src/devices.ts`가 버튼 아래(자리가 없으면 위)에 화면 안으로 놓습니다.
   바깥 클릭, Escape, Tab으로 밖에 나가기, 버튼이 화면에서 사라지기(목록 스크롤, 사이드바 접기)로 닫힙니다.
-  맨 아래 "Unsupported" 묶음은 조사 결과 지금은 지원할 수 없는 모델을 제조사별로 이유와 함께 보여 줍니다 (코어 `unsupported()`, 각 제조사 `mod.rs`의 `UNSUPPORTED`). 버튼이 아니라 연결할 수 없고 사진도 없습니다.
-  코어에는 모델마다 이유가 있지만, 화면은 제조사 안에서 이유가 같은 모델을 한 줄로 모읍니다: 모델 이름을 " · "로 잇고(줄은 이름 사이에서만 바뀜) 그 아래 이유를 한 번 씁니다.
+  맨 아래 "Unsupported" 묶음은 조사 결과 지금은 지원할 수 없는 모델을 제조사별로 보여 줍니다 (코어 `unsupported()`, 각 제조사 `mod.rs`의 `UNSUPPORTED`).
+  모델마다 한 줄이고, 위의 장비 줄과 같은 자리에 사진(`src/assets/devices/`, 없으면 중립적인 상자 그림)과 이름을 두며, 장비의 상태 자리에 짧은 이유(`UnsupportedModel.summary`, 예: "Web Serial, not USB HID")를 씁니다.
+  연결할 수 없으므로 늘 흐리게(대기 중인 장비처럼) 두고, 마우스를 올려도 배경이 바뀌지 않습니다.
+  긴 이유(`reason`)는 두 길로 봅니다. 각 줄은 펼침 버튼(`aria-expanded`, `aria-controls`)이라 누르면(클릭, Enter, Space) 줄 아래에 이름과 같은 x로 긴 이유가 나오고 다시 누르면 숨습니다.
+  키보드, 터치, 화면 낭독기 사용자는 이 길을 씁니다. 마우스를 올리면 사이드바 오른쪽(좁은 화면에서는 줄 아래나 위)에 레일의 장비 카드와 같은 모양의 카드(제조사, 이름, 긴 이유)가 뜹니다.
+  카드는 `popover`(manual)로 최상위 층에 떠서 스크롤되는 목록에 잘리지 않고, 포인터를 받지 않으며, 줄을 벗어나거나 Escape, 스크롤로 사라집니다. 같은 내용을 펼침으로 볼 수 있으므로 보조 기술에서는 숨기고(`aria-hidden`), 이미 펼친 줄에는 뜨지 않습니다.
   고른 장치를 코어가 식별하지 못하지만 product string이 이 목록의 모델이면(`identify_unsupported`), "not supported yet" 대신 그 이유를 알림에 보여 줍니다.
 - **접히는 묶음:** "Unverified"와 "Unsupported" 제목은 펼치고 접는 버튼(`aria-expanded`, 제목 왼쪽의 꺾쇠)입니다. 접으면 제목 아래에 제조사별 모델 수("iBasso 6 · FiiO 23")가 한 줄로 나오고, 그 줄을 눌러도 펼쳐집니다.
   모델 수는 지금 그 묶음에 있는 모델만 셉니다 (연결되어 "Connected"로 올라간 모델은 빠짐).

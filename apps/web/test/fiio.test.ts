@@ -693,6 +693,9 @@ describe("FiiO models dacctl does not support", () => {
       "QX11 (game mode)",
     ]);
     expect(new Set(fiio.map((m) => m.reason)).size).toBe(3);
+    expect(new Set(fiio.map((m) => m.summary))).toEqual(
+      new Set(["Web Serial, not USB HID", "Bluetooth settings only", "Gaming EQ unsupported"]),
+    );
     for (const m of fiio) expect(m.id).toMatch(/^fiio\.[a-z0-9-]+$/);
   });
 

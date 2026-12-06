@@ -76,6 +76,8 @@ export interface UnsupportedModelInfo {
   id: string;
   vendor: string;
   name: string;
+  /** The reason as a label of a few words (at most 32 characters), shared by the models with that reason. */
+  summary: string;
   /** Why it is not supported: a short English text, one or two sentences. */
   reason: string;
   /** USB product strings the official app knows it by (may be empty). */
@@ -216,6 +218,7 @@ struct UnsupportedModelInfoJs {
     id: &'static str,
     vendor: &'static str,
     name: &'static str,
+    summary: &'static str,
     reason: &'static str,
     product_names: &'static [&'static str],
 }
@@ -226,6 +229,7 @@ impl From<&UnsupportedModel> for UnsupportedModelInfoJs {
             id: m.id,
             vendor: m.vendor,
             name: m.name,
+            summary: m.summary,
             reason: m.reason,
             product_names: m.product_names,
         }

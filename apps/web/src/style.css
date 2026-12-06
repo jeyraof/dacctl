@@ -316,38 +316,97 @@ button.primary[aria-disabled="true"] {
 }
 
 /*
- * Models that are not supported, one row per reason: not buttons, so no hover and no thumbnail. The names
- * and the reason line up with the names of the devices above. Each name and the dot after it make a box,
- * so lines break between names, after a dot, and within a name only when it does not fit on a line by
- * itself.
+ * Models that are not supported (devices.ts), one row per model, laid out like the device rows above: the
+ * thumbnail, then the name and a short reason where a device has its status. They can't be opened, so they
+ * stay dimmed like idle devices and get no hover background. Each row is a disclosure button that shows the
+ * full reason below it, lined up with the name; the mouse also gets it in a card on hover.
  */
-.unsupported-row {
-  display: grid;
-  gap: 2px;
-  padding: 6px 10px 6px 74px;
-  color: var(--muted);
-}
-
-.unsupported-names {
-  font-weight: 600;
-}
-
 .unsupported-item {
-  display: inline-block;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  text-align: left;
+}
+
+/* Only the leaves are dimmed, as for idle devices, so the focus ring keeps its colour. */
+.unsupported-item :is(.device-thumb, .unsupported-name, .unsupported-summary) {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
+.unsupported-text {
+  display: grid;
+  min-width: 0;
+}
+
+.unsupported-name {
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.unsupported-separator {
-  color: var(--faint);
+.unsupported-summary {
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .unsupported-reason {
+  margin: 0;
+  padding: 0 10px 8px 74px;
   font-size: 13px;
   line-height: 1.4;
+  color: var(--muted);
 }
 
-/* Boxes over the page: the help next to "Unverified" and the rail's device card. */
-:is(.help-popover, .device-card) {
+/* A model without a picture: a neutral outline on a tile, as large as a typical picture. */
+.device-thumb.no-picture svg {
+  width: 40px;
+  height: 40px;
+  padding: 7px;
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--muted);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/*
+ * The full reason on hover, beside the list. In the top layer, placed by devices.ts; laid out like the
+ * rail's device card, and like it, it takes no pointer events.
+ */
+.unsupported-card {
+  position: fixed;
+  inset: auto;
+  z-index: 20;
+  display: grid;
+  justify-items: start;
+  gap: 1px;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 16px));
+  margin: 0;
+  padding: 9px 14px 10px;
+  overflow: visible;
+  line-height: 1.45;
+  pointer-events: none;
+}
+
+.unsupported-card[popover]:not(:popover-open) {
+  display: none;
+}
+
+.unsupported-card-reason {
+  margin-top: 2px;
+}
+
+/* Boxes over the page: the help next to "Unverified", the rail's device card and the card above. */
+:is(.help-popover, .device-card, .unsupported-card) {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--raised);

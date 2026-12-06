@@ -233,6 +233,20 @@ mod tests {
         }
     }
 
+    /// The list shows the summary under the name, on one line: a label of a few words, without a full
+    /// stop, one per reason.
+    #[test]
+    fn unsupported_models_have_a_short_summary_per_reason() {
+        for entry in unsupported() {
+            let summary = entry.summary;
+            assert!(!summary.trim().is_empty() && summary.trim() == summary, "{}: `{summary}`", entry.id);
+            assert!(summary.chars().count() <= 32 && !summary.ends_with('.'), "{}: `{summary}`", entry.id);
+            for other in unsupported().filter(|o| o.reason == entry.reason) {
+                assert_eq!(other.summary, summary, "{} and {} share a reason", entry.id, other.id);
+            }
+        }
+    }
+
     #[test]
     fn unsupported_product_names_never_select_a_supported_model() {
         for entry in unsupported() {

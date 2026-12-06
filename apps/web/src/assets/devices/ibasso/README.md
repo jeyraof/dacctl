@@ -12,3 +12,5 @@
 | `dc04-ultra.webp` | iBasso DC04 Ultra | https://ibasso.com/uac/images/dc04u/devices_setting_product.webp (공식 웹앱의 그림, 아래 그림자는 지움) |
 | `macchiato.webp` | iBasso Jr. Macchiato | https://ibasso.com/uac/images/macchiato/devices_setting_product.webp (공식 웹앱의 포스터에서 분홍색 제품만 잘라 냄) |
 | `d18.webp` | iBasso D18 Crotalus | https://ibasso.com/uac/images/d18/ic_control_product.webp (공식 웹앱의 그림, 회색 배경을 지움) |
+| `dc04-pro.webp` | iBasso DC04 Pro (지원하지 않음) | https://ibasso.com/uac/images/dc04pro/ic_control_product.webp (공식 웹앱의 그림, 736×614, 배경이 원래 투명, 두 색상. 2026-12-06 받음) |
+| `macaron.webp` | iBasso Jr. Macaron (지원하지 않음) | https://ibasso.com/uac/images/macaron/ic_conftrol_product.webp (공식 웹앱의 포스터 1000×872에서 검은색 제품만 잘라 내고 배경을 지움. ibasso.com에는 제품 페이지가 없음. 2026-12-06 받음) |
