@@ -41,6 +41,24 @@
         root.lang = lang;
       }
     </script>
+    <script>
+      // Google Tag Manager (visit statistics), loaded only on the production host, so dev servers,
+      // `vite preview` and the tests load and send nothing. The host and container id live here only.
+      (function () {
+        const GTM_HOST = "dac.leejaeyoung.org";
+        const GTM_ID = "GTM-WXPJJ742";
+        if (location.hostname !== GTM_HOST) return;
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = function () {
+          window.dataLayer.push(arguments);
+        };
+        window.gtag("js", new Date());
+        const script = document.createElement("script");
+        script.async = true;
+        script.src = "https://www.googletagmanager.com/gtm.js?id=" + GTM_ID;
+        document.head.appendChild(script);
+      })();
+    </script>
   </head>
   <body>
     <!--

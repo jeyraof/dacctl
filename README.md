@@ -10,6 +10,8 @@
 웹앱: **https://dac.leejaeyoung.org** (PC의 Chrome 또는 Edge에서 장비를 USB로 연결해 쓰세요.
 Firefox, Safari, 모바일 브라우저에는 WebHID가 없어 연결할 수 없고, 시뮬레이터만 써 볼 수 있습니다)
 
+dac.leejaeyoung.org의 웹앱은 Google Tag Manager로 방문 통계를 수집합니다.
+
 ## 지원 장비
 
 iBasso, NiceHCK, FiiO의 USB 장비를 지원합니다. 모델별 단계와 문서는 [장비 목록](docs/protocols/README.md#장비-목록)에 있습니다.
