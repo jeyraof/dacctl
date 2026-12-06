@@ -112,6 +112,11 @@ const UNSUPPORTED_KO: Readonly<Record<string, { summary: string; reason: string;
     reason: "게임·시네마 프리셋과 효과가 있는 게이밍 EQ라서 DACctl이 아직 다룰 수 없어요.",
     from: "A gaming EQ with game and cinema presets and effects that DACctl can't represent yet.",
   },
+  "Vendor requests, not HID": {
+    summary: "HID가 아닌 벤더 요청",
+    reason: "공식 앱이 HID 리포트가 아니라 USB 벤더 요청으로 제어해요. DACctl 웹앱은 WebHID만 써요.",
+    from: "Its official app controls it with USB vendor requests, not HID reports. DACctl's web app speaks WebHID only.",
+  },
 };
 
 /** The core's warnings (`Update.warning`), matched by their English wording, with the Korean to fill. */
