@@ -1,7 +1,7 @@
 # SHANLING 개요
 
 SHANLING USB DAC·앰프를 무엇으로 제어하는지, 모델마다 어떤 전송과 프로토콜을 쓰는지 정리한 문서입니다.
-프로토콜별 문서는 [AA 55 HID](aa55.md) (UA6, UA6 II, 다음 단계에서 UA7, UA1 II)이고, 모델별 문서는 [UA6](ua6.md), [UA6 II](ua6-ii.md)입니다.
+프로토콜별 문서는 [AA 55 HID](aa55.md) (UA6, UA6 II, UA7, UA1 II)이고, 모델별 문서는 [UA6](ua6.md), [UA6 II](ua6-ii.md), [UA7](ua7.md), [UA1 II](ua1-ii.md)입니다.
 장비 표와 검증 상태는 [장비 목록](../README.md#shanling) 하나에만 적습니다.
 
 ## 공식 제어 소프트웨어
@@ -31,8 +31,8 @@ SHANLING USB DAC·앰프를 무엇으로 제어하는지, 모델마다 어떤 �
 | 모델 | product string | 공식 앱이 받는 PID | 화면 / 매니저 | 전송 | dacctl |
 | --- | --- | --- | --- | --- | --- |
 | UA6, UA6 II | `Shanling UA6`, `Shanling UA6 II` | `0x3039`, `0x303A` (두 모델 모두 둘 다 받음. product string으로 구분, `isUa6II`) | `UA6Activity` (`UA6Manager`는 보내는 데 쓰지 않음) | 인터페이스 2의 인터럽트 엔드포인트, 41바이트 `01 AA 55 …` 프레임, 9바이트 입력 ([AA 55 HID](aa55.md)) | **지원 (L2)** |
-| UA7 | `Shanling UA7` | `0x3021` | `Xi2Activity` | AA 55 (같은 프레임) | 다음 단계 |
-| UA1 II | `Shanling UA1 II` | `0x3033` | `UA1SecActivity` | AA 55 | 다음 단계 |
+| UA7 | `Shanling UA7` | `0x3021` | `Xi2Activity` (ONIX XI2와 함께 씀) | AA 55 (같은 프레임, [UA7](ua7.md)) | **지원 (L2)** |
+| UA1 II | `Shanling UA1 II` | `0x3033` | `UA1SecActivity` | AA 55 ([UA1 II](ua1-ii.md)) | **지원 (L2)** |
 | H7, H5, H2, H0, EH3 | `Shanling H7`, `Shanling H5`, `Shanling H2`, `Shanling H0`, `Shanling EH3` | `0x301F` (함께 씀) | `H7_USBControl`/`H7Manager`, `H0Activity`/`H0Manager`, `EH3_USBActivity`/`EH3Manager` | 인터페이스 4(H2는 3)의 인터럽트 엔드포인트, 8바이트 `C7 A3 …` 프레임 | 다음 단계 |
 | EH50 | `Shanling EH50` | `0x301F` | `P1Activity`/`P1UsbController` | 인터페이스 3, 리포트 3(41바이트 `03 AA 55 …`, AA 55와 같은 틀에 byte 5가 `00`) + 리포트 1(64바이트 텍스트 명령, PEQ) | **지원 (L2)**, 간단한 설정만. PEQ·효과는 구현하지 않음 ([EH50](eh50.md)) |
 | UA1 | `Shanling UA1` | `0x302F` | `UA1Control` | USB 벤더 요청 (아래) | 지원하지 않음 |
