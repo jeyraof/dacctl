@@ -127,6 +127,12 @@ pub trait Driver: Send {
         None
     }
 
+    /// Requests to send when the platform closes the device, before closing it (for example the official
+    /// app's "end session" command). Sent once, without waiting for replies. Empty for most devices.
+    fn close_requests(&self) -> Vec<Request> {
+        Vec::new()
+    }
+
     /// The name a device stores with one of its numbered EQ presets ([`crate::eq::DevicePresets`]), once
     /// read. `None` for devices whose presets have no stored name.
     fn eq_preset_name(&self, _preset: u8) -> Option<String> {
