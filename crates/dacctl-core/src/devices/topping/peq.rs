@@ -6,10 +6,12 @@
 //! WEB app (config parser and writer, module 24729; DX5 II writes, module 27215).
 //!
 //! A config has a name, a band count, and separate left and right channels, each with an on/off flag, a
-//! preamp and 11 bands. dacctl's EQ is one channel, so a config shows as an [`Eq`] only when both channels
-//! are on and identical ([`PeqConfig::linked_eq`]); dacctl writes both channels the same.
+//! preamp and 11 bands. Drivers that edit one channel show a config as an [`Eq`] only when both channels
+//! are on and identical ([`PeqConfig::linked_eq`]) and write both channels the same. The official PEQ editor
+//! edits the two channels apart and writes as the user edits ([`PeqConfig::stereo`], [`live_frames`],
+//! [`config_writes`], [`PeqConfig::mask_after_save`]; docs/protocols/topping/hid.md "PEQ 편집기").
 
-use crate::eq::{Eq, EqBand, FilterType};
+use crate::eq::{Eq, EqBand, EqChannel, EqEdit, FilterType, StereoEq};
 use crate::transport::Request;
 
 use super::hid::{self, Frame, Layout};
@@ -63,18 +65,53 @@ pub const PREAMP_TABLE: [u32; 122] = [
 /// default configs, presumably).
 const PREAMP_MINUS_3_DB: u32 = 0x016A_77E5;
 
-/// The value the official app writes for a preamp of `db` (−12 to 0 dB; dacctl writes no positive
-/// preamp). `None` outside that range.
-pub fn preamp_value(db: f64) -> Option<u32> {
-    if !db.is_finite() || !(-12.0..=0.0).contains(&db) {
-        return None;
-    }
-    PREAMP_TABLE.get((-db * 10.0).round() as usize).copied()
+// TOPPING PEQ
+/// The official app's preamp values for 0.0, +0.1, … +12.1 dB, by tenths of a dB (module 24729 `n`,
+/// `1h15zbw-4eofh.js:1982` of the `topping-base/pretty` copy). Like [`PREAMP_TABLE`] they are close to
+/// `round(2^25 · 10^(dB/20))` but not equal, and three places are off: +2.5 dB is about +2.52 dB, +3.5 dB about
+/// +3.47 dB, and the +7.7 dB value repeats at +7.8 dB, so that from +7.8 dB on each value is the formula's for
+/// 0.1 dB less (+12.0 dB is about +11.9 dB). Kept as the official app has it so that dacctl sends the same bytes.
+pub const PREAMP_TABLE_POSITIVE: [u32; 122] = [
+    0x2000000, 0x205EDAE, 0x20BECED, 0x211FE21, 0x2182129, 0x21E5668, 0x2249E23, 0x22AF859, //
+    0x2316590, 0x237E5A7, 0x23E7924, 0x2452007, 0x24BDAB5, 0x252A94F, 0x2598C19, 0x2608355, //
+    0x2678F25, 0x26EAFEE, 0x275E5AF, 0x27D30F0, 0x28491F2, 0x28C0895, 0x293955F, 0x29B3892, //
+    0x2A2F273, 0x2ABA12B, 0x2B2AB25, 0x2BAAA9F, 0x2C2C1B1, 0x2CAF0BF, 0x2D3380C, 0x2DB97DD, //
+    0x2E41094, 0x2ECA276, 0x2F54DA4, 0x2FC1615, 0x306F177, 0x30FEAA2, 0x318FE69, 0x3222D2F, //
+    0x32B7718, 0x334DC87, 0x33E5DE1, 0x347FB48, 0x351B541, 0x35B8C32, 0x365801B, 0x36F91A3, //
+    0x379C0EB, 0x3840E7B, 0x38E7A95, 0x399057D, 0x3A3AFB7, 0x3AE79AA, 0x3B96377, 0x3C46DA4, //
+    0x3CF9873, 0x3DAE46C, 0x3E651F3, 0x3F1E14B, 0x3FD92FB, 0x4096744, 0x4155E8D, 0x421797C, //
+    0x42DB834, 0x43A1B3A, 0x446A2F4, 0x4534FC6, 0x4602235, 0x46D1AA8, 0x47A39A3, 0x4877F6B, //
+    0x494EC84, 0x4A28177, 0x4B03EA7, 0x4BE249A, 0x4CC33B5, 0x4DA6CA0, 0x4DA6CA0, 0x4E8CF7C, //
+    0x4F75D35, 0x50615EB, 0x514FA48, 0x5240AD0, 0x533480A, 0x542B25B, 0x5524A8C, 0x56210BE, //
+    0x57205DD, 0x5822A2C, 0x5927E73, 0x5A302F7, 0x5B3B8A1, 0x5C49FB6, 0x5D5B8FD, 0x5E704DD, //
+    0x5F883FD, 0x60A3704, 0x61C1E9A, 0x62E3B25, 0x6408D6D, 0x65315F8, 0x665D590, 0x678CC9A, //
+    0x68BFBDF, 0x69F6427, 0x6B305D9, 0x6C6E1BD, 0x6DAF87A, 0x6EF4ADB, 0x703D966, 0x718A4E3, //
+    0x72DAE1C, 0x742F598, 0x7587C41, 0x76E429E, 0x7844998, 0x79A91B8, 0x7B11C08, 0x7C7E931, //
+    0x7DEF9DB, 0x7F64EF0,
+];
+
+/// JavaScript's `Math.round` (halves up), which the official app rounds every value with.
+pub(crate) fn js_round(x: f64) -> f64 {
+    (x + 0.5).floor()
 }
 
-/// A preamp value in dB, to 0.1 dB, as the official parser reads values up to unity gain: a table value
-/// is its index, a value between two table values the one nearer 0 dB. Values above unity gain, or below
-/// the table (which the official parser reads as 0 dB), are converted with `20 log10(value / 2^25)`.
+/// The value the official app writes for a preamp of `db`, −12 to +12 dB (module 24729 `r`,
+/// `1h15zbw-4eofh.js:2000–2005`): the table entry `round(10 · |dB|)` of [`PREAMP_TABLE`] below 0 dB and of
+/// [`PREAMP_TABLE_POSITIVE`] from 0 dB. `None` outside that range. Models whose official editor stops at 0 dB say
+/// so in their `EqSpec`.
+pub fn preamp_value(db: f64) -> Option<u32> {
+    if !db.is_finite() || !(-12.0..=12.0).contains(&db) {
+        return None;
+    }
+    let index = js_round(10.0 * db.abs()) as usize;
+    let table = if db >= 0.0 { &PREAMP_TABLE_POSITIVE } else { &PREAMP_TABLE };
+    table.get(index.min(table.len() - 1)).copied()
+}
+
+/// A preamp value in dB, to 0.1 dB, as the official parser reads it (module 24729 `i`,
+/// `1h15zbw-4eofh.js:1984–1998`): a table value is its index, a value between two table values the one nearer
+/// 0 dB. The repeated values read as the first of them (+7.8 dB as +7.7 dB). Values outside the tables, which the
+/// official parser reads as 0 dB, are converted with `20 log10(value / 2^25)`.
 pub fn preamp_db(value: u32) -> f64 {
     if value == PREAMP_MINUS_3_DB {
         return -3.0;
@@ -89,6 +126,16 @@ pub fn preamp_db(value: u32) -> f64 {
     }
     if value == PREAMP_UNITY || value == 0 {
         return 0.0;
+    }
+    // TOPPING PEQ
+    let top = PREAMP_TABLE_POSITIVE[PREAMP_TABLE_POSITIVE.len() - 1];
+    if value > PREAMP_UNITY && value <= top {
+        let tenths = PREAMP_TABLE_POSITIVE
+            .iter()
+            .position(|&v| v == value)
+            .or_else(|| PREAMP_TABLE_POSITIVE.windows(2).position(|w| value > w[0] && value < w[1]))
+            .unwrap_or(0);
+        return tenths as f64 / 10.0;
     }
     (200.0 * (f64::from(value) / f64::from(PREAMP_UNITY)).log10()).round() / 10.0
 }
@@ -345,6 +392,286 @@ impl PeqConfig {
     }
 }
 
+// TOPPING PEQ: the official PEQ editor (the `/peq` and `/device/peq` pages, chunk `1wiyw18q651v2.js`, cited by the
+// lines of the prettier copy `editor.js`) and the store calls it makes (module 79381, `3er7i7q7qs1tw.js` of the
+// `topping/dx1/pretty` copy). docs/protocols/topping/hid.md "PEQ 편집기".
+
+/// The highest Q the official PEQ editor sets and shows (`t1`, `t5`: `editor.js:3200–3241`). Its store writes up to
+/// Q 20 (15 for the D900 and DX9 Discrete).
+pub const EDITOR_MAX_Q: f64 = 15.0;
+
+/// Bands the official PEQ editor edits (`tL`, `o1`: `editor.js:2952–2957`, `5955–5965`): at most 10. It keeps 10 in
+/// a config it changed, so the store writes the 11th as the empty band.
+pub const EDITOR_BANDS: usize = 10;
+
+impl RawBand {
+    /// The band's values whether it is on or off, as the official editor shows them (`t1`): 20 Hz to `max_freq_hz`,
+    /// ±12 dB, Q 0.1 to `max_q`. `None` for a filter type outside [`FILTER_CODES`] (the editor would show it as
+    /// peaking; dacctl does not show such a config).
+    pub fn values_within(&self, max_freq_hz: u32, max_q: f64) -> Option<EqBand> {
+        Some(EqBand {
+            freq_hz: f64::from(self.freq_hz.clamp(20, max_freq_hz)),
+            q: f64::from(self.q.clamp(1000, (max_q * 10_000.0).round() as u32)) / 10_000.0,
+            gain_db: f64::from(self.gain.clamp(-120, 120)) / 10.0,
+            filter: filter_type(self.filter)?,
+        })
+    }
+
+    /// A band from its values and its switch, encoded as the official store encodes them (`setDevicePeq*`, `iH`):
+    /// frequency rounded into 20–20000 Hz, gain `round(10 × dB)` within ±12 dB, Q `round(10000 × Q)` within 0.1–20.
+    /// `None` for a filter type the devices do not have.
+    pub fn from_values(band: &EqBand, on: bool) -> Option<RawBand> {
+        Some(RawBand {
+            enabled: on,
+            filter: filter_code(band.filter)?,
+            gain: js_round(10.0 * band.gain_db.clamp(-12.0, 12.0)) as i8,
+            freq_hz: js_round(band.freq_hz).clamp(20.0, f64::from(MAX_FREQ_HZ)) as u32,
+            q: js_round(10_000.0 * band.q.clamp(0.1, MAX_Q)) as u32,
+        })
+    }
+}
+
+impl PeqConfig {
+    /// The config as the official editor shows it: both channels as a [`StereoEq`] of the first `bands` bands, with
+    /// their switches, and `preset` its index. `separate` is the config's bit of the L/R mask (`0x1112`) when the device
+    /// reported one; without it, whether the channels differ (`editor.js:4960–4975`). `None` when a band has a filter
+    /// type outside [`FILTER_CODES`] or a preamp is outside ±12 dB.
+    pub fn stereo(&self, bands: usize, preset: u8, separate: Option<bool>, max_q: f64) -> Option<StereoEq> {
+        let channel = |preamp: u32, raw: &[RawBand; BANDS]| -> Option<(Eq, Vec<bool>)> {
+            let preamp_db = preamp_db(preamp);
+            if !(-12.0..=12.0).contains(&preamp_db) {
+                return None;
+            }
+            let shown = &raw[..bands.min(BANDS)];
+            let values = shown.iter().map(|b| b.values_within(MAX_FREQ_HZ, max_q)).collect::<Option<Vec<_>>>()?;
+            Some((Eq { preamp_db, bands: values, preset: Some(preset) }, shown.iter().map(|b| b.enabled).collect()))
+        };
+        let (left, left_on) = channel(self.preamp_l, &self.bands_l)?;
+        let (right, right_on) = channel(self.preamp_r, &self.bands_r)?;
+        let mut eq = StereoEq { left, right, left_on, right_on, separate: false };
+        eq.separate = separate.unwrap_or_else(|| eq.channels_differ());
+        Some(eq)
+    }
+
+    /// This config holding `eq` (both channels, their switches), as the official editor leaves its store after an edit
+    /// (`o1`, `cw`): the first bands from `eq`, the rest the official empty band (the editor keeps 10 bands, and the
+    /// store writes a missing one as the empty band, `iH`). The preamps go through the official table; the name, band
+    /// count and channel switches stay. Errors are messages for the user; check the ranges first.
+    pub fn with_stereo(&self, eq: &StereoEq) -> Result<PeqConfig, String> {
+        let channel = |ch: &Eq, on: &[bool]| -> Result<(u32, [RawBand; BANDS]), String> {
+            if ch.bands.len() > BANDS || on.len() != ch.bands.len() {
+                return Err(format!("expected at most {BANDS} bands and a switch for each"));
+            }
+            let preamp =
+                preamp_value((ch.preamp_db * 10.0).round() / 10.0).ok_or("the preamp must be −12 to +12 dB")?;
+            let mut bands = [RawBand::OFF; BANDS];
+            for (i, (slot, band)) in bands.iter_mut().zip(&ch.bands).enumerate() {
+                *slot =
+                    RawBand::from_values(band, on[i]).ok_or_else(|| format!("band {}: unknown filter type", i + 1))?;
+            }
+            Ok((preamp, bands))
+        };
+        let (preamp_l, bands_l) = channel(&eq.left, &eq.left_on)?;
+        let (preamp_r, bands_r) = channel(&eq.right, &eq.right_on)?;
+        Ok(PeqConfig { preamp_l, preamp_r, bands_l, bands_r, ..self.clone() })
+    }
+
+    /// Whether the channels differ, as the official save decides the L/R mask (`av`, `3er7i7q7qs1tw.js:3195–3204`):
+    /// the channel switches, the preamps, or any of the first `filter_num` bands (switch, type, frequency, gain, Q).
+    pub fn channels_differ(&self) -> bool {
+        let n = usize::from(self.filter_num).clamp(1, BANDS);
+        let band = |b: &RawBand| (b.enabled, b.filter.clamp(1, 5), b.freq_hz, b.gain, b.q);
+        self.enabled_l != self.enabled_r
+            || preamp_db(self.preamp_l) != preamp_db(self.preamp_r)
+            || self.bands_l[..n].iter().zip(&self.bands_r[..n]).any(|(l, r)| band(l) != band(r))
+    }
+
+    /// The L/R mask (`0x1112`) once this config is stored into `slot`, when it changes (official `X2`,
+    /// `3er7i7q7qs1tw.js:5534–5546`): the slot's bit set when the channels differ and cleared when they are alike, on
+    /// the mask the device reported or on 0 when it reported none. `None` when the mask stays.
+    pub fn mask_after_save(&self, mask: Option<u32>, slot: u8) -> Option<u32> {
+        let bit = 1u32 << slot;
+        let base = mask.unwrap_or(0);
+        let next = if self.channels_differ() { base | bit } else { base & !bit };
+        (mask != Some(next)).then_some(next)
+    }
+}
+
+/// The frames the official store sends for one edit of the selected config (`setDevicePeqFilterType`,
+/// `…Frequency`, `…Gain`, `…Q`, `…BandEnabled`, `setDevicePreampGain`: `3er7i7q7qs1tw.js:5244–5346`, with `iB`,
+/// `2817–2836`), `config` being the config after the edit. For each value the edit changes, in the order type,
+/// frequency, gain, Q (`t4`, `editor.js:3247–3259`): the left channel's value and its band's switch as the config
+/// has it, then the right's, for the channels the edit covers. A switch: the switch frames. A preamp: the value and
+/// the channel's on flag 1. Values are encoded as the store encodes them (frequency rounded into 20–20000 Hz, gain
+/// `round(10 × dB)` within ±12 dB as 32-bit two's complement, Q `round(10000 × Q)` within 0.1–20, preamp by the
+/// official table); check their ranges first. `switches` is false for a model whose store sends values without the
+/// band's switch (the DX9 Discrete, `iB`'s last branch). Pairs of command and value; every frame is a writeNack,
+/// `01 01`, sent without waiting.
+pub fn live_frames(config: &PeqConfig, edit: &EqEdit, switches: bool) -> Vec<(u16, u32)> {
+    let sides = |channel: EqChannel| {
+        [(channel.covers_left(), false), (channel.covers_right(), true)]
+            .into_iter()
+            .filter(|&(on, _)| on)
+            .map(|(_, r)| r)
+    };
+    let mut out = Vec::new();
+    match *edit {
+        EqEdit::Preamp { channel, db } => {
+            let value = preamp_value(db.clamp(-12.0, 12.0)).unwrap_or(PREAMP_UNITY);
+            for right in sides(channel) {
+                let (preamp, on) = if right { (CMD_PREAMP_R, CMD_ENABLE_R) } else { (CMD_PREAMP_L, CMD_ENABLE_L) };
+                out.extend([(preamp, value), (on, 1)]);
+            }
+        }
+        EqEdit::Band { channel, band, change } => {
+            if band >= BANDS {
+                return out;
+            }
+            let number = band as u8 + 1;
+            let values = [
+                change.filter.and_then(filter_code).map(|c| (1, u32::from(c))),
+                change.freq_hz.map(|f| (2, js_round(f).clamp(20.0, f64::from(MAX_FREQ_HZ)) as u32)),
+                change.gain_db.map(|g| (3, js_round(10.0 * g.clamp(-12.0, 12.0)) as i32 as u32)),
+                change.q.map(|q| (4, js_round(10_000.0 * q.clamp(0.1, MAX_Q)) as u32)),
+            ];
+            for (param, value) in values.into_iter().flatten() {
+                for right in sides(channel) {
+                    let (offset, bands) = if right { (5, &config.bands_r) } else { (0, &config.bands_l) };
+                    out.push((band_cmd(number, param + offset), value));
+                    if switches {
+                        out.push((band_cmd(number, 5 + offset), u32::from(bands[band].enabled)));
+                    }
+                }
+            }
+            if let Some(on) = change.on {
+                for right in sides(channel) {
+                    out.push((band_cmd(number, if right { 10 } else { 5 }), u32::from(on)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// How the official store writes a whole config with one frame per value (`iH`, `3er7i7q7qs1tw.js:2837–2863`, used by
+/// its save for the models that edit with these frames): the slot selected first (`0x110E`, 60 ms) unless `slot` is
+/// `None`; the left preamp, the left channel's switch, the right preamp, the right switch; then each of the 11 bands'
+/// ten values (left type, frequency, gain, Q, switch, then the right's), 10 ms after every second band and 20 ms after
+/// the last. The values are clamped as the store clamps them (type 1–5, 20–20000 Hz, ±12 dB, Q 0.1 to `max_q`), and
+/// the preamps go through the official table from their value in dB, as the store keeps them (so a stored −3 dB of
+/// `0x016A77E5` is written as the table's `0x016A77C4`). All writeNack, `01 01`, none acknowledged.
+pub fn config_writes(layout: Layout, slot: Option<u8>, config: &PeqConfig, max_q: f64) -> Vec<Request> {
+    let write = |cmd, data, settle| hid::send(Frame::write(cmd, data), layout, settle);
+    let preamp = |value: u32| preamp_value(preamp_db(value)).unwrap_or(PREAMP_UNITY);
+    let mut out = Vec::with_capacity(5 + 10 * BANDS);
+    if let Some(slot) = slot {
+        out.push(write(hid::cmd::SWITCH_MCU_CONFIG, u32::from(slot), 60));
+    }
+    out.push(write(CMD_PREAMP_L, preamp(config.preamp_l), 0));
+    out.push(write(CMD_ENABLE_L, u32::from(config.enabled_l), 0));
+    out.push(write(CMD_PREAMP_R, preamp(config.preamp_r), 0));
+    out.push(write(CMD_ENABLE_R, u32::from(config.enabled_r), 0));
+    let max_q = (max_q * 10_000.0).round() as u32;
+    let values = |b: &RawBand| {
+        [
+            u32::from(b.filter.clamp(1, 5)),
+            b.freq_hz.clamp(20, MAX_FREQ_HZ),
+            i32::from(b.gain.clamp(-120, 120)) as u32,
+            b.q.clamp(1000, max_q),
+            u32::from(b.enabled),
+        ]
+    };
+    for (i, (left, right)) in config.bands_l.iter().zip(&config.bands_r).enumerate() {
+        let band = i as u8 + 1;
+        for (p, data) in values(left).into_iter().chain(values(right)).enumerate() {
+            let settle = match p {
+                9 if i == BANDS - 1 => 20,
+                9 if i % 2 == 1 => 10,
+                _ => 0,
+            };
+            out.push(write(band_cmd(band, p as u8 + 1), data, settle));
+        }
+    }
+    out
+}
+
+// TOPPING PEQ: config names as the official app cleans, deduplicates and writes them (`3er7i7q7qs1tw.js` of the
+// `topping/dx1/pretty` copy; the same code for every model).
+
+/// The longest config name the official app writes (module 41719 `l`, `3er7i7q7qs1tw.js:2194`): 14 bytes.
+pub const NAME_MAX: usize = 14;
+
+/// A config name as the official app cleans one up (`nt`, `3er7i7q7qs1tw.js:1974–1982`): trimmed, without control
+/// characters and anything outside printable ASCII, cut to `max` bytes.
+pub fn clean_name(name: &str, max: usize) -> String {
+    name.trim().chars().filter(|c| (' '..='~').contains(c)).take(max).collect()
+}
+
+/// A name no other config has, as the official app makes one (`eE`, `3er7i7q7qs1tw.js:2345–2354`, with `eC`, `eq`,
+/// `eM` `2317–2334`): the cleaned name, or the cleaned `fallback` when it is empty ("Config" when that is empty too).
+/// Taken are the names in `names` (letter case and spaces around aside) but `exclude`, the config's own name when it is
+/// renamed. On a clash: the name without a trailing "(n)" (or the fallback), cut to fit, with "(1)", "(2)" … The
+/// official callers' fallbacks: its PEQ editor's rename "Config {n}" (`editor.js:5226–5238`), the store's rename
+/// `devconfig{n}` (`3er7i7q7qs1tw.js:4501`), a new config "devconfig" (`4368`), all with `n` the slot from 1.
+pub fn unique_name(name: &str, names: &[&str], exclude: Option<&str>, fallback: &str) -> String {
+    let key = |n: &str| n.trim().to_lowercase();
+    let excluded = exclude.map(key);
+    let taken =
+        |n: &str| names.iter().map(|o| key(o)).any(|k| !k.is_empty() && Some(&k) != excluded.as_ref() && k == key(n));
+    let fallback = Some(clean_name(fallback, NAME_MAX)).filter(|f| !f.is_empty()).unwrap_or_else(|| "Config".into());
+    let name = Some(clean_name(name, NAME_MAX)).filter(|n| !n.is_empty()).unwrap_or_else(|| fallback.clone());
+    if !taken(&name) {
+        return name;
+    }
+    // `eM`: `^(.*?)(?:\((\d+)\))?$`, the part before a trailing "(digits)".
+    let stripped = match name.rfind('(') {
+        Some(at)
+            if name.ends_with(')')
+                && name.len() > at + 2
+                && name[at + 1..name.len() - 1].chars().all(|c| c.is_ascii_digit()) =>
+        {
+            name[..at].trim().to_owned()
+        }
+        _ => name.clone(),
+    };
+    let base = if stripped.is_empty() { fallback.clone() } else { stripped };
+    for n in 1..10_000 {
+        let suffix = format!("({n})");
+        let room = NAME_MAX.saturating_sub(suffix.len()).max(1);
+        let cut = Some(clean_name(&base, room))
+            .filter(|c| !c.is_empty())
+            .unwrap_or_else(|| fallback[..room.min(fallback.len())].to_owned());
+        let candidate = format!("{cut}{suffix}");
+        if !taken(&candidate) {
+            return candidate;
+        }
+    }
+    name
+}
+
+/// A name in the 4 words of `0x110D` (official `nn`, `3er7i7q7qs1tw.js:1983–1988`): bytes least significant first in
+/// each word, zeros after, at most [`NAME_MAX`] bytes.
+pub fn name_words(name: &str) -> [u32; 4] {
+    let mut bytes = [0u8; 16];
+    for (slot, b) in bytes.iter_mut().zip(name.bytes().take(NAME_MAX)) {
+        *slot = b;
+    }
+    std::array::from_fn(|i| u32::from_le_bytes([bytes[4 * i], bytes[4 * i + 1], bytes[4 * i + 2], bytes[4 * i + 3]]))
+}
+
+/// The official rename frames (`tz2`, `3er7i7q7qs1tw.js:3405–3419`, every model but the DX5 II): the slot
+/// (`0x110C`), 50 ms, the name in 4 frames (`0x110D`, `total 4`, `cur` 0–3), 80 ms. Nothing waits for an answer.
+/// Clean the name first ([`unique_name`]).
+pub fn rename_requests(layout: Layout, slot: u8, name: &str) -> Vec<Request> {
+    let mut out = vec![hid::send(Frame::write(hid::cmd::RENAME_CONFIG_INDEX, u32::from(slot)), layout, 50)];
+    let words = name_words(name);
+    out.extend(words.iter().enumerate().map(|(i, &w)| {
+        let settle = if i + 1 == words.len() { 80 } else { 0 };
+        hid::send(Frame::write(hid::cmd::RENAME_CONFIG_NAME, w).at(4, i as u8), layout, settle)
+    }));
+    out
+}
+
 /// How the official app stores a config into a slot on the DX5 II: select the slot (`SWITCH_MCU_CONFIG`,
 /// 120 ms), write the preamps and on/off flags (10 ms), then each band's ten values, left then right
 /// (10 ms after each band, 20 ms more after the last). The values are clamped as the official app clamps
@@ -547,8 +874,10 @@ mod tests {
         assert_eq!(preamp_value(0.0), Some(PREAMP_UNITY));
         assert_eq!(preamp_value(-4.9), Some(0x1269FF0));
         assert_eq!(preamp_value(-3.0), Some(0x16A77C4));
-        assert_eq!(preamp_value(0.1), None);
+        // TOPPING PEQ: up to +12 dB, by the official positive table.
+        assert_eq!(preamp_value(0.1), Some(0x205EDAE));
         assert_eq!(preamp_value(-12.1), None);
+        assert_eq!(preamp_value(12.1), None);
         assert_eq!(preamp_value(f64::NAN), None);
         for tenths in 0..=120 {
             let db = -f64::from(tenths) / 10.0;
@@ -564,8 +893,211 @@ mod tests {
         assert_eq!(preamp_db(0x016A_77E5), -3.0);
         // Between two table values: the one nearer 0 dB, as the official parser reads it.
         assert_eq!(preamp_db(0x0156310D + 5), -3.4);
-        // Above unity gain, by the formula: +6.0 dB.
+        // Above unity gain, between two values of the official table: +6.0 dB (the formula's value).
         assert_eq!(preamp_db(0x03FD_9306), 6.0);
+    }
+
+    // TOPPING PEQ
+
+    /// The official encoder's positive values (module 24729 `r` and table `n`), its three odd places included, and the
+    /// official parser reading them back (`i`).
+    #[test]
+    fn positive_preamps_follow_the_official_table() {
+        assert_eq!(preamp_value(1.0), Some(0x023E7924));
+        assert_eq!(preamp_value(3.0), Some(0x02D3380C));
+        assert_eq!(preamp_value(6.0), Some(0x03FD92FB));
+        // +2.5 and +3.5 dB are not the formula's (about +2.52 and +3.47 dB).
+        assert_eq!(preamp_value(2.5), Some(0x02ABA12B));
+        assert_eq!(preamp_value(3.5), Some(0x02FC1615));
+        // +7.7 and +7.8 dB are the same value, so +12.0 dB is the formula's +11.9 dB.
+        assert_eq!(preamp_value(7.7), preamp_value(7.8));
+        assert_eq!(preamp_value(12.0), Some(0x07DEF9DB));
+        for tenths in 0..=120 {
+            let db = f64::from(tenths) / 10.0;
+            let decoded = preamp_db(preamp_value(db).unwrap());
+            let expected = if tenths == 78 { 7.7 } else { db };
+            assert!((decoded - expected).abs() < 1e-9, "{db}: {decoded}");
+        }
+        // Between two values: the one nearer 0 dB; above the table, the formula.
+        assert_eq!(preamp_db(0x02D3380C + 5), 3.0);
+        assert_eq!(preamp_db(0x0800_0000), 12.0);
+    }
+
+    fn change(f: impl FnOnce(&mut crate::eq::BandChange)) -> crate::eq::BandChange {
+        let mut c = crate::eq::BandChange::default();
+        f(&mut c);
+        c
+    }
+
+    /// The official store's frames for one edit (`setDevicePeq*` with `iB`), as the official editor sends them.
+    #[test]
+    fn live_frames_follow_the_official_store() {
+        let config = sample();
+        // A gain of band 2 on both channels: L value, L switch, R value, R switch.
+        let both = EqEdit::Band { channel: EqChannel::Both, band: 1, change: change(|c| c.gain_db = Some(-3.0)) };
+        assert_eq!(
+            live_frames(&config, &both, true),
+            [(0x9203, 0xFFFF_FFE2), (0x9205, 1), (0x9208, 0xFFFF_FFE2), (0x920A, 1)]
+        );
+        // A frequency and a Q of the right channel only, in the official order (frequency before Q).
+        let right = EqEdit::Band {
+            channel: EqChannel::Right,
+            band: 0,
+            change: change(|c| {
+                c.q = Some(0.707);
+                c.freq_hz = Some(1000.4);
+            }),
+        };
+        assert_eq!(live_frames(&config, &right, true), [(0x9107, 1000), (0x910A, 1), (0x9109, 7070), (0x910A, 1)]);
+        // A type of the left channel: the device's number (4 low shelf). The switch is the band's as the config has it.
+        let mut off = config.clone();
+        off.bands_l[2].enabled = false;
+        let shelf = EqEdit::Band {
+            channel: EqChannel::Left,
+            band: 2,
+            change: change(|c| c.filter = Some(FilterType::LowShelf)),
+        };
+        assert_eq!(live_frames(&off, &shelf, true), [(0x9301, 4), (0x9305, 0)]);
+        // Values with the switch after them, as the editor's queued change has it; a switch alone.
+        let flush = EqEdit::Band {
+            channel: EqChannel::Both,
+            band: 9,
+            change: change(|c| {
+                c.gain_db = Some(2.5);
+                c.on = Some(true);
+            }),
+        };
+        assert_eq!(
+            live_frames(&config, &flush, true),
+            [(0x9A03, 25), (0x9A05, 0), (0x9A08, 25), (0x9A0A, 0), (0x9A05, 1), (0x9A0A, 1)]
+        );
+        let switch = EqEdit::Band { channel: EqChannel::Left, band: 0, change: change(|c| c.on = Some(false)) };
+        assert_eq!(live_frames(&config, &switch, true), [(0x9105, 0)]);
+        // Without the band's switch (a model whose store sends values alone).
+        assert_eq!(live_frames(&config, &both, false), [(0x9203, 0xFFFF_FFE2), (0x9208, 0xFFFF_FFE2)]);
+        // Preamps: the value and the channel's on flag 1.
+        let preamp = EqEdit::Preamp { channel: EqChannel::Both, db: 6.0 };
+        assert_eq!(
+            live_frames(&config, &preamp, true),
+            [(0x9C01, 0x03FD92FB), (0x9C02, 1), (0x9C03, 0x03FD92FB), (0x9C04, 1)]
+        );
+        let left = EqEdit::Preamp { channel: EqChannel::Left, db: -3.0 };
+        assert_eq!(live_frames(&config, &left, true), [(0x9C01, 0x016A77C4), (0x9C02, 1)]);
+        // JavaScript rounding of a gain halfway between two tenths (`Math.round` rounds −2.5 up to −2).
+        let half = EqEdit::Band { channel: EqChannel::Left, band: 0, change: change(|c| c.gain_db = Some(-0.25)) };
+        assert_eq!(live_frames(&config, &half, false), [(0x9103, 0xFFFF_FFFE)]);
+        // Out of the bands: nothing.
+        let eleventh = EqEdit::Band { channel: EqChannel::Left, band: 11, change: change(|c| c.gain_db = Some(1.0)) };
+        assert!(live_frames(&config, &eleventh, true).is_empty());
+    }
+
+    /// The official store's writer (`iH`): the slot first when asked (60 ms), the preamps re-encoded from dB, 10 values
+    /// per band, 10 ms after every second band and 20 ms at the end.
+    #[test]
+    fn config_writes_follow_the_official_writer() {
+        let mut config = sample();
+        config.preamp_l = 0x016A_77E5;
+        config.bands_l[3].q = 180_000;
+        let requests = config_writes(Layout::Shifted, Some(2), &config, MAX_Q);
+        let frames: Vec<(u16, u32)> =
+            requests.iter().map(|r| hid::parse(r.packet.data()).unwrap()).map(|f| (f.cmd, f.data)).collect();
+        assert_eq!(frames.len(), 1 + 4 + 10 * BANDS);
+        assert_eq!(frames[..5], [(0x110E, 2), (0x9C01, 0x016A77C4), (0x9C02, 1), (0x9C03, 0x0156310D), (0x9C04, 1)]);
+        assert_eq!(frames[5..10], [(0x9101, 1), (0x9102, 1000), (0x9103, 30), (0x9104, 14100), (0x9105, 1)]);
+        assert_eq!(frames[5 + 30 + 3], (0x9404, 180_000));
+        let capped = hid::parse(config_writes(Layout::Shifted, None, &config, 15.0)[4 + 30 + 3].packet.data()).unwrap();
+        assert_eq!((capped.cmd, capped.data), (0x9404, 150_000));
+        let settles: Vec<u32> = requests.iter().map(|r| r.settle_ms).filter(|&s| s > 0).collect();
+        assert_eq!(settles, [vec![60], vec![10; 5], vec![20]].concat());
+        assert!(requests.iter().all(|r| r.reply.is_none()));
+    }
+
+    #[test]
+    fn a_config_shows_as_two_channels_with_their_switches() {
+        let mut config = sample();
+        config.bands_r[0].gain = 20;
+        config.bands_l[4] = RawBand { enabled: false, filter: 5, gain: 30, freq_hz: 4000, q: 5000 };
+        config.preamp_r = preamp_value(2.0).unwrap();
+        let eq = config.stereo(10, 1, None, EDITOR_MAX_Q).unwrap();
+        assert_eq!((eq.left.preset, eq.left.preamp_db, eq.right.preamp_db), (Some(1), -3.5, 2.0));
+        assert_eq!((eq.left.bands.len(), eq.left_on[..3].to_vec()), (10, vec![true, true, false]));
+        // A band that is off keeps its values (the editor shows them).
+        assert_eq!(eq.left.bands[4], EqBand { freq_hz: 4000.0, q: 0.5, gain_db: 3.0, filter: FilterType::HighShelf });
+        assert!(!eq.left_on[4]);
+        assert_eq!(eq.right.bands[0].gain_db, 2.0);
+        // Without a mask: separate when the channels differ; the mask's bit otherwise.
+        assert!(eq.separate);
+        assert!(!config.stereo(10, 1, Some(false), EDITOR_MAX_Q).unwrap().separate);
+        // Back: the bands from the EQ, the 11th the empty band, the preamps by the table.
+        let mut eleventh = config.clone();
+        eleventh.bands_l[10] = RawBand { freq_hz: 16000, ..RawBand::OFF };
+        let back = eleventh.with_stereo(&eq).unwrap();
+        assert_eq!(back.bands_l[..10], config.bands_l[..10]);
+        assert_eq!((back.bands_l[10], back.preamp_r, back.name.as_str()), (RawBand::OFF, 0x028491F2, "devconfig1"));
+        // Unknown types and preamps outside ±12 dB do not show.
+        let mut unknown = sample();
+        unknown.bands_r[2].filter = 9;
+        assert!(unknown.stereo(10, 0, None, EDITOR_MAX_Q).is_none());
+        let mut loud = sample();
+        loud.preamp_l = 0x0900_0000;
+        assert!(loud.stereo(10, 0, None, EDITOR_MAX_Q).is_none());
+    }
+
+    /// The official save's L/R mask (`X2` with `av`).
+    #[test]
+    fn the_mask_follows_whether_the_channels_differ() {
+        let mut config = sample();
+        assert!(!config.channels_differ());
+        assert_eq!(config.mask_after_save(Some(0), 1), None);
+        assert_eq!(config.mask_after_save(Some(0b111), 1), Some(0b101));
+        // Unknown: on 0, sent either way.
+        assert_eq!(config.mask_after_save(None, 2), Some(0));
+        config.bands_r[10].gain = 5;
+        assert!(config.channels_differ(), "band count 11: the 11th band counts");
+        config.filter_num = 10;
+        assert!(!config.channels_differ());
+        config.enabled_r = false;
+        assert_eq!(config.mask_after_save(Some(1), 2), Some(0b101));
+        let mut preamp = sample();
+        preamp.preamp_r = 0x016A_77C4;
+        preamp.preamp_l = 0x016A_77E5;
+        assert!(!preamp.channels_differ(), "both read as −3 dB");
+    }
+
+    /// Config names as the official app cleans (`nt`), deduplicates (`eE` with `eC`, `eM`) and writes (`nn`, `tz2`) them.
+    #[test]
+    fn names_follow_the_official_rules() {
+        assert_eq!(clean_name("  Bass\u{1}  ünd Höhen 12345678 ", NAME_MAX), "Bass  nd Hhen ");
+        assert_eq!(unique_name("bass 1", &["Bass 1", "Airy"], None, "Config 3"), "bass 1(1)");
+        assert_eq!(unique_name("Airy(1)", &["Airy(1)", "Airy(2)"], None, "Config 1"), "Airy(3)");
+        assert_eq!(unique_name("ABCDEFGHIJKLMN", &["ABCDEFGHIJKLMN"], None, "Config 1"), "ABCDEFGHIJK(1)");
+        // Empty: the caller's fallback (the editor's "Config n", the store's "devconfig n"), then "Config".
+        assert_eq!(unique_name("", &["Bass 1"], None, "Config 2"), "Config 2");
+        assert_eq!(unique_name(" \u{7} ", &["Bass 1"], None, "devconfig2"), "devconfig2");
+        assert_eq!(unique_name("", &[], None, "\u{1}"), "Config");
+        // The config's own name (and any config of the same name) is not a clash.
+        assert_eq!(unique_name("AIRY", &["Bass 1", "Airy"], Some("airy "), "Config 2"), "AIRY");
+        assert_eq!(unique_name("Bass 1", &["Bass 1", "Airy"], Some("Airy"), "Config 2"), "Bass 1(1)");
+        // "()" is not a number to strip; "(7)" is.
+        assert_eq!(unique_name("x()", &["x()"], None, "c"), "x()(1)");
+        assert_eq!(unique_name("x (7)", &["x (7)", "x(1)"], None, "c"), "x(2)");
+        assert_eq!(unique_name("devconfig3", &["devconfig3"], None, "devconfig"), "devconfig3(1)");
+        assert_eq!(name_words("EQ1"), [0x0031_5145, 0, 0, 0]);
+        let frames: Vec<(u16, u8, u8, u32)> = rename_requests(Layout::Shifted, 2, "Live 1")
+            .iter()
+            .map(|r| hid::parse(r.packet.data()).unwrap())
+            .map(|f| (f.cmd, f.total, f.cur, f.data))
+            .collect();
+        assert_eq!(
+            frames,
+            [
+                (0x110C, 1, 1, 2),
+                (0x110D, 4, 0, 0x6576_694C),
+                (0x110D, 4, 1, 0x0000_3120),
+                (0x110D, 4, 2, 0),
+                (0x110D, 4, 3, 0)
+            ]
+        );
     }
 
     #[test]

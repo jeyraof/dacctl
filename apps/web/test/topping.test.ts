@@ -605,7 +605,7 @@ describe("Session with a TOPPING DX1 II", () => {
     expect(link.cycle[1]).toBe(0x71);
     await expect(settle(session.set("output_options", 0))).rejects.toThrow();
     // Scenes: save C2 (asked first in the UI), recall it.
-    expect(d.actions().map((a) => a.key)).toEqual(["scene_recall", "scene_save"]);
+    expect(d.actions().map((a) => a.key)).toEqual(["scene_recall", "scene_save", "knob_press"]);
     expect(d.actionConfirmation("scene_save", 1)?.title).toBe("Save to {choice}");
     await settle(session.act("scene_save", 1));
     expect(last()).toBe("22 33 20 01 01 77 00 00 00 00 02 00 00 66 77 00");

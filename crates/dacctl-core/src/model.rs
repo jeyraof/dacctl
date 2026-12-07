@@ -373,16 +373,22 @@ pub enum ActionId {
     SceneRecall,
     /// Stores the current state as a scene, in the device's flash. The value picks the scene.
     SceneSave,
+    // TOPPING PEQ
+    /// Presses the device's knob as if the user did (the official app's product picture): it does whatever function
+    /// the knob is set to. The value picks a single or a double press.
+    KnobPress,
 }
 
 impl ActionId {
-    pub const ALL: [ActionId; 2] = [ActionId::SceneRecall, ActionId::SceneSave];
+    pub const ALL: [ActionId; 3] = [ActionId::SceneRecall, ActionId::SceneSave, ActionId::KnobPress];
 
     /// Stable string key for i18n lookups.
     pub const fn key(self) -> &'static str {
         match self {
             ActionId::SceneRecall => "scene_recall",
             ActionId::SceneSave => "scene_save",
+            // TOPPING PEQ
+            ActionId::KnobPress => "knob_press",
         }
     }
 

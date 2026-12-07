@@ -338,6 +338,24 @@ const en = {
   "presets.notJson": "This file is not JSON.",
   "presets.notPresetFile": "This is not a dacctl preset file.",
   "presets.otherDevice": "These presets are for another device ({model}).",
+
+  // TOPPING PEQ: EQs written as the user edits, with their channels apart (eq.ts). The official editor's words where it
+  // has them (the clipping warning, the mode switch, the reset).
+  "eq.channels": "Channels",
+  "eq.channelBoth": "L+R",
+  "eq.channelLeft": "L",
+  "eq.channelRight": "R",
+  "eq.mergeTitle": "Switch mode confirmation",
+  "eq.mergeBody": "After switching to L+R mode, right-channel filter settings will be discarded and replaced by left-channel settings. Continue?",
+  "eq.bandOn": "Band {band} on",
+  "eq.columnOn": "On",
+  "eq.clipping": "The combined filter curve exceeds 0 dB. Overload clipping can distort the sound; adjust the settings.",
+  "eq.reset": "Reset",
+  "eq.resetConfirm": "Reset all parameters of current config? This will overwrite the current config on the device.",
+  "eq.statusWriting": "Writing to the device…",
+  "eq.deletePreset": "Delete config",
+  "eq.deletePresetConfirm": 'Delete the config "{name}" from the device? This cannot be undone.',
+  "eq.hintOffPick": "The EQ is off. Turn it on, or choose a config to turn it on with that config.",
 } as const satisfies Readonly<Record<string, Message>>;
 
 export type MessageKey = keyof typeof en;
@@ -633,6 +651,23 @@ const ko: Readonly<Record<MessageKey, Message>> = {
   "presets.notJson": "JSON 파일이 아니에요.",
   "presets.notPresetFile": "dacctl 프리셋 파일이 아니에요.",
   "presets.otherDevice": "다른 장치({model})의 프리셋이에요.",
+
+  // TOPPING PEQ (공식 편집기의 한국어 문구가 있는 것은 그대로)
+  "eq.channels": "채널",
+  "eq.channelBoth": "L+R",
+  "eq.channelLeft": "L",
+  "eq.channelRight": "R",
+  "eq.mergeTitle": "모드 전환 확인",
+  "eq.mergeBody": "L+R 모드로 전환하면 오른쪽 채널 필터 설정이 삭제되고 왼쪽 채널 설정으로 대체됩니다. 계속하시겠습니까?",
+  "eq.bandOn": "밴드 {band} 켬",
+  "eq.columnOn": "켬",
+  "eq.clipping": "합성 필터 곡선이 0 dB를 초과했습니다. 과부하 클리핑으로 소리가 왜곡될 수 있으니 설정을 조정해 주세요.",
+  "eq.reset": "초기화",
+  "eq.resetConfirm": "현재 설정의 모든 매개변수를 초기화할까요? 장치의 현재 설정을 덮어씁니다.",
+  "eq.statusWriting": "장치에 쓰는 중…",
+  "eq.deletePreset": "설정 삭제",
+  "eq.deletePresetConfirm": '장치에서 "{name}" 설정을 삭제할까요? 되돌릴 수 없어요.',
+  "eq.hintOffPick": "EQ가 꺼져 있어요. 켜거나, 설정을 고르면 그 설정으로 켜져요.",
 };
 
 /** Every message, by language. */

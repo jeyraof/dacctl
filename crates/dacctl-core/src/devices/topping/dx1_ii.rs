@@ -40,7 +40,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use crate::driver::{Driver, Error, Keepalive, Update};
-use crate::eq::{DevicePresets, Eq, EqBand, EqSpec, Limits};
+use crate::eq::{DevicePresets, Eq, EqBand, EqEdit, EqEditing, EqSpec, FilterType, Limits, LiveEq, StereoEq};
 use crate::model::{
     ActionId, ActionSpec, AfterAction, Choice, Confirm, DeviceModel, Reconnect, Section, SectionItem, SettingId,
     SettingKind, SettingSpec, Status, Unit,
@@ -98,8 +98,13 @@ const CMD_MIC_MUTE: u16 = 0x8111;
 const CMD_MIC_STATE: u16 = 0x8112;
 const CMD_KNOB_SINGLE: u16 = 0x8200;
 const CMD_KNOB_DOUBLE: u16 = 0x8300;
-/// Read: which knob presses the firmware can report. A write would press the knob; never sent.
+/// Read: which knob presses can be made from the app (bit 0 single, bit 1 double). A write presses the knob (1 single,
+/// 2 double), as the official product picture's knob does ([`ActionId::KnobPress`]).
 const CMD_KNOB_EVENT: u16 = 0x8400;
+// TOPPING PEQ
+/// The official editor's end of a flow of PEQ writes (`refreshRuntimePeqConfig`, official name `configSwitch`): 0, then
+/// 20 ms.
+const CMD_CONFIG_SWITCH: u16 = 0x9E01;
 
 /// `0x8107` value of firmware that speaks the Next set (official "nextHome").
 const NEXT_HOME: u32 = 0xC0;
@@ -217,6 +222,30 @@ const STORED_CONFIG_WORDS: usize = 74;
 /// PEQ slots (EQ1–EQ3) and the bands dacctl edits in each (the product's 10; configs keep 11 slots).
 const SLOTS: usize = 3;
 const BANDS: usize = 10;
+
+// TOPPING PEQ: the official PEQ editor (`/device/peq`, chunk `1wiyw18q651v2.js`; `editor.js` lines of its prettier
+// copy) and the store it calls (module 79381, `3er7i7q7qs1tw.js`). docs/protocols/topping/dx1-ii.md "PEQ 편집기".
+
+/// The official editor's timing: while a value is dragged, one flow at a time, the next 30 ms after the last started
+/// (`oG`, `oO`: `editor.js:5574–5626`); 80 ms after a change, the changes made, once no drag or flow is going (`oV`,
+/// `o$`: `5673–5692`, `5534–5569`); 1.2 s after the last change, the whole config (`oX`: `5693–5734`); 150 ms after the
+/// store's last value write, the PEQ state read (`scheduleEqEnableStateRefresh`, `3er7i7q7qs1tw.js:5346–5356`).
+const EDITOR_LIVE: LiveEq = LiveEq { drag_ms: 30, settle_ms: 80, save_ms: 1200, refresh_ms: 150 };
+/// After the official save writes a config: 30 ms, the L/R mask if it changes, 35 ms (`savePeqConfigToDevice`,
+/// `3er7i7q7qs1tw.js:5571`).
+const SAVE_MASK_MS: u32 = 30;
+const SAVE_END_MS: u32 = 35;
+/// The official end of a flow (`refreshRuntimePeqConfig`, `3er7i7q7qs1tw.js:5124–5131`): `0x9E01` = 0, then 20 ms.
+const FLOW_END_MS: u32 = 20;
+/// The official editor writes nothing while the device plays DSD or PCM above 192 kHz (`ok`, module 89198 `M`:
+/// `0yv35rg7qlbt7.js:2362–2370` of the `topping-base/pretty` copy): these rates, and anything above 768 kHz.
+const PEQ_UNSUPPORTED_RATES: [u32; 4] = [352_800, 384_000, 705_600, 768_000];
+/// The official text for it (`devicePeqLocal_5257690a`).
+const PEQ_RATE_UNAVAILABLE: &str = "Device PEQ is unavailable at this sample rate";
+/// The official refusal of a config delete on this model (`peqLocalDeleteUnsupported`; `canDelete` is false for it).
+const DELETE_UNAVAILABLE: &str = "Current device does not support deleting configs on Web";
+/// After a knob press the official Next controller waits 140 ms and reads the output state (`3er7i7q7qs1tw.js:1758–1760`).
+const KNOB_REREAD_MS: u32 = 140;
 
 /// The command set the firmware speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -468,6 +497,52 @@ const DX1_II_ACTIONS: &[ActionSpec] = &[
         confirm: Some(SCENE_SAVE),
         after: AfterAction::Nothing,
     },
+    // TOPPING PEQ
+    ActionSpec {
+        id: ActionId::KnobPress,
+        label: "Press Knob",
+        choices: KNOB_PRESSES,
+        // Asked by `action_confirmation`, which names the function the knob is set to.
+        confirm: None,
+        after: AfterAction::Nothing,
+    },
+];
+
+// TOPPING PEQ
+/// The official product picture's knob: one click a single press, two within 400 ms a double press
+/// (`2xrl8warxlfch.js:540–553`); the value is what `0x8400` takes (`3er7i7q7qs1tw.js:1759`).
+const KNOB_PRESSES: &[Choice] = &[choice(1, "single", "Single press"), choice(2, "double", "Double press")];
+
+/// The question before a knob press, by the function the knob is set to for that press (`0x8200` / `0x8300`, the
+/// number of [`KNOB_FUNCTIONS`]); `{choice}` is the press. The official app asks nothing; dacctl does, as the press does
+/// whatever the knob is set to.
+macro_rules! knob_press {
+    ($function:literal) => {
+        Confirm {
+            title: concat!("{choice}: ", $function),
+            body: "The DX1 II will do what its knob is set to do, as if you pressed it.",
+            button: "Press",
+        }
+    };
+}
+const KNOB_PRESS_CONFIRMS: [(i32, Confirm); 17] = [
+    (1, knob_press!("Switch Input")),
+    (2, knob_press!("Switch Brightness")),
+    (3, knob_press!("Switch PCM Filter")),
+    (4, knob_press!("Select Output")),
+    (5, knob_press!("Switch Local PEQ")),
+    (6, knob_press!("Switch Gain")),
+    (7, knob_press!("Recall Scene")),
+    (8, knob_press!("Turn Display Off")),
+    (9, knob_press!("Mute")),
+    (10, knob_press!("No Function")),
+    (11, knob_press!("Play / Pause")),
+    (12, knob_press!("Next Track")),
+    (13, knob_press!("Previous Track")),
+    (14, knob_press!("Switch Resident Display")),
+    (15, knob_press!("PEQ Output Routing")),
+    (16, knob_press!("Volume Link")),
+    (17, knob_press!("Volume Control Target")),
 ];
 
 const fn s(id: SettingId) -> SectionItem {
@@ -489,6 +564,8 @@ const DX1_II_SECTIONS: &[Section] = &[
             s(SettingId::VolumeLink),
             s(SettingId::Input),
             s(SettingId::Gain),
+            // TOPPING PEQ: the official volume card's product picture, whose knob can be pressed.
+            SectionItem::Action(ActionId::KnobPress),
         ],
     },
     Section { key: "input_settings", label: "Input Settings", note: "", items: &[s(SettingId::OptInputMode)] },
@@ -554,16 +631,18 @@ const DX1_II_SECTIONS: &[Section] = &[
 /// The official app's empty band, in every slot of a new config.
 const EMPTY: EqBand = EqBand::peaking(632.0, 0.707, 0.0);
 
-/// Ranges as the official app clamps them (its PEQ editor and writer). dacctl writes no positive preamp. Every
-/// filter type of [`peq::FILTER_CODES`], as the official PEQ editor numbers them (`tH`: 1 peaking, 2 low pass,
+/// Ranges as the official PEQ editor clamps them (`t1`, `t2`, `t3`, `t5`: `editor.js:3200–3246`): 20–20000 Hz,
+/// ±12 dB, Q 0.1–15 (its store would write up to 20, but the editor never sends more than 15), and a preamp of
+/// ±12 dB (its preamp control, `editor.js:3546–3566`), written by the official table (+12 dB is about +11.9 dB).
+/// Every filter type of [`peq::FILTER_CODES`], as the official PEQ editor numbers them (`tH`: 1 peaking, 2 low pass,
 /// 3 high pass, 4 low shelf, 5 high shelf), which the real one's stored configs match. The device computes its
 /// own coefficients; the sample rate is for drawing only.
 static DX1_II_EQ: EqSpec = EqSpec {
     bands: BANDS,
     freq_hz: Limits { min: 20.0, max: 20_000.0, step: 1.0 },
     gain_db: Limits { min: -12.0, max: 12.0, step: 0.1 },
-    q: Limits { min: 0.1, max: 20.0, step: 0.0001 },
-    preamp_db: Limits { min: -12.0, max: 0.0, step: 0.1 },
+    q: Limits { min: 0.1, max: peq::EDITOR_MAX_Q, step: 0.0001 },
+    preamp_db: Limits { min: -12.0, max: 12.0, step: 0.1 },
     sample_rate_hz: 48_000.0,
     default_bands: &[EMPTY; BANDS],
     presets: &[],
@@ -661,93 +740,95 @@ struct Round {
     settled: bool,
 }
 
-/// The official app's PEQ save timing for this model: 60 ms after selecting the slot, nothing after the
-/// preamps, 10 ms after every second band and 20 ms at the end. The frames are the shared writer's.
-fn retime_save(requests: &mut [Request]) {
-    for (i, request) in requests.iter_mut().enumerate() {
-        request.settle_ms = match i {
-            0 => 60,
-            1..=4 => 0,
-            _ => {
-                let (band, param) = ((i - 5) / 10, (i - 5) % 10);
-                match (param, band) {
-                    (9, b) if b == peq::BANDS - 1 => 20,
-                    (9, b) if b % 2 == 1 => 10,
-                    _ => 0,
-                }
-            }
-        };
+/// The official save of a config into `slot` (`savePeqConfigToDevice`, `3er7i7q7qs1tw.js:5519–5575`): the store's
+/// writer (`iH`, [`peq::config_writes`]: the slot selected first when `select`, 60 ms; the preamps; the 11 bands,
+/// 10 ms after every second one and 20 ms at the end), 30 ms, the L/R mask (`0x1112`) when it changes, 35 ms.
+/// Returns the requests and the new mask.
+fn save_requests(slot: u8, config: &PeqConfig, mask: Option<u32>, select: bool) -> (Vec<Request>, Option<u32>) {
+    let mut out = peq::config_writes(LAYOUT, select.then_some(slot), config, peq::MAX_Q);
+    let next = config.mask_after_save(mask, slot);
+    if let Some(last) = out.last_mut() {
+        last.settle_ms += SAVE_MASK_MS;
     }
+    match next {
+        Some(next) => out.push(write(cmd::EQ_UI, next, SAVE_END_MS)),
+        None => {
+            if let Some(last) = out.last_mut() {
+                last.settle_ms += SAVE_END_MS;
+            }
+        }
+    }
+    (out, next.or(mask))
 }
 
-/// A config as the 10-band EQ dacctl edits, when it can show one: both channels on and identical, a band
-/// count of 10 or 11, and the 11th band off. `None` otherwise.
-fn shown_eq(config: &PeqConfig, slot: u8) -> Option<Eq> {
+/// A config as the 10-band two-channel EQ the official editor shows (it shows up to 10 bands, `tL`), when dacctl can
+/// show it: a band count of 10 or 11, the 11th band off on both channels, filter types it knows. `mask` is the L/R
+/// mask the device reported (`0x1112`). `None` otherwise.
+fn shown_stereo(config: &PeqConfig, slot: u8, mask: Option<u32>) -> Option<StereoEq> {
     let tenth_free = !config.bands_l[BANDS].enabled && !config.bands_r[BANDS].enabled;
     if !matches!(config.filter_num, 10 | 11) || !tenth_free {
         return None;
     }
-    PeqConfig { filter_num: BANDS as u8, ..config.clone() }.linked_eq(BANDS, slot)
+    config.stereo(BANDS, slot, mask.map(|m| m >> slot & 1 == 1), peq::EDITOR_MAX_Q)
 }
 
-/// The longest config name the official app writes (module 2833 `l`): 14 bytes.
-const NAME_MAX: usize = 14;
+/// The left channel of [`shown_stereo`]: the EQ [`Driver::eq`] reports (both channels when they are alike).
+fn shown_eq(config: &PeqConfig, slot: u8) -> Option<Eq> {
+    shown_stereo(config, slot, None).map(|s| s.left)
+}
+
+/// Whether `eq` is within the official editor's ranges (`DX1_II_EQ`) on both channels, with a switch for each band.
+fn validate_stereo(eq: &StereoEq) -> Result<(), Error> {
+    for (channel, on) in [(&eq.left, &eq.left_on), (&eq.right, &eq.right_on)] {
+        DX1_II_EQ.validate(channel).map_err(Error::InvalidEq)?;
+        if on.len() != channel.bands.len() {
+            return Err(Error::InvalidEq("expected a switch for each band".into()));
+        }
+    }
+    Ok(())
+}
+
+/// Whether one edit is within the official editor's ranges: a band of the 10, its values within `DX1_II_EQ`, a preamp
+/// of ±12 dB. Errors are messages for the user.
+fn validate_edit(edit: &EqEdit) -> Result<(), String> {
+    let spec = &DX1_II_EQ;
+    match *edit {
+        EqEdit::Preamp { db, .. } => {
+            if !spec.preamp_db.contains(db) {
+                return Err(format!("preamp must be {} to {} dB", spec.preamp_db.min, spec.preamp_db.max));
+            }
+        }
+        EqEdit::Band { band, change, .. } => {
+            let n = band + 1;
+            if band >= BANDS {
+                return Err(format!("band {n}: this EQ has {BANDS} bands"));
+            }
+            if change.freq_hz.is_some_and(|f| !spec.freq_hz.contains(f)) {
+                return Err(format!("band {n}: frequency must be {} to {} Hz", spec.freq_hz.min, spec.freq_hz.max));
+            }
+            if change.gain_db.is_some_and(|g| !spec.gain_db.contains(g)) {
+                return Err(format!("band {n}: gain must be {} to {} dB", spec.gain_db.min, spec.gain_db.max));
+            }
+            if change.q.is_some_and(|q| !spec.q.contains(q)) {
+                return Err(format!("band {n}: Q must be {} to {}", spec.q.min, spec.q.max));
+            }
+            if change.filter.is_some_and(|f: FilterType| !spec.filter_types.contains(&f)) {
+                return Err(format!("band {n}: this device has no such filter"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The longest config name the official app writes ([`peq::NAME_MAX`], 14 bytes).
+const NAME_MAX: usize = peq::NAME_MAX;
 /// The configs a DX1 II keeps (official limit 3; it cannot delete one).
 const MAX_CONFIGS: usize = 3;
 
-/// A config name as the official app cleans one up (`nt`): trimmed, without control characters and anything
-/// outside printable ASCII, cut to `max` bytes.
-fn clean_name(name: &str, max: usize) -> String {
-    name.trim().chars().filter(|c| (' '..='~').contains(c)).take(max).collect()
-}
-
-/// A name for a config that no other config has (official `eE`): the cleaned name, or `fallback`; on a clash
-/// (letter case and spaces around aside) the name without a trailing "(n)", cut to fit "(1)", "(2)" …
-fn unique_name(name: &str, others: &[&str], fallback: &str) -> String {
-    let key = |n: &str| n.trim().to_lowercase();
-    let taken = |n: &str| others.iter().any(|o| key(o) == key(n));
-    let fallback = Some(clean_name(fallback, NAME_MAX)).filter(|f| !f.is_empty()).unwrap_or_else(|| "Config".into());
-    let name = Some(clean_name(name, NAME_MAX)).filter(|n| !n.is_empty()).unwrap_or_else(|| fallback.clone());
-    if !taken(&name) {
-        return name;
-    }
-    let stripped = match name.rfind('(') {
-        Some(at) if name.ends_with(')') && name[at + 1..name.len() - 1].chars().all(|c| c.is_ascii_digit()) => {
-            name[..at].trim_end().to_owned()
-        }
-        _ => name.clone(),
-    };
-    let base = if stripped.is_empty() { fallback.clone() } else { stripped };
-    for n in 1..10_000 {
-        let suffix = format!("({n})");
-        let room = NAME_MAX.saturating_sub(suffix.len()).max(1);
-        let candidate = format!("{}{suffix}", clean_name(&base, room));
-        if !taken(&candidate) {
-            return candidate;
-        }
-    }
-    name
-}
-
-/// A name in the 4 words of `0x110D` (official `nn`): bytes least significant first in each word, zeros after.
-fn name_words(name: &str) -> [u32; 4] {
-    let mut bytes = [0u8; 16];
-    for (slot, b) in bytes.iter_mut().zip(name.bytes().take(NAME_MAX)) {
-        *slot = b;
-    }
-    std::array::from_fn(|i| u32::from_le_bytes([bytes[4 * i], bytes[4 * i + 1], bytes[4 * i + 2], bytes[4 * i + 3]]))
-}
-
-/// The official rename (`tz2`): the slot (`0x110C`), 50 ms, the name in 4 frames (`0x110D`, `total 4`, `cur`
-/// 0–3), 80 ms. Nothing waits for an answer and nothing is read back.
+/// The official rename for this model ([`peq::rename_requests`]: `0x110C`, 50 ms, `0x110D` ×4, 80 ms). Nothing waits
+/// for an answer and nothing is read back (the official store reads the configs again for the D900 only).
 fn rename_requests(slot: u8, name: &str) -> Vec<Request> {
-    let mut out = vec![write(cmd::RENAME_CONFIG_INDEX, u32::from(slot), 50)];
-    let words = name_words(name);
-    out.extend(words.iter().enumerate().map(|(i, &w)| {
-        let settle = if i + 1 == words.len() { 80 } else { 0 };
-        send(Frame::write(cmd::RENAME_CONFIG_NAME, w).at(4, i as u8), LAYOUT, settle)
-    }));
-    out
+    peq::rename_requests(LAYOUT, slot, name)
 }
 
 /// Balance as the device stores it: 0 centre, 1–19 left, 20–38 right, in 0.5 dB steps (official `G`).
@@ -1286,6 +1367,16 @@ pub struct Dx1IiDriver {
     /// Updates learned outside `handle_input` (when no flag came), reported with the next input. A real
     /// DX1 II sends a report every 16 ms, all-zero ones when it has nothing else (2026-12-07).
     pending: Vec<Update>,
+    // TOPPING PEQ
+    /// The L/R mask (`0x1112`, official `eqUiMask`): bit n set means config n is edited with separate channels.
+    eq_ui_mask: Option<u32>,
+    /// The selected config has edits ([`Driver::live_eq`]) not stored yet ([`Driver::save_eq`]).
+    eq_dirty: bool,
+    /// The config last stored and its slot, so that a save of the same values sends nothing (the official editor
+    /// compares with what it saved last, `l8`).
+    eq_saved: Option<(u8, PeqConfig)>,
+    /// The answer to the `0x8400` read: which knob presses can be made (bit 0 single, bit 1 double).
+    knob_events: Option<u32>,
 }
 
 impl Dx1IiDriver {
@@ -1600,8 +1691,9 @@ impl Dx1IiDriver {
             let n = current + 1;
             updates.push(Update::Warning(match config {
                 None => format!("The DX1 II's PEQ config EQ{n} did not arrive in full. Re-read to try again."),
+                // TOPPING PEQ: configs with separate channels show now; these are what the official editor would change.
                 Some(_) => format!(
-                    "The DX1 II's PEQ config EQ{n} has separate left and right channels or uses an 11th band, so dacctl only shows its number. Edit it in the official app."
+                    "The DX1 II's PEQ config EQ{n} uses an 11th band or a filter type dacctl does not know, so dacctl only shows its number. Edit it in the official app."
                 ),
             }));
         }
@@ -1614,8 +1706,72 @@ impl Dx1IiDriver {
         }
         if self.current != Some(slot) {
             self.current = Some(slot);
+            // TOPPING PEQ: the official editor starts over on another config (`l8` = "", `editor.js:4985–4995`).
+            self.eq_dirty = false;
+            self.eq_saved = None;
             self.eq_changed(updates);
         }
+    }
+
+    // TOPPING PEQ
+
+    /// The selected config, as the official editor shows it, and its slot.
+    fn current_stereo(&self) -> Option<(u8, StereoEq)> {
+        let current = self.current?;
+        let config = self.configs.as_ref()?.get(usize::from(current))?.as_ref()?;
+        Some((current, shown_stereo(config, current, self.eq_ui_mask)?))
+    }
+
+    /// Why the PEQ cannot be written now: the official locks, PEQ off (dacctl edits only the config in use, so that a
+    /// write never turns the PEQ on behind the user's back), a sample rate the PEQ does not run at (the official
+    /// editor's `ok`), or the config not read.
+    fn peq_lock(&self) -> Option<&'static str> {
+        if let Some(reason) = self.lock_reason(SettingId::EqPreset) {
+            return Some(reason);
+        }
+        if self.eq_enabled != Some(true) {
+            return Some("turn the PEQ on first");
+        }
+        let rate = self.raw.get(&CMD_SAMPLING).copied().unwrap_or(0);
+        if PEQ_UNSUPPORTED_RATES.contains(&rate) || rate > 768_000 {
+            return Some(PEQ_RATE_UNAVAILABLE);
+        }
+        None
+    }
+
+    /// The selected config for a write: its slot and config, or why not.
+    fn peq_target(&self) -> Result<(u8, PeqConfig), Error> {
+        self.check_writable(SettingId::EqPreset)?;
+        if let Some(reason) = self.peq_lock() {
+            return Err(Error::NotAllowed { id: SettingId::EqPreset, reason });
+        }
+        let current = self.current.ok_or(Error::EqNotReady)?;
+        let config = self.configs.as_ref().and_then(|c| c.get(usize::from(current))).and_then(Option::as_ref);
+        let config = config.ok_or(Error::EqNotReady)?;
+        if shown_stereo(config, current, self.eq_ui_mask).is_none() {
+            return Err(Error::InvalidEq(
+                "this PEQ config uses an 11th band or a filter type dacctl does not know; edit it in the official app"
+                    .into(),
+            ));
+        }
+        Ok((current, config.clone()))
+    }
+
+    /// Keeps `config` as the selected one's.
+    fn store_config(&mut self, slot: u8, config: PeqConfig) {
+        if let Some(stored) = self.configs.as_mut().and_then(|c| c.get_mut(usize::from(slot))) {
+            *stored = Some(config);
+        }
+    }
+
+    /// The official save into the selected slot of `config`, which becomes the stored one.
+    fn save(&mut self, slot: u8, config: PeqConfig, select: bool) -> Vec<Request> {
+        let (requests, mask) = save_requests(slot, &config, self.eq_ui_mask, select);
+        self.eq_ui_mask = mask;
+        self.eq_saved = Some((slot, config.clone()));
+        self.eq_dirty = false;
+        self.store_config(slot, config);
+        requests
     }
 
     /// `0x1204`: the official app takes bit 1 when bit 2 says it is valid, bit 0 otherwise.
@@ -1899,8 +2055,18 @@ impl Driver for Dx1IiDriver {
             // protocol type. It never comes in the connect dump, and the device answers reads in order, so the
             // answer to the `0x8107` read, sent before, would have come first.
             CMD_KNOB_EVENT if single && frame.protocol_type < hid::WRITE_NACK => {
+                // TOPPING PEQ: what the official app keeps as `dx1KnobEventCapabilities` (`3er7i7q7qs1tw.js:5898–5902`).
+                self.knob_events = Some(frame.data);
                 if self.round.echoed && self.set.is_none() {
                     self.take_set(CommandSet::Legacy, &mut updates);
+                }
+            }
+            // TOPPING PEQ: the L/R mask, low 16 bits (official handler `3er7i7q7qs1tw.js:3726–3733`).
+            cmd::EQ_UI if single => {
+                let mask = frame.data & 0xFFFF;
+                if self.eq_ui_mask != Some(mask) {
+                    self.eq_ui_mask = Some(mask);
+                    updates.push(Update::Eq);
                 }
             }
             // The older set's handler ignores 0.
@@ -1923,6 +2089,9 @@ impl Driver for Dx1IiDriver {
                     // The header's second value is not the slot in use on this model (official app):
                     // the slot comes from `0x1206`.
                     self.configs = Some(upload.configs);
+                    // TOPPING PEQ: the device's configs replace any edits.
+                    self.eq_dirty = false;
+                    self.eq_saved = None;
                     self.eq_changed(&mut updates);
                 }
             }
@@ -2003,33 +2172,18 @@ impl Driver for Dx1IiDriver {
         shown_eq(self.configs.as_ref()?.get(usize::from(current))?.as_ref()?, current)
     }
 
-    /// Writes the selected slot the way the official app saves one: select it (which also turns the PEQ
-    /// on), then every value with its own frame, both channels alike. The 11th band is written back as
-    /// read. Refused while the PEQ is off, so that saving never turns it on behind the user's back.
+    /// Writes the selected slot the way the official app saves one (`savePeqConfigToDevice`): select it (which also
+    /// turns the PEQ on), then every value with its own frame, both channels alike, then the L/R mask if it changes.
+    /// The 11th band is written back as read. Refused while the PEQ is off, so that saving never turns it on behind
+    /// the user's back. The EQ panel writes as the user edits instead ([`Driver::live_eq`]).
     fn set_eq(&mut self, eq: &Eq) -> Result<Vec<Request>, Error> {
         DX1_II_EQ.validate(eq).map_err(Error::InvalidEq)?;
-        self.check_writable(SettingId::EqPreset)?;
-        if self.eq_enabled == Some(false) {
-            return Err(Error::NotAllowed { id: SettingId::EqEnabled, reason: "turn the PEQ on first" });
-        }
-        let current = self.current.ok_or(Error::EqNotReady)?;
-        let configs = self.configs.as_mut().ok_or(Error::EqNotReady)?;
-        let slot = configs.get_mut(usize::from(current)).ok_or(Error::EqNotReady)?;
-        let old = slot.as_ref().ok_or(Error::EqNotReady)?;
-        if shown_eq(old, current).is_none() {
-            return Err(Error::InvalidEq(
-                "this PEQ config has separate left and right channels or uses an 11th band; edit it in the official app"
-                    .into(),
-            ));
-        }
+        let (current, old) = self.peq_target()?;
         let mut config = old.with_eq_filters(&DX1_II_EQ.quantize(eq), true).map_err(Error::InvalidEq)?;
         config.bands_l[BANDS] = old.bands_l[BANDS];
         config.bands_r[BANDS] = old.bands_r[BANDS];
         config.filter_num = old.filter_num;
-        let mut requests = peq::runtime_writes(LAYOUT, Some(current), &config);
-        retime_save(&mut requests);
-        *slot = Some(config);
-        Ok(requests)
+        Ok(self.save(current, config, true))
     }
 
     /// The heartbeat, and, while the official microphone session would be polling, a microphone state read
@@ -2042,20 +2196,17 @@ impl Driver for Dx1IiDriver {
         Some(NAME_MAX)
     }
 
-    /// The official rename: the name cleaned up and made unique among the slots (an empty one becomes
-    /// "Config n"), then `0x110C` and `0x110D`.
+    /// The official rename of its PEQ editor (`oD`, `editor.js:5206–5273`, then the store's `renamePeqConfig`,
+    /// `3er7i7q7qs1tw.js:4481–4512`): the name cleaned up and made unique among the configs, the config's own name
+    /// aside ([`peq::unique_name`]); an empty one becomes "Config n" (the editor's fallback, which the store then keeps:
+    /// its own `devconfig{n}` fallback is for an empty name only). Then `0x110C` and `0x110D`.
     fn rename_eq_preset(&mut self, preset: u8, name: &str) -> Result<Vec<Request>, Error> {
         self.check_writable(SettingId::EqPreset)?;
         let configs = self.configs.as_mut().ok_or(Error::EqNotReady)?;
-        let others: Vec<String> = configs
-            .iter()
-            .enumerate()
-            .filter(|&(i, _)| i != usize::from(preset))
-            .filter_map(|(_, c)| c.as_ref().map(|c| c.name.clone()))
-            .collect();
+        let names: Vec<String> = configs.iter().flatten().map(|c| c.name.clone()).collect();
         let config = configs.get_mut(usize::from(preset)).and_then(Option::as_mut).ok_or(Error::EqNotReady)?;
-        let others: Vec<&str> = others.iter().map(String::as_str).collect();
-        let name = unique_name(name, &others, &format!("Config {}", preset + 1));
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let name = peq::unique_name(name, &names, Some(&config.name), &format!("Config {}", preset + 1));
         config.name = name.clone();
         Ok(rename_requests(preset, &name))
     }
@@ -2090,7 +2241,7 @@ impl Driver for Dx1IiDriver {
         let source = configs.get(current).and_then(Option::as_ref).ok_or(Error::EqNotReady)?;
         let slot = configs.len();
         let names: Vec<&str> = configs.iter().flatten().map(|c| c.name.as_str()).collect();
-        let name = unique_name(&format!("devconfig{}", slot + 1), &names, "devconfig");
+        let name = peq::unique_name(&format!("devconfig{}", slot + 1), &names, None, "devconfig");
         let config = PeqConfig { name: name.clone(), ..source.clone() };
         let words = config.words();
         let words = &words[..STORED_CONFIG_WORDS];
@@ -2151,11 +2302,37 @@ impl Driver for Dx1IiDriver {
         if let Some(reason) = self.action_unavailable(id) {
             return Err(Error::ActionNotAllowed { id, reason });
         }
+        // TOPPING PEQ: the knob press of the official product picture (Next controller `triggerKnobAction`,
+        // `3er7i7q7qs1tw.js:1376–1377`, `1758–1760`): `0x8400` = 1 single or 2 double, sent without waiting, 140 ms,
+        // then the output state read and its 12 frames. Only a press the device said it takes (the `0x8400` read, as
+        // the older home's `triggerDx1KnobEvent` checks, `5954–5957`) and whose function is known, so that the question
+        // before it can name what it does.
+        if id == ActionId::KnobPress {
+            let bit = match value {
+                1 => 1,
+                2 => 2,
+                _ => return Err(Error::ActionNotAllowed { id, reason: "the knob is pressed once or twice" }),
+            };
+            if self.knob_events.unwrap_or(0) & bit == 0 {
+                return Err(Error::ActionNotAllowed {
+                    id,
+                    reason: "this DX1 II does not take that knob press from an app",
+                });
+            }
+            if self.action_confirmation(id, value).is_none() {
+                return Err(Error::ActionNotAllowed { id, reason: "the DX1 II has not said yet what its knob does" });
+            }
+            return Ok(vec![
+                write(CMD_KNOB_EVENT, value as u32, KNOB_REREAD_MS),
+                confirmed(Frame::read(CMD_OUTPUT_STATE).packet(LAYOUT), frame_of(CMD_OUTPUT_STATE, 12, 12), ECHO_MS, 0),
+            ]);
+        }
         if !(0..3).contains(&value) {
             return Err(Error::ActionNotAllowed { id, reason: "the DX1 II has scenes C1–C3 only" });
         }
         let scene = value as u32 + 1;
         Ok(match id {
+            ActionId::KnobPress => unreachable!("handled above"),
             ActionId::SceneRecall => {
                 let recall = Frame::write(CMD_SCENE_RECALL, scene);
                 vec![
@@ -2190,11 +2367,21 @@ impl Driver for Dx1IiDriver {
         }
     }
 
-    fn action_confirmation(&self, id: ActionId, _value: i32) -> Option<&'static Confirm> {
+    fn action_confirmation(&self, id: ActionId, value: i32) -> Option<&'static Confirm> {
         match id {
             ActionId::SceneSave if self.output.is_some_and(|o| o.fixed) => Some(&SCENE_SAVE_FIXED),
             ActionId::SceneSave => Some(&SCENE_SAVE),
             ActionId::SceneRecall => None,
+            // TOPPING PEQ: names the function the knob is set to for that press (`0x8200` / `0x8300`, upper 16 bits).
+            ActionId::KnobPress => {
+                let cmd = match value {
+                    1 => CMD_KNOB_SINGLE,
+                    2 => CMD_KNOB_DOUBLE,
+                    _ => return None,
+                };
+                let function = (self.raw.get(&cmd)? >> 16) as i32;
+                KNOB_PRESS_CONFIRMS.iter().find(|(f, _)| *f == function).map(|(_, c)| c)
+            }
         }
     }
 
@@ -2213,9 +2400,12 @@ impl Driver for Dx1IiDriver {
         }
     }
 
-    fn action_unavailable(&self, _id: ActionId) -> Option<&'static str> {
+    fn action_unavailable(&self, id: ActionId) -> Option<&'static str> {
         match self.set {
             None => return Some("the DX1 II has not said yet which commands it speaks"),
+            Some(CommandSet::Legacy) if id == ActionId::KnobPress => {
+                return Some("this DX1 II firmware uses the older command set, where dacctl does not press the knob");
+            }
             Some(CommandSet::Legacy) => {
                 return Some("this DX1 II firmware uses the older command set, which has no scenes in dacctl");
             }
@@ -2223,10 +2413,20 @@ impl Driver for Dx1IiDriver {
             Some(CommandSet::Next) => {}
         }
         match self.lock() {
-            Some(STATE_STANDBY) => Some("the DX1 II is in standby; power it on first"),
-            Some(_) => Some("Device is busy, controls are temporarily locked"),
-            None => None,
+            Some(STATE_STANDBY) => return Some("the DX1 II is in standby; power it on first"),
+            Some(_) => return Some("Device is busy, controls are temporarily locked"),
+            None => {}
         }
+        // TOPPING PEQ: a knob press needs the device's answer to the `0x8400` read and the functions it is set to.
+        if id == ActionId::KnobPress {
+            if self.knob_events.unwrap_or(0) & 3 == 0 {
+                return Some("this DX1 II does not take knob presses from an app");
+            }
+            if !self.raw.contains_key(&CMD_KNOB_SINGLE) && !self.raw.contains_key(&CMD_KNOB_DOUBLE) {
+                return Some("the DX1 II has not said yet what its knob does");
+            }
+        }
+        None
     }
 
     /// The official −/+ steps of the volume (module 77949 `stepMainVolume`): 1 dB up to −10 dB (and from −10 dB
@@ -2239,6 +2439,133 @@ impl Driver for Dx1IiDriver {
         let step = if db < -10.0 || (db == -10.0 && !up) { 1.0 } else { 0.5 };
         let next = if up { db + step } else { db - step };
         Some(volume_tenths(volume_value((next * 10.0).round() as i32)))
+    }
+
+    // TOPPING PEQ: the official PEQ editor (docs/protocols/topping/dx1-ii.md "PEQ 편집기").
+
+    /// Both channels apart (the L/R mask `0x1112`), band switches, writes as the user edits with the official
+    /// editor's timing, and its clipping warning (`devicePeqClippingWarningMessage`, `editor.js:6371`). Choosing EQ1–EQ3
+    /// while the PEQ is off turns it on, as the official Local PEQ selector (OFF, EQ1–EQ3: `t_`, `0x1206` = slot) does.
+    fn eq_editing(&self) -> EqEditing {
+        EqEditing {
+            channels: true,
+            band_switches: true,
+            live: Some(EDITOR_LIVE),
+            clipping_warning: true,
+            preset_turns_on: true,
+        }
+    }
+
+    fn eq_unavailable(&self) -> Option<&'static str> {
+        self.peq_lock()
+    }
+
+    fn stereo_eq(&self) -> Option<StereoEq> {
+        self.current_stereo().map(|(_, eq)| eq)
+    }
+
+    /// The official editor's writes for edits of the selected config (`oB` with the store's `setDevicePeq*`): each
+    /// value with its band's switch, left then right for the channels the edit covers (L+R both), as
+    /// [`peq::live_frames`]; a preamp with the channel's on flag 1. A flow of band edits ends as the official one does
+    /// (`refreshRuntimePeqConfig`): `0x9E01` = 0, 20 ms. Nothing waits for an answer. The switches sent are the
+    /// config's after all the edits, as the official store already holds them when it sends.
+    fn live_eq(&mut self, edits: &[EqEdit]) -> Result<Vec<Request>, Error> {
+        let (slot, old) = self.peq_target()?;
+        for edit in edits {
+            validate_edit(edit).map_err(Error::InvalidEq)?;
+        }
+        let mut eq = shown_stereo(&old, slot, self.eq_ui_mask).ok_or(Error::EqNotReady)?;
+        for edit in edits {
+            eq.apply(edit).map_err(Error::InvalidEq)?;
+        }
+        let config = old.with_stereo(&eq).map_err(Error::InvalidEq)?;
+        let mut out: Vec<Request> = edits
+            .iter()
+            .flat_map(|edit| peq::live_frames(&config, edit, true))
+            .map(|(cmd, data)| write(cmd, data, 0))
+            .collect();
+        if edits.iter().any(|e| matches!(e, EqEdit::Band { .. })) {
+            out.push(write(CMD_CONFIG_SWITCH, 0, FLOW_END_MS));
+        }
+        if !edits.is_empty() {
+            self.eq_dirty = true;
+        }
+        self.store_config(slot, config);
+        Ok(out)
+    }
+
+    /// The official store's read of the PEQ state 150 ms after its last value write (`scheduleEqEnableStateRefresh`).
+    fn live_eq_refresh(&mut self) -> Vec<Request> {
+        if self.set.is_none() {
+            return Vec::new();
+        }
+        vec![read(cmd::MCU_EQ_ENABLE_STATE)]
+    }
+
+    /// The official editor's saves (`oX` 1.2 s after the last change, without selecting; `oY` when leaving the config,
+    /// selecting it): the whole config ([`save_requests`]). Nothing when nothing was edited since the config was read or
+    /// stored, or when it is what was stored last (the official editor compares it with that, `l8`). The official one
+    /// also stores a config it did not change when the user leaves it; dacctl does not (no flash write for nothing).
+    fn save_eq(&mut self, select: bool) -> Result<Vec<Request>, Error> {
+        if !self.eq_dirty {
+            return Ok(Vec::new());
+        }
+        let (slot, config) = self.peq_target()?;
+        if self.eq_saved.as_ref().is_some_and(|(s, saved)| *s == slot && *saved == config) {
+            self.eq_dirty = false;
+            return Ok(Vec::new());
+        }
+        Ok(self.save(slot, config, select))
+    }
+
+    /// The official reset (`o_`, `editor.js:5274–5362`) and any whole config: both channels and their switches stored
+    /// with the slot selected first.
+    fn set_stereo_eq(&mut self, eq: &StereoEq) -> Result<Vec<Request>, Error> {
+        validate_stereo(eq)?;
+        let (slot, old) = self.peq_target()?;
+        let config = old.with_stereo(eq).map_err(Error::InvalidEq)?;
+        Ok(self.save(slot, config, true))
+    }
+
+    /// The official L+R / L/R switch (`oZ`, `editor.js:5817–5903`, with the store's `setDeviceEqUiMode`,
+    /// `3er7i7q7qs1tw.js:5035–5054`): `0x1112` with the slot's bit set (L/R) or cleared (L+R). Going back to L+R while
+    /// the channels differ (`tQ`: preamps and the 10 bands) copies the left channel's switch, preamp and bands over the
+    /// right, stores the config with the slot selected first (its save sends the mask), then sends the mask again, as
+    /// the official one does. Needs the mask the device reported (the official store refuses without it).
+    fn set_eq_separate(&mut self, separate: bool) -> Result<Vec<Request>, Error> {
+        let (slot, config) = self.peq_target()?;
+        let mask = self.eq_ui_mask.ok_or(Error::NotAllowed {
+            id: SettingId::EqPreset,
+            reason: "Failed to read device config. Click refresh and try again.",
+        })?;
+        let bit = 1u32 << slot;
+        if separate {
+            self.eq_ui_mask = Some(mask | bit);
+            return Ok(vec![write(cmd::EQ_UI, mask | bit, 0)]);
+        }
+        let eq = shown_stereo(&config, slot, Some(mask)).ok_or(Error::EqNotReady)?;
+        let mut out = Vec::new();
+        if eq.channels_differ() {
+            let mut linked = eq.clone();
+            linked.link();
+            let mut merged = config.with_stereo(&linked).map_err(Error::InvalidEq)?;
+            merged.enabled_r = merged.enabled_l;
+            out = self.save(slot, merged, true);
+        }
+        let next = self.eq_ui_mask.unwrap_or(mask) & !bit;
+        self.eq_ui_mask = Some(next);
+        out.push(write(cmd::EQ_UI, next, 0));
+        Ok(out)
+    }
+
+    /// The official app does not let the DX1 II delete a config (`canDelete` false, `3er7i7q7qs1tw.js:2313–2315`): the
+    /// editor hides the command and refuses it with this text.
+    fn delete_eq_preset_unavailable(&self, _preset: u8) -> Option<&'static str> {
+        Some(DELETE_UNAVAILABLE)
+    }
+
+    fn delete_eq_preset(&mut self, _preset: u8) -> Result<Vec<Request>, Error> {
+        Err(Error::NotAllowed { id: SettingId::EqPreset, reason: DELETE_UNAVAILABLE })
     }
 }
 
@@ -2594,10 +2921,11 @@ mod tests {
                     out.extend(group(hid::WRITE_NACK, CMD_MIC_STATE, &words, 1));
                     out
                 }
-                // L preamp, L on, R preamp, R on.
+                // L preamp, L on, R preamp, R on. TOPPING PEQ: echoed twice like a single value (assumed: no real
+                // device's answer to a PEQ value write is on record), as are the bands, the end of a flow and the mask.
                 c @ 0x9C01..=0x9C04 => {
                     self.configs[slot][[5, 4, 7, 6][usize::from(c - 0x9C01)]] = f.data;
-                    Vec::new()
+                    twice(echo)
                 }
                 c @ 0x9101..=0x9B0A => {
                     let (band, param) = (usize::from((c >> 8) as u8 & 0x0F) - 1, usize::from(c as u8));
@@ -2611,7 +2939,24 @@ mod tests {
                         3 => words[at + 2] = f.data,
                         _ => words[at] = byte(words[at], 0, f.data),
                     }
-                    Vec::new()
+                    twice(echo)
+                }
+                CMD_CONFIG_SWITCH => twice(echo),
+                cmd::EQ_UI => {
+                    self.eq_ui = f.data & 0xFFFF;
+                    twice(echo)
+                }
+                // A knob press (assumed): the echo twice, then what the knob is set to do; here only mute, which
+                // toggles the analog mute and sends the output state.
+                CMD_KNOB_EVENT => {
+                    let function =
+                        self.value(if f.data == 2 { CMD_KNOB_DOUBLE } else { CMD_KNOB_SINGLE }).unwrap_or(0) >> 16;
+                    let mut out = twice(echo);
+                    if function == 9 {
+                        self.output[6] ^= MUTE_ANALOG;
+                        out.extend(group(hid::WRITE_NACK, CMD_OUTPUT_STATE, &self.output, 1));
+                    }
+                    out
                 }
                 c => match self.values.iter_mut().find(|(v, _)| *v == c) {
                     Some(value) => {
@@ -3732,7 +4077,10 @@ mod tests {
     fn recalls_and_saves_scenes() {
         let mut wire = connect(Sim::new());
         let d = &mut wire.driver;
-        assert_eq!(d.actions().iter().map(|a| a.id).collect::<Vec<_>>(), [ActionId::SceneRecall, ActionId::SceneSave]);
+        assert_eq!(
+            d.actions().iter().map(|a| a.id).collect::<Vec<_>>(),
+            [ActionId::SceneRecall, ActionId::SceneSave, ActionId::KnobPress]
+        );
         assert_eq!(d.action_confirmation(ActionId::SceneRecall, 0), None);
         assert_eq!(d.action_confirmation(ActionId::SceneSave, 0), Some(&SCENE_SAVE));
         let save = d.act(ActionId::SceneSave, 0).unwrap();
@@ -4028,9 +4376,9 @@ mod tests {
         assert_eq!(sent(&requests[0]), Frame::write(cmd::SWITCH_MCU_CONFIG, 1));
         assert_eq!(requests.len(), 1 + 4 + 10 * peq::BANDS);
         // The official timing for this model: 60 ms after the slot, 10 ms after every second band, 20 ms
-        // at the end.
+        // at the end, then 30 ms and (the L/R mask staying) 35 ms (`iH`, `savePeqConfigToDevice`).
         let settles: Vec<u32> = requests.iter().map(|r| r.settle_ms).filter(|&s| s > 0).collect();
-        assert_eq!(settles, [vec![60], vec![10; 5], vec![20]].concat());
+        assert_eq!(settles, [vec![60], vec![10; 5], vec![20 + 30 + 35]].concat());
         apply(&mut wire, requests);
         let stored = wire.device.config(1);
         assert_eq!(stored.preamp_l, 0x0156310D);
@@ -4049,8 +4397,12 @@ mod tests {
         let d = &mut wire.driver;
         let eq = d.eq().unwrap();
         let mut loud = eq.clone();
-        loud.preamp_db = 1.0;
+        loud.preamp_db = 12.5;
         assert!(matches!(d.set_eq(&loud), Err(Error::InvalidEq(_))));
+        // The official editor stops at Q 15.
+        let mut wide = eq.clone();
+        wide.bands[3].q = 16.0;
+        assert!(matches!(d.set_eq(&wide), Err(Error::InvalidEq(_))));
         let mut eleven = eq.clone();
         eleven.bands.push(EMPTY);
         assert!(matches!(d.set_eq(&eleven), Err(Error::InvalidEq(_))));
@@ -4062,18 +4414,13 @@ mod tests {
         assert!(requests.iter().map(sent).any(|f| (f.cmd, f.data) == (peq::band_cmd(4, 6), 4)));
         // Saving selects the slot, which turns the PEQ on: refused while it is off.
         d.set(SettingId::EqEnabled, 0).unwrap();
-        assert!(matches!(d.set_eq(&eq), Err(Error::NotAllowed { id: SettingId::EqEnabled, .. })));
+        assert!(matches!(d.set_eq(&eq), Err(Error::NotAllowed { reason: "turn the PEQ on first", .. })));
     }
 
     /// Config names as the official app keeps and writes them: printable ASCII, 14 bytes, unique.
     #[test]
     fn renames_configs_as_the_official_app_does() {
-        assert_eq!(clean_name("  Bass\u{1}  ünd Höhen 12345678 ", 14), "Bass  nd Hhen ");
-        assert_eq!(unique_name("bass 1", &["Bass 1", "Airy"], "Config 3"), "bass 1(1)");
-        assert_eq!(unique_name("Airy(1)", &["Airy(1)", "Airy(2)"], "Config 1"), "Airy(3)");
-        assert_eq!(unique_name("", &["Bass 1"], "Config 2"), "Config 2");
-        assert_eq!(unique_name("ABCDEFGHIJKLMN", &["ABCDEFGHIJKLMN"], "Config 1"), "ABCDEFGHIJK(1)");
-        assert_eq!(name_words("EQ1"), [0x0031_5145, 0, 0, 0]);
+        // The rules themselves: `peq::unique_name` and its tests.
         let mut wire = connect(Sim { eq_bits: 7, ..Sim::new() });
         let d = &mut wire.driver;
         assert_eq!([0, 1, 2].map(|n| d.eq_preset_name(n)), ["Bass 1", "Airy", "Dynamic"].map(|n| Some(n.to_owned())));
@@ -4093,6 +4440,13 @@ mod tests {
         assert_eq!(requests.iter().map(|r| r.settle_ms).collect::<Vec<_>>(), [50, 0, 0, 0, 80]);
         assert!(requests.iter().all(|r| r.reply.is_none()));
         assert_eq!(d.eq_preset_name(1).as_deref(), Some("Air Wide"));
+        // The config's own name is not a clash; another config's is; an empty name is the editor's "Config n".
+        d.rename_eq_preset(1, "air wide ").unwrap();
+        assert_eq!(d.eq_preset_name(1).as_deref(), Some("air wide"));
+        d.rename_eq_preset(1, "DYNAMIC").unwrap();
+        assert_eq!(d.eq_preset_name(1).as_deref(), Some("DYNAMIC(1)"));
+        d.rename_eq_preset(1, " \u{1} ").unwrap();
+        assert_eq!(d.eq_preset_name(1).as_deref(), Some("Config 2"));
         // Three configs: the DX1 II cannot have a fourth (and cannot delete one).
         assert!(d.create_eq_preset_unavailable().is_some_and(|r| r.contains("up to 3")));
         assert!(matches!(d.create_eq_preset(), Err(Error::NotAllowed { .. })));
@@ -4126,7 +4480,7 @@ mod tests {
 
     #[test]
     fn shows_configs_it_cannot_edit_read_only() {
-        let mut sim = Sim { current: 1, eq_bits: 7, ..Sim::new() };
+        let mut sim = Sim { current: 2, eq_bits: 7, ..Sim::new() };
         let mut airy = sim.config(1);
         airy.bands_r[0].gain = 10;
         sim.set_config(1, &airy);
@@ -4135,15 +4489,20 @@ mod tests {
         dynamic.bands_r[10] = dynamic.bands_l[10];
         sim.set_config(2, &dynamic);
         let mut wire = connect(sim);
+        // An 11th band in use.
         assert_eq!(wire.driver.eq(), None);
+        assert_eq!(wire.driver.stereo_eq(), None);
         // Once, though the configs came twice.
         let w = warnings(&wire.updates);
-        assert!(w.len() == 1 && w[0].contains("EQ2"), "{w:?}");
+        assert!(w.len() == 1 && w[0].contains("EQ3") && w[0].contains("11th band"), "{w:?}");
         let d = &mut wire.driver;
         assert!(matches!(d.set_eq(&DX1_II_EQ.default_eq()), Err(Error::InvalidEq(_))));
-        // An 11th band in use.
-        d.set(SettingId::EqPreset, 2).unwrap();
-        assert_eq!(d.eq(), None);
+        assert!(matches!(d.save_eq(true), Ok(r) if r.is_empty()));
+        // Separate channels show (TOPPING PEQ): the left one as the EQ, both in the two-channel EQ.
+        d.set(SettingId::EqPreset, 1).unwrap();
+        assert_eq!(d.eq().unwrap().bands[0].gain_db, 2.0);
+        let stereo = d.stereo_eq().unwrap();
+        assert_eq!((stereo.right.bands[0].gain_db, stereo.separate), (1.0, false));
         d.set(SettingId::EqPreset, 0).unwrap();
         assert!(d.eq().is_some());
         // 11 as the stored band count is shown too.
@@ -4270,17 +4629,36 @@ mod tests {
         d.set(SettingId::EqPreset, 0).unwrap();
         all.extend(d.set_eq(&DX1_II_EQ.default_eq()).unwrap());
         all.extend(d.keepalive().unwrap().requests);
+        // TOPPING PEQ: the official editor's writes.
+        let gain = |channel, gain_db| EqEdit::Band {
+            channel,
+            band: 0,
+            change: crate::eq::BandChange { gain_db: Some(gain_db), ..Default::default() },
+        };
+        all.extend(d.live_eq(&[gain(crate::eq::EqChannel::Both, 3.0)]).unwrap());
+        all.extend(d.live_eq(&[EqEdit::Preamp { channel: crate::eq::EqChannel::Right, db: 6.0 }]).unwrap());
+        all.extend(d.live_eq_refresh());
+        all.extend(d.save_eq(false).unwrap());
+        all.extend(d.set_eq_separate(true).unwrap());
+        all.extend(d.live_eq(&[gain(crate::eq::EqChannel::Left, -3.0)]).unwrap());
+        all.extend(d.set_eq_separate(false).unwrap());
+        all.extend(d.set_stereo_eq(&StereoEq::linked(&DX1_II_EQ.default_eq())).unwrap());
+        assert!(d.delete_eq_preset(0).is_err());
         // Factory resets, firmware update, shutdown, the older line mode, volume, output, mute and balance, PEQ
-        // create, delete, rename and the older saving, temporary preview, other models' commands, and a knob
-        // press.
+        // create, delete, rename and the older saving, temporary preview, other models' commands.
         let forbidden = [
             0x7F00, 0x8106, 0x712E, 0x710B, 0x7139, 0x7138, 0x7109, 0x7127, 0x7101, 0x7111, 0x7112, 0x7135, 0x7136,
             0x1111, 0x8101, 0x7200, 0x7400, 0x7601, 0x7602, 0x7603, 0x8108, 0x110A, 0x110B, 0x110C, 0x110D, 0x110F,
-            0x1110, 0x111B, 0x111C, 0x9E01, 0x8400, 0x1112,
+            0x1110, 0x111B, 0x111C,
         ];
         for f in all.iter().map(sent) {
             if f.protocol_type == hid::WRITE_NACK {
                 assert!(!forbidden.contains(&f.cmd), "wrote {:04X}", f.cmd);
+                // TOPPING PEQ: the end of a flow only (never 1, the official temporary preview's start); a knob press
+                // once or twice; the L/R mask of the three configs.
+                assert!(f.cmd != CMD_CONFIG_SWITCH || f.data == 0, "{f:?}");
+                assert!(f.cmd != CMD_KNOB_EVENT || matches!(f.data, 1 | 2), "{f:?}");
+                assert!(f.cmd != cmd::EQ_UI || f.data <= 7, "{f:?}");
                 // Of the output state, the state word, volumes and mutes; of the cycle ranges, the ranges.
                 assert!(f.cmd != CMD_OUTPUT_STATE || (f.total, (2..=7).contains(&f.cur)) == (12, true), "{f:?}");
                 assert!(f.cmd != CMD_CYCLE_RANGE || (f.total, (2..=7).contains(&f.cur)) == (7, true), "{f:?}");
@@ -4301,5 +4679,217 @@ mod tests {
             let mic = (0x8110..=0x8112).contains(&sent(r).cmd);
             assert_eq!(data[11..13] != [0, 0], mic, "{data:02X?}");
         }
+    }
+
+    // TOPPING PEQ: the official PEQ editor (docs/protocols/topping/dx1-ii.md "PEQ 편집기").
+
+    use crate::eq::{BandChange, EqChannel};
+
+    fn band_edit(channel: EqChannel, band: usize, f: impl FnOnce(&mut BandChange)) -> EqEdit {
+        let mut change = BandChange::default();
+        f(&mut change);
+        EqEdit::Band { channel, band, change }
+    }
+
+    /// Sent without waiting, as the official store's `sendRawCommand`.
+    fn assert_sent_only(requests: &[Request]) {
+        assert!(requests.iter().all(|r| r.reply.is_none() && r.retries == 0), "{requests:?}");
+    }
+
+    /// "Bass 1" selected and the PEQ on.
+    fn editing() -> Wire<Sim> {
+        connect(Sim { current: 0, eq_bits: 7, ..Sim::new() })
+    }
+
+    /// What one drag, its release and the save a while later send (`oG`/`oO`, `oV`/`o$`, `oX`): the value with its
+    /// band's switch on both channels and the end of the flow; then the queued change with the switch; then the whole
+    /// config without selecting the slot.
+    #[test]
+    fn writes_as_the_official_editor_edits() {
+        let mut wire = editing();
+        let d = &mut wire.driver;
+        assert_eq!(
+            d.eq_editing(),
+            EqEditing {
+                channels: true,
+                band_switches: true,
+                live: Some(EDITOR_LIVE),
+                clipping_warning: true,
+                preset_turns_on: true
+            }
+        );
+        assert_eq!(EDITOR_LIVE, LiveEq { drag_ms: 30, settle_ms: 80, save_ms: 1200, refresh_ms: 150 });
+        assert_eq!(d.eq_unavailable(), None);
+        let stereo = d.stereo_eq().unwrap();
+        assert!(!stereo.separate && !stereo.channels_differ());
+        assert_eq!((stereo.left_on[..3].to_vec(), stereo.left.bands[1]), (vec![true, true, false], EMPTY));
+        // A drag of band 2's gain (the editor's preview): value and switch, left then right, then `0x9E01` = 0.
+        let preview = d.live_eq(&[band_edit(EqChannel::Both, 1, |c| c.gain_db = Some(3.0))]).unwrap();
+        assert_eq!(frames(&preview), [(0x9203, 30), (0x9205, 1), (0x9208, 30), (0x920A, 1), (0x9E01, 0)]);
+        assert_eq!(preview[0].packet.data(), hex("22 33 20 01 01 92 03 00 00 00 1E 00 00 66 77 00"));
+        assert_eq!(preview[4].packet.data(), hex("22 33 20 01 01 9E 01 00 00 00 00 00 00 66 77 00"));
+        assert_eq!(preview.iter().map(|r| r.settle_ms).collect::<Vec<_>>(), [0, 0, 0, 0, FLOW_END_MS]);
+        assert_sent_only(&preview);
+        // The release: the change the editor queued, with the band switched on (`o1`), and the end of the flow.
+        let flush = band_edit(EqChannel::Both, 1, |c| {
+            c.gain_db = Some(3.5);
+            c.on = Some(true);
+        });
+        let flush = d.live_eq(&[flush]).unwrap();
+        assert_eq!(
+            frames(&flush),
+            [(0x9203, 35), (0x9205, 1), (0x9208, 35), (0x920A, 1), (0x9205, 1), (0x920A, 1), (0x9E01, 0)]
+        );
+        // A band switched on alone; a value of a band that is off switches it on (its switch frame says 1).
+        let on = d.live_eq(&[band_edit(EqChannel::Both, 2, |c| c.on = Some(true))]).unwrap();
+        assert_eq!(frames(&on), [(0x9305, 1), (0x930A, 1), (0x9E01, 0)]);
+        let freq = d.live_eq(&[band_edit(EqChannel::Both, 3, |c| c.freq_hz = Some(8000.0))]).unwrap();
+        assert_eq!(frames(&freq), [(0x9402, 8000), (0x9405, 1), (0x9407, 8000), (0x940A, 1), (0x9E01, 0)]);
+        // The preamp, above 0 dB: value and on flag per channel, no end of flow.
+        let preamp = d.live_eq(&[EqEdit::Preamp { channel: EqChannel::Both, db: 3.0 }]).unwrap();
+        assert_eq!(frames(&preamp), [(0x9C01, 0x02D3380C), (0x9C02, 1), (0x9C03, 0x02D3380C), (0x9C04, 1)]);
+        assert_eq!(preamp[0].packet.data(), hex("22 33 20 01 01 9C 01 02 D3 38 0C 00 00 66 77 00"));
+        // 150 ms after the last value: the PEQ state read.
+        assert_eq!(frames(&d.live_eq_refresh()), [(cmd::MCU_EQ_ENABLE_STATE, 0)]);
+        let all: Vec<Request> = [preview, flush, on, freq, preamp].concat();
+        apply(&mut wire, all);
+        let stored = wire.device.config(0);
+        assert_eq!(stored.bands_l[1], peq::RawBand { enabled: true, filter: 1, gain: 35, freq_hz: 632, q: 7070 });
+        assert_eq!(stored.bands_r[3], peq::RawBand { enabled: true, filter: 1, gain: 0, freq_hz: 8000, q: 7070 });
+        assert_eq!((stored.preamp_l, stored.preamp_r), (0x02D3380C, 0x02D3380C));
+        // The save 1.2 s after the last change (`oX`): no slot selection, the preamps and 11 bands, then 30 ms and
+        // (the mask staying) 35 ms.
+        let d = &mut wire.driver;
+        let save = d.save_eq(false).unwrap();
+        assert_eq!(save.len(), 4 + 10 * peq::BANDS);
+        assert_eq!(
+            frames(&save[..5]),
+            [(0x9C01, 0x02D3380C), (0x9C02, 1), (0x9C03, 0x02D3380C), (0x9C04, 1), (0x9101, 4)]
+        );
+        let settles: Vec<u32> = save.iter().map(|r| r.settle_ms).filter(|&s| s > 0).collect();
+        assert_eq!(settles, [vec![10; 5], vec![20 + 30 + 35]].concat());
+        assert_sent_only(&save);
+        // Nothing to store again, and none when leaving either.
+        assert_eq!(d.save_eq(false), Ok(Vec::new()));
+        assert_eq!(d.save_eq(true), Ok(Vec::new()));
+        // An edit and the save when leaving the config (`oY`): the slot selected first.
+        d.live_eq(&[band_edit(EqChannel::Both, 4, |c| c.q = Some(2.0))]).unwrap();
+        let leave = d.save_eq(true).unwrap();
+        assert_eq!((frames(&leave[..1]), leave[0].settle_ms), (vec![(cmd::SWITCH_MCU_CONFIG, 0)], 60));
+        assert_eq!(leave.len(), 1 + 4 + 10 * peq::BANDS);
+    }
+
+    /// The official L+R / L/R switch (`oZ` with `setDeviceEqUiMode`) and the save's mask (`X2`).
+    #[test]
+    fn edits_the_channels_apart_with_the_l_r_mask() {
+        let mut wire = editing();
+        let d = &mut wire.driver;
+        // L/R: the slot's bit of the mask.
+        let apart = d.set_eq_separate(true).unwrap();
+        assert_eq!(apart.len(), 1);
+        assert_eq!(apart[0].packet.data(), hex("22 33 20 01 01 11 12 00 00 00 01 00 00 66 77 00"));
+        assert!(d.stereo_eq().unwrap().separate);
+        // The left channel alone.
+        let left = d.live_eq(&[band_edit(EqChannel::Left, 0, |c| c.gain_db = Some(-2.0))]).unwrap();
+        assert_eq!(frames(&left), [(0x9103, 0xFFFF_FFEC), (0x9105, 1), (0x9E01, 0)]);
+        let right = d.live_eq(&[EqEdit::Preamp { channel: EqChannel::Right, db: -6.0 }]).unwrap();
+        assert_eq!(frames(&right), [(0x9C03, 0x01009B95), (0x9C04, 1)]);
+        let stereo = d.stereo_eq().unwrap();
+        assert_eq!((stereo.left.bands[0].gain_db, stereo.right.bands[0].gain_db), (-2.0, 3.0));
+        assert_eq!((stereo.left.preamp_db, stereo.right.preamp_db), (-3.0, -6.0));
+        // The save keeps the bit (the channels differ): no mask frame.
+        let save = d.save_eq(false).unwrap();
+        assert!(frames(&save).iter().all(|&(c, _)| c != cmd::EQ_UI));
+        apply(&mut wire, [apart, left, right, save].concat());
+        assert_eq!(wire.device.eq_ui, 1);
+        // Back to L+R while they differ: the left channel over the right, stored with the slot selected (the save sends
+        // the mask), then the mask once more.
+        let d = &mut wire.driver;
+        let merge = d.set_eq_separate(false).unwrap();
+        let sent_frames = frames(&merge);
+        assert_eq!(sent_frames[0], (cmd::SWITCH_MCU_CONFIG, 0));
+        assert_eq!(sent_frames[1..5], [(0x9C01, 0x016A77C4), (0x9C02, 1), (0x9C03, 0x016A77C4), (0x9C04, 1)]);
+        assert_eq!(
+            sent_frames[5 + 5..5 + 10],
+            [(0x9106, 4), (0x9107, 150), (0x9108, 0xFFFF_FFEC), (0x9109, 7070), (0x910A, 1)]
+        );
+        assert_eq!(sent_frames[sent_frames.len() - 2..], [(cmd::EQ_UI, 0), (cmd::EQ_UI, 0)]);
+        assert_eq!(merge[merge.len() - 2].settle_ms, SAVE_END_MS);
+        apply(&mut wire, merge);
+        assert_eq!(wire.device.eq_ui, 0);
+        let stored = wire.device.config(0);
+        assert_eq!((stored.bands_r[0], stored.preamp_r), (stored.bands_l[0], stored.preamp_l));
+        let stereo = wire.driver.stereo_eq().unwrap();
+        assert!(!stereo.separate && !stereo.channels_differ());
+        // While they are alike: the mask alone.
+        let d = &mut wire.driver;
+        d.set_eq_separate(true).unwrap();
+        assert_eq!(frames(&d.set_eq_separate(false).unwrap()), [(cmd::EQ_UI, 0)]);
+    }
+
+    #[test]
+    fn writes_the_peq_only_when_the_official_editor_would() {
+        let mut wire = connect(Sim { current: 0, ..Sim::new() });
+        let d = &mut wire.driver;
+        // The PEQ off: dacctl edits only the config in use.
+        assert_eq!(d.eq_unavailable(), Some("turn the PEQ on first"));
+        assert!(matches!(d.live_eq(&[]), Err(Error::NotAllowed { .. })));
+        d.set(SettingId::EqEnabled, 1).unwrap();
+        assert_eq!(d.eq_unavailable(), None);
+        // PCM above 192 kHz and DSD: the official editor writes nothing (module 89198 `M`).
+        for (rate, free) in [(192_000, true), (384_000, false), (2_822_400, false), (0, true)] {
+            d.handle_input(0, &one(CMD_SAMPLING, rate));
+            assert_eq!(d.eq_unavailable().is_none(), free, "{rate}");
+        }
+        // The official editor's ranges.
+        let edit = |f: fn(&mut BandChange)| [band_edit(EqChannel::Left, 0, f)];
+        assert!(matches!(d.live_eq(&edit(|c| c.q = Some(15.5))), Err(Error::InvalidEq(_))));
+        assert!(matches!(d.live_eq(&edit(|c| c.freq_hz = Some(19.0))), Err(Error::InvalidEq(_))));
+        assert!(matches!(
+            d.live_eq(&[EqEdit::Preamp { channel: EqChannel::Both, db: 12.5 }]),
+            Err(Error::InvalidEq(_))
+        ));
+        assert!(matches!(
+            d.live_eq(&[band_edit(EqChannel::Both, 10, |c| c.on = Some(true))]),
+            Err(Error::InvalidEq(_))
+        ));
+        assert!(d.live_eq(&[EqEdit::Preamp { channel: EqChannel::Both, db: 12.0 }]).is_ok());
+        // No delete on this model (official `canDelete`).
+        assert!(!d.deletes_eq_presets());
+        assert_eq!(d.delete_eq_preset_unavailable(0), Some(DELETE_UNAVAILABLE));
+        assert!(matches!(d.delete_eq_preset(0), Err(Error::NotAllowed { reason: DELETE_UNAVAILABLE, .. })));
+        // The L/R switch needs the mask the device reported.
+        let mut quiet = DX1_II.open();
+        assert_eq!(quiet.set_eq_separate(true), Err(Error::NotReady(SettingId::EqPreset)));
+    }
+
+    /// The official product picture's knob (`triggerKnobAction`): `0x8400` = 1 or 2, 140 ms, the output state read.
+    #[test]
+    fn presses_the_knob_as_the_official_product_picture_does() {
+        let mut wire = connect(Sim::new());
+        let d = &mut wire.driver;
+        assert_eq!(d.action_unavailable(ActionId::KnobPress), None);
+        // The question names what the knob is set to: single press mute, double press nothing (the user's DX1 II).
+        assert_eq!(d.action_confirmation(ActionId::KnobPress, 1).map(|c| c.title), Some("{choice}: Mute"));
+        assert_eq!(d.action_confirmation(ActionId::KnobPress, 2).map(|c| c.title), Some("{choice}: No Function"));
+        let press = d.act(ActionId::KnobPress, 1).unwrap();
+        assert_eq!(press[0].packet.data(), hex("22 33 20 01 01 84 00 00 00 00 01 00 00 66 77 00"));
+        assert_eq!((press[0].reply.is_none(), press[0].settle_ms), (true, KNOB_REREAD_MS));
+        assert_eq!(sent(&press[1]), Frame::read(CMD_OUTPUT_STATE));
+        assert!(press[1].is_reply(0, &real_frame(hid::READ_NACK, 12, 12, CMD_OUTPUT_STATE, 0)));
+        assert_eq!(wire.run(press), 0);
+        wire.wait(200);
+        assert_eq!(wire.driver.value(SettingId::Mute), Some(1));
+        let d = &mut wire.driver;
+        assert_eq!(frames(&d.act(ActionId::KnobPress, 2).unwrap())[0], (CMD_KNOB_EVENT, 2));
+        assert!(d.act(ActionId::KnobPress, 3).is_err());
+        // Every function the official selector offers has its question.
+        for choice in KNOB_FUNCTIONS {
+            assert!(KNOB_PRESS_CONFIRMS.iter().any(|(f, c)| *f == choice.value && c.title.ends_with(choice.label)));
+        }
+        // A device that takes no press from an app, or whose knob functions are unknown.
+        let mut d = DX1_II.open();
+        d.handle_input(0, &one(CMD_WEB_FEATURE_FLAG, NEXT_HOME));
+        assert!(d.action_unavailable(ActionId::KnobPress).is_some());
     }
 }
