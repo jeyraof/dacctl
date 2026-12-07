@@ -107,6 +107,8 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | --- | --- | --- | --- | --- |
 | DS3 | USB HID | [fosi/ds3.md](fosi/ds3.md) | L2 구현 (공식 웹앱 기준: 볼륨, 게인, 디지털 필터, 업샘플링, LED, EQ 켬/끔, 모드, 8밴드 PEQ Custom1–3, 전체 게인. 응답은 기능 리포트) | Unverified |
 | C1 | USB HID | [fosi/c1.md](fosi/c1.md) | L2 구현 (공식 웹앱 기준: 볼륨, 게인, 마이크 켬/끔·볼륨·모니터·소음 감소. 게임 엔진·음성 변조·EQ는 뺌) | Unverified |
+| ZH3 | USB HID | [fosi/zh3.md](fosi/zh3.md) | L2 구현 (공식 웹앱 기준: EQ 켬/끔, 프리셋 ROCK·VOCAL·BASS·TREBLE·CLEAR·SOFT·Custom, 커스텀 슬롯의 8밴드 PEQ와 전체 게인·저장. 볼륨·필터는 공식 화면에 없어 뺌. product string으로만 식별) | Unverified |
+| ZH1 | USB HID | [fosi/zh1.md](fosi/zh1.md) | L2 구현 (공식 웹앱 기준: 볼륨, RCA 게인, 출력, 디지털 필터, 화면 밝기·꺼짐 시간, EQ 켬/끔, 프리셋, 사용자 모드 PEQ 1–3의 8밴드 PEQ와 전체 게인. 설정은 `55 AA` PARAMETER 프레임. 조명·AI PEQ·룸 보정·펌웨어 업데이트는 뺌) | Unverified |
 
 지원하지 않는 모델:
 
@@ -121,7 +123,7 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 - [iBasso HID64](ibasso/hid64.md): DC04 Ultra, Macchiato, D18이 쓰는 리포트 `0x4B` 프로토콜 (63바이트, 명령 `0x3F`가 HID8 그룹 명령을 실어 나름)
 - [WalkPlay HID](walkplay/hid.md): NiceHCK Octave 등 여러 브랜드의 DSP 동글이 쓰는 리포트 `0x4B` 프로토콜
 - [FiiO HID](fiio/hid.md): FiiO BTR25 등 FiiO·JadeAudio·SNOWSKY 장비가 쓰는 프로토콜 (`AA 0A` / `BB 0B` 프레임, CRC-8, 리포트 `0x07` 등). 장치는 product string으로 식별
-- [Fosi Audio XMOS HID](fosi/hid.md): Fosi Audio DS3 (그리고 같은 프레임을 쓰는 ZH3, ZH1, C1, C3)의 프로토콜 (`77 <명령>` 63바이트 출력 리포트 `0x01`, 응답은 기능 리포트 `0x01`)
+- [Fosi Audio XMOS HID](fosi/hid.md): Fosi Audio DS3, C1, ZH3, ZH1 (그리고 같은 프레임을 쓰는 C3)의 프로토콜 (`77 <명령>` 63바이트 출력 리포트 `0x01`, 응답은 기능 리포트 `0x01`. ZH1의 설정은 `55 AA` PARAMETER 프레임, 응답은 입력 리포트)
 
 ## 작성 규칙
 

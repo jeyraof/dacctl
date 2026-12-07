@@ -20,7 +20,7 @@ type Label = string | Readonly<Record<string, string>>;
 const SETTINGS_KO: Readonly<Record<string, Label>> = {
   volume: "볼륨",
   balance: "채널 밸런스",
-  gain: { Gain: "게인", "Gain Level": "게인 레벨", "AMP Gain": "앰프 게인" },
+  gain: { Gain: "게인", "Gain Level": "게인 레벨", "AMP Gain": "앰프 게인", "RCA Gain": "RCA 게인" },
   dac_gain: "DAC 게인",
   digital_filter: "디지털 필터",
   dsd_filter: "DSD 필터",
@@ -35,6 +35,8 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   screen_off_key_lock: "화면이 꺼지면 볼륨 노브 잠금",
   screen_rotation: "화면 회전",
   screen_timeout: "화면 꺼짐 시간",
+  screen_brightness: "화면 밝기",
+  output: "출력",
   device_language: "장치 언어",
   theme_color: "장치 테마 색상",
   theme_mode: "테마 모드",
@@ -68,6 +70,16 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   "10s": "10초",
   "20s": "20초",
   "30s": "30초",
+  "5s": "5초",
+  "15s": "15초",
+  "60s": "60초",
+  "2min": "2분",
+  "30min": "30분",
+  "60min": "60분",
+  po: "PO (헤드폰)",
+  rca: "RCA 출력",
+  all: "ALL (모두)",
+  lo: "LO (라인 출력)",
   always_on: "항상 켜짐",
   tube: "진공관",
   class_ab: "AB급",
@@ -150,6 +162,34 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
     pattern: /^The (.+)'s (.+) uses filters or more bands than dacctl can edit, so dacctl leaves its EQ alone\. Please report this\.$/,
     ko: (model, preset) =>
       `${model}의 ${preset}에 dacctl이 편집할 수 없는 필터나 밴드가 있어서 그 EQ를 건드리지 않아요. 이 내용을 보고해 주세요.`,
+  },
+  {
+    pattern:
+      /^The device reports (\d+) EQ modes \((\d+) built-in\), but dacctl expects (\d+) to (\d+) \((\d+) built-in\) for the (.+), so it leaves the EQ alone\. Please report this\.$/,
+    ko: (total, builtIn, min, max, expectedBuiltIn, model) =>
+      `장치는 EQ 모드가 ${total}개(내장 ${builtIn}개)라고 알려 왔지만 dacctl은 ${model}에 ${min}~${max}개(내장 ${expectedBuiltIn}개)를 예상해서 EQ를 건드리지 않아요. 이 내용을 보고해 주세요.`,
+  },
+  {
+    pattern:
+      /^The (.+)'s (.+) has bands dacctl cannot edit \(filters or values outside the official ranges\), so dacctl leaves its EQ alone\. Please report this\.$/,
+    ko: (model, preset) =>
+      `${model}의 ${preset}에 dacctl이 편집할 수 없는 밴드(필터나 공식 범위 밖의 값)가 있어서 그 EQ를 건드리지 않아요. 이 내용을 보고해 주세요.`,
+  },
+  {
+    pattern: /^The (.+) reads back other values than dacctl wrote, so dacctl stopped the change\. Please report this\.$/,
+    ko: (model) => `${model}에서 다시 읽은 값이 dacctl이 쓴 값과 달라서 변경을 멈췄어요. 이 내용을 보고해 주세요.`,
+  },
+  {
+    pattern: /^The (.+) answered with status (\d+) instead of 0, so dacctl stopped the change\. Please report this\.$/,
+    ko: (model, status) => `${model}의 응답 상태가 0이 아니라 ${status}여서 변경을 멈췄어요. 이 내용을 보고해 주세요.`,
+  },
+  {
+    pattern: /^The (.+) reports that it is in its boot \(firmware update\) mode\. dacctl does not work with it in that mode\.$/,
+    ko: (model) => `${model}에서 부트(펌웨어 업데이트) 모드라고 알려 왔어요. 이 모드에서는 dacctl이 장치를 다루지 않아요.`,
+  },
+  {
+    pattern: /^In LO mode the RCA output is at maximum volume\.$/,
+    ko: () => "LO 모드에서는 RCA 출력이 최대 볼륨이에요.",
   },
 ];
 
