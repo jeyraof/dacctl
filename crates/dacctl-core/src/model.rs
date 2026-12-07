@@ -401,12 +401,26 @@ pub struct Confirm {
     pub button: &'static str,
 }
 
+/// A disconnect a platform expects after a change: the device drops off USB and comes back (a TOPPING DX1 II
+/// waking from standby re-enumerates). The platform does not report it as lost, waits for the same device
+/// (vendor and product id, product string) to come back, opens it again and reads its settings
+/// ([`Driver::reconnect_after`](crate::Driver::reconnect_after), [`AfterAction::Reconnect`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reconnect {
+    /// How long after the change the device may drop off. A disconnect later than that is a real one.
+    pub watch_ms: u32,
+    /// How long to wait for it to come back before reporting it lost.
+    pub timeout_ms: u32,
+}
+
 /// What a platform does once an action's requests are sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AfterAction {
     Nothing,
     /// Reads the settings again ([`Driver::init_requests`](crate::Driver::init_requests)).
     Reread,
+    /// Expects the device to drop off USB and come back ([`Reconnect`]).
+    Reconnect(Reconnect),
 }
 
 /// An action a device offers ([`Driver::actions`](crate::Driver::actions)).

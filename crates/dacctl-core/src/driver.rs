@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::eq::Eq;
-use crate::model::{ActionId, ActionSpec, Confirm, DeviceModel, Section, SettingId};
+use crate::model::{ActionId, ActionSpec, Confirm, DeviceModel, Reconnect, Section, SettingId};
 use crate::transport::Request;
 
 /// A state change learned from the device.
@@ -188,6 +188,14 @@ pub trait Driver: Send {
     /// otherwise.
     fn action_confirmation(&self, id: ActionId, _value: i32) -> Option<&'static Confirm> {
         self.actions().iter().find(|a| a.id == id).and_then(|a| a.confirm.as_ref())
+    }
+
+    /// Whether setting `id` to `value` makes the device drop off USB and come back (`None`: it does not). Ask
+    /// before [`Driver::set`], which may change the answer. Its requests then do not wait for an answer the
+    /// device will not send; the platform expects the disconnect, waits for the same device to come back and
+    /// connects again (an action says the same with [`AfterAction::Reconnect`](crate::AfterAction::Reconnect)).
+    fn reconnect_after(&self, _id: SettingId, _value: i32) -> Option<Reconnect> {
+        None
     }
 
     /// A question to ask before setting `id` to `value` (a risky change), or `None`.

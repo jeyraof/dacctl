@@ -20,6 +20,12 @@ export interface HidLink {
    * numbered report may start with the report id. Links of devices that never reply this way leave it out.
    */
   receiveFeatureReport?(reportId: number): Promise<Uint8Array>;
+  /**
+   * Calls `listener` when the device drops off USB (`false`) and when it is back (`true`), and returns a function
+   * that stops it. Simulators only: a real device says so with `navigator.hid`'s `disconnect` and `connect`
+   * events. Unlike input reports, this goes on after `close`, so that the same link can be opened again.
+   */
+  onPresence?(listener: (present: boolean) => void): () => void;
   close(): Promise<void>;
 }
 

@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { Driver, hidFilters, identify, type Update } from "../wasm/dacctl_wasm.js";
 import { findSimulator } from "../src/mocks/index.ts";
 import { MockD900Link, MockDx1IiLink, MockDx5IiLink, MockDx9DiscreteLink, MockE50IiLink, parseToppingFrame, SIMULATORS } from "../src/mocks/topping.ts";
+import { ExpectedReconnect } from "../src/reconnect.ts";
 import { hex, type LogEntry, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
 
@@ -627,6 +628,68 @@ describe("Session with a TOPPING DX1 II", () => {
     expect(link.state).toBe(1);
     // The sample rate shows while the selected input is locked.
     expect(d.value("sample_rate")).toBe(0);
+  });
+
+  it("answers writes as the real one did: single values echoed twice, groups again as type 21, standby with the outputs", async () => {
+    const { session, log } = connectDx1Ii();
+    await settle(session.init());
+    const rx = () => log.filter((e) => e.kind === "rx").map((e) => e.text);
+    let before = rx().length;
+    await settle(session.set("screen_timeout", 30));
+    expect(rx().slice(before).filter((t) => t.startsWith("22 33 20 01 01 7D 00 00 00 00 02 "))).toHaveLength(2);
+    before = rx().length;
+    await settle(session.set("mute", 1));
+    expect(rx().slice(before).filter((t) => t.startsWith("22 33 21 0C "))).toHaveLength(12);
+    before = rx().length;
+    await settle(session.set("power", 0));
+    const standby = rx().slice(before);
+    expect(standby.filter((t) => t === "22 33 20 01 01 71 00 00 00 00 02 1D C9 66 77 00")).toHaveLength(3);
+    expect(standby.filter((t) => t.startsWith("22 33 20 0C "))).toHaveLength(12);
+    expect(session.driver.value("power")).toBe(0);
+    await session.close();
+  });
+
+  it("wakes from standby without waiting for an answer: the device drops off USB and is read again once it is back", async () => {
+    const { link, session, log } = connectDx1Ii();
+    await settle(session.init());
+    await settle(session.set("power", 0));
+    expect(session.driver.reconnectAfter("power", 0)).toBeUndefined();
+    const reconnect = session.driver.reconnectAfter("power", 1)!;
+    expect(reconnect).toEqual({ watchMs: 3000, timeoutMs: 30000 });
+    // As the page follows it (main.ts `expectReconnect`), with a new session on the same simulated device.
+    const events: string[] = [];
+    let next: Session | null = null;
+    const watch = new ExpectedReconnect<MockDx1IiLink>(link, reconnect, {
+      same: (a, b) => a === b,
+      dropped: () => {
+        events.push("dropped");
+        void session.close();
+      },
+      open: async (device) => {
+        events.push("open");
+        next = new Session(device, new Driver("topping.dx1-ii"));
+        void next.init();
+      },
+      back: () => events.push("back"),
+      failed: () => events.push("failed"),
+      log: () => undefined,
+    });
+    link.onPresence((present) => (present ? watch.connected(link) : watch.disconnected(link)));
+    const woken = log.length;
+    const wake = session.set("power", 1);
+    await vi.advanceTimersByTimeAsync(10);
+    await wake;
+    expect(hex(link.sent.at(-1)!)).toBe("22 33 20 01 01 71 00 00 00 00 01 00 00 66 77 00");
+    // Off USB 37 ms later, as the real one; nothing was waited for, so there is no "no reply".
+    await vi.advanceTimersByTimeAsync(40);
+    expect([link.present, events]).toEqual([false, ["dropped"]]);
+    await vi.advanceTimersByTimeAsync(link.backAfterMs + 300);
+    expect([link.present, events]).toEqual([true, ["dropped", "open", "back"]]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(log.slice(woken).filter((e) => /no reply/.test(e.text))).toEqual([]);
+    const driver = (next as Session | null)!.driver;
+    expect([driver.value("power"), driver.unavailable("digital_filter")]).toEqual([1, undefined]);
+    await (next as Session | null)!.close();
   });
 
   it("shows, renames and (with fewer than three) creates PEQ configs as the official app does", async () => {

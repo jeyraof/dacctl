@@ -42,7 +42,7 @@ pub fn real_frame(protocol_type: u8, total: u8, cur: u8, cmd: u16, data: u32) ->
 /// The kind (`TX`, `RX`) and bytes of a Protocol log line written as `<time>  <kind>  <hex pairs>`
 /// (`22:19:39.741  RX    22 33 20 …`). `None` for other lines, and for `TX`/`RX` lines that are not bytes (a
 /// count of collapsed reports).
-fn log_line(line: &str) -> Option<(&str, Vec<u8>)> {
+pub fn log_line(line: &str) -> Option<(&str, Vec<u8>)> {
     let mut words = line.split_whitespace();
     let (_time, kind) = (words.next()?, words.next()?);
     if kind != "RX" && kind != "TX" {

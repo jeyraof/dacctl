@@ -50,6 +50,7 @@ const en = {
   "device.connected": "Connected",
   "device.simulated": "Simulated",
   "device.reading": "Reading…",
+  "device.reconnecting": "Reconnecting…",
   "device.notConnected": "Not connected",
   "callout.title": "Unverified model",
   "callout.body": "This model hasn't been tested on a real device yet. If you try it, please report what works and what doesn't.",
@@ -61,6 +62,9 @@ const en = {
   "notice.unanswered":
     "{count} of the device's status queries got no reply. Settings that depend on them stay disabled. Reconnecting the device may help.",
   "notice.lost": "Lost the device while reading its settings: {error}",
+  // A change after which the device drops off USB and comes back (a TOPPING DX1 II waking from standby).
+  "notice.reconnecting": "{name} restarts its USB connection after this change. Reconnecting…",
+  "notice.reconnectFailed": "{name} did not come back within {seconds} s. Connect it again.",
   "notice.openFailed": "Could not open {name}: {error}. Another tab or app (such as the vendor's web app) may be using it.",
   "notice.openFailedUnnamed": "Could not open the device: {error}. Another tab or app (such as the vendor's web app) may be using it.",
   "notice.pickerFailed": "Could not open the device picker: {error}",
@@ -364,6 +368,7 @@ const ko: Readonly<Record<MessageKey, Message>> = {
   "device.connected": "연결됨",
   "device.simulated": "시뮬레이터",
   "device.reading": "읽는 중…",
+  "device.reconnecting": "다시 연결하는 중…",
   "device.notConnected": "연결 안 됨",
   "callout.title": "Unverified 모델",
   "callout.body": "이 모델은 아직 실기기에서 확인하지 않았어요. 써 보셨다면 무엇이 되고 무엇이 안 되는지 알려 주세요.",
@@ -374,6 +379,8 @@ const ko: Readonly<Record<MessageKey, Message>> = {
   "notice.unanswered":
     "장치 상태 조회 {count}개에 응답이 없었어요. 그 조회에 달린 설정은 계속 비활성 상태로 남아요. 장치를 다시 연결하면 나아질 수 있어요.",
   "notice.lost": "설정을 읽는 중에 장치 연결이 끊겼어요: {error}",
+  "notice.reconnecting": "{name}: 이 설정을 바꾸면 USB 연결이 잠시 끊겼다가 다시 연결돼요. 다시 연결하는 중…",
+  "notice.reconnectFailed": "{name}: {seconds}초 안에 다시 연결되지 않았어요. 장치를 다시 연결해 주세요.",
   "notice.openFailed": "{name} 장치를 열지 못했어요: {error}. 다른 탭이나 앱(제조사 웹앱 등)이 쓰고 있을 수 있어요.",
   "notice.openFailedUnnamed": "장치를 열지 못했어요: {error}. 다른 탭이나 앱(제조사 웹앱 등)이 쓰고 있을 수 있어요.",
   "notice.pickerFailed": "장치 선택 창을 열지 못했어요: {error}",

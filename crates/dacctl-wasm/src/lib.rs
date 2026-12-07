@@ -8,7 +8,7 @@
 use dacctl_core::eq::{self, Limits};
 use dacctl_core::{
     self as core, ActionId, AfterAction, Choice, Confirm, DeviceModel, EqBand, EqSpec, FilterType, HidDeviceInfo,
-    HidFilter, SectionItem, SettingId, SettingKind, Status, UnsupportedModel, Update,
+    HidFilter, Reconnect, SectionItem, SettingId, SettingKind, Status, UnsupportedModel, Update,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -65,8 +65,18 @@ export interface ActionSpec {
   choices: Choice[];
   /** Asked before every use (see also `Driver.actionConfirmation`). */
   confirm: Confirm | null;
-  /** What to do once its requests are sent: nothing, or read the settings again. */
-  after: "nothing" | "reread";
+  /** What to do once its requests are sent: nothing, read the settings again, or expect a reconnect. */
+  after: "nothing" | "reread" | "reconnect";
+  /** For `after: "reconnect"`: how long to watch for the drop and to wait for the device to come back. */
+  reconnect: Reconnect | null;
+}
+
+/** A disconnect expected after a change: the device drops off USB and comes back (`Driver.reconnectAfter`). */
+export interface Reconnect {
+  /** How long after the change the device may drop off. */
+  watchMs: number;
+  /** How long to wait for it to come back. */
+  timeoutMs: number;
 }
 
 /** A titled group of settings and actions, in the official app's order. */
@@ -275,12 +285,26 @@ impl From<&Confirm> for ConfirmJs {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReconnectJs {
+    watch_ms: u32,
+    timeout_ms: u32,
+}
+
+impl From<Reconnect> for ReconnectJs {
+    fn from(r: Reconnect) -> Self {
+        ReconnectJs { watch_ms: r.watch_ms, timeout_ms: r.timeout_ms }
+    }
+}
+
+#[derive(Serialize)]
 struct ActionSpecJs {
     key: &'static str,
     label: &'static str,
     choices: Vec<ChoiceJs>,
     confirm: Option<ConfirmJs>,
     after: &'static str,
+    reconnect: Option<ReconnectJs>,
 }
 
 #[derive(Serialize)]
@@ -713,6 +737,11 @@ impl JsDriver {
                 after: match a.after {
                     AfterAction::Nothing => "nothing",
                     AfterAction::Reread => "reread",
+                    AfterAction::Reconnect(_) => "reconnect",
+                },
+                reconnect: match a.after {
+                    AfterAction::Reconnect(r) => Some(r.into()),
+                    _ => None,
                 },
             })
             .collect();
@@ -747,6 +776,16 @@ impl JsDriver {
             })
             .collect();
         to_js(&sections)
+    }
+
+    /// Whether setting `key` to `value` makes the device drop off USB and come back: how long to watch for the
+    /// drop and to wait for it to return, or `undefined`.
+    #[wasm_bindgen(js_name = reconnectAfter, unchecked_return_type = "Reconnect | undefined")]
+    pub fn reconnect_after(&self, key: &str, value: i32) -> Result<JsValue, JsError> {
+        match self.inner.reconnect_after(setting_id(key)?, value) {
+            Some(r) => to_js(&ReconnectJs::from(r)),
+            None => Ok(JsValue::UNDEFINED),
+        }
     }
 
     /// A question to ask before setting `key` to `value`, or `undefined`.

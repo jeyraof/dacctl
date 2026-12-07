@@ -6,6 +6,7 @@ import init, {
   identifyUnsupported,
   type ModelInfo,
   models,
+  type Reconnect,
   type Update,
   unsupportedModels,
 } from "../wasm/dacctl_wasm.js";
@@ -31,6 +32,7 @@ import { setTip } from "./icons.ts";
 import { type HidLink, WebHidLink } from "./link.ts";
 import { demoName, findSimulator } from "./mocks/index.ts";
 import { environmentLine, platformDetails, platformOf } from "./platform.ts";
+import { ExpectedReconnect, sameHidDevice } from "./reconnect.ts";
 import { isPlainClick, startRouter } from "./router.ts";
 import { createSite, modelPath } from "./routes.ts";
 import { deviceTitle } from "./seo.ts";
@@ -90,6 +92,7 @@ const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 interface Active {
   modelId: string;
   session: Session;
+  link: HidLink;
   /** `null` for a simulated device. */
   hid: HIDDevice | null;
   controls: Map<string, Control>;
@@ -99,6 +102,15 @@ interface Active {
 
 let active: Active | null = null;
 let connecting = false;
+
+/**
+ * A change after which the open device drops off USB and comes back (`Driver.reconnectAfter`, a TOPPING DX1 II
+ * waking from standby): the device is followed by its USB ids and product string (a WebHID device) or by its
+ * link (a simulator, `HidLink.onPresence`).
+ */
+let reconnecting: ExpectedReconnect<HIDDevice | HidLink> | null = null;
+
+const isHid = (device: HIDDevice | HidLink): device is HIDDevice => "productName" in device;
 
 let noticeText: string | null = null;
 /** Flipped on each repeat of a notice, see `answerAttempt`. */
@@ -340,6 +352,80 @@ function confirmed(current: Active, key: string, value: number): boolean {
   return jump === null || confirm(jump);
 }
 
+/** Whether an error says the device went away (the runner's, or WebHID's). */
+function isDisconnect(error: unknown): boolean {
+  if (error instanceof SessionError) return error.code === "disconnected";
+  return (error instanceof DOMException && error.name === "NotFoundError") || /disconnected/i.test(message(error));
+}
+
+/** The page of a device that dropped off USB as expected: locked and marked while it is waited for. */
+function showReconnecting(on: boolean): void {
+  ui.device.classList.toggle("reconnecting", on);
+  ui.settings.inert = on;
+  ui.eqSlot.inert = on;
+}
+
+/**
+ * Expects `current` to drop off USB after `what` and come back (`reconnect`): its page stays, locked, with a
+ * notice, and the same device is opened and read again when it is back. Returns the watch, to cancel if the
+ * change is not sent.
+ */
+function expectReconnect(current: Active, reconnect: Reconnect, what: string): ExpectedReconnect<HIDDevice | HidLink> {
+  reconnecting?.cancel();
+  const name = `${current.session.driver.model.vendor} ${current.session.driver.model.name}`;
+  logInfo("info", `${what}: the device may drop off USB and come back`);
+  const watch = new ExpectedReconnect<HIDDevice | HidLink>(current.hid ?? current.link, reconnect, {
+    same: (a, b) => a === b || (isHid(a) && isHid(b) && sameHidDevice(a, b)),
+    dropped: () => {
+      if (active !== current) return;
+      void current.session.close().catch(() => undefined);
+      showReconnecting(true);
+      deviceList.setActive(current.modelId, t("device.reconnecting"));
+      // It answers the change just made, so it is scrolled into view (on narrow screens it is above the page).
+      answerAttempt(t("notice.reconnecting", { name }));
+    },
+    open: async (device) => {
+      const hid = isHid(device) ? device : null;
+      const link = hid ? await WebHidLink.open(hid) : (device as HidLink);
+      if (active !== current) {
+        if (hid) await link.close();
+        throw new Error("another device was opened meanwhile");
+      }
+      // Renders the page again and reads the device as on any connect.
+      start(link, current.modelId, hid).catch((error: unknown) => logInfo("error", `reconnect: ${message(error)}`));
+    },
+    back: () => {
+      if (reconnecting === watch) reconnecting = null;
+      showNotice(null);
+    },
+    failed: () => {
+      if (reconnecting === watch) reconnecting = null;
+      void stop().then(() => showNotice(t("notice.reconnectFailed", { name, seconds: Math.round(reconnect.timeoutMs / 1000) })));
+    },
+    log: (text) => logInfo("info", text),
+  });
+  reconnecting = watch;
+  return watch;
+}
+
+/**
+ * A simulator's link says when it drops off USB and comes back (`HidLink.onPresence`), as `navigator.hid`'s
+ * events do for a real device. Followed once per link, across its sessions.
+ */
+const presenceFollowed = new WeakSet<HidLink>();
+
+function followPresence(link: HidLink): void {
+  if (!link.onPresence || presenceFollowed.has(link)) return;
+  presenceFollowed.add(link);
+  link.onPresence((present) => {
+    if (present) {
+      reconnecting?.connected(link);
+    } else if (!reconnecting?.disconnected(link) && active?.link === link) {
+      void stop();
+    }
+  });
+}
+
 async function change(key: string, value: number): Promise<void> {
   const current = active;
   if (!current) return;
@@ -347,9 +433,17 @@ async function change(key: string, value: number): Promise<void> {
     current.controls.get(key)?.show(current.session.driver.value(key));
     return;
   }
+  // Asked before the change, which may change the answer.
+  const reconnect = current.session.driver.reconnectAfter(key, value);
+  const watch = reconnect ? expectReconnect(current, reconnect, `set ${key} = ${value}`) : null;
   try {
     await current.session.set(key, value);
   } catch (error) {
+    if (watch && (watch.waiting || isDisconnect(error))) {
+      logInfo("info", `set ${key} = ${value}: ${message(error)} (expected: the device restarts its USB connection)`);
+      return;
+    }
+    watch?.cancel();
     logInfo("error", `set ${key} = ${value}: ${message(error)}`);
     showNotice(t("notice.setFailed", { error: uiMessage(error) }));
   } finally {
@@ -377,10 +471,16 @@ async function act(key: string, value: number): Promise<void> {
     const text = confirmText(ask, choice ? choiceLabel(key, choice) : actionLabel(spec));
     if (!confirm(`${text.title}\n\n${text.body}`)) return;
   }
+  const watch = spec?.after === "reconnect" && spec.reconnect ? expectReconnect(current, spec.reconnect, `act ${key} = ${value}`) : null;
   try {
     await current.session.act(key, value);
     if (spec?.after === "reread" && active === current) await readSettings(current);
   } catch (error) {
+    if (watch && (watch.waiting || isDisconnect(error))) {
+      logInfo("info", `act ${key} = ${value}: ${message(error)} (expected: the device restarts its USB connection)`);
+      return;
+    }
+    watch?.cancel();
     logInfo("error", `act ${key} = ${value}: ${message(error)}`);
     showNotice(t("notice.actionFailed", { error: uiMessage(error) }));
   } finally {
@@ -472,8 +572,10 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
         { enabled: setting("eq_enabled"), preset: setting("eq_preset") },
       )
     : null;
-  const current: Active = { modelId: model.id, session, hid, controls, actions: new Map(), eq };
+  const current: Active = { modelId: model.id, session, link, hid, controls, actions: new Map(), eq };
   active = current;
+  showReconnecting(false);
+  if (!hid) followPresence(link);
 
   const image = deviceImage(model.id);
   ui.deviceImage.hidden = image === undefined;
@@ -529,9 +631,12 @@ async function readSettings(current: Active): Promise<boolean> {
 }
 
 async function stop(): Promise<void> {
+  reconnecting?.cancel();
+  reconnecting = null;
   const current = active;
   if (!current) return;
   active = null;
+  showReconnecting(false);
   await current.session.close().catch(() => undefined);
   ui.device.hidden = true;
   ui.eqSlot.replaceChildren();
@@ -782,10 +887,14 @@ if (blocker) {
   setTip(ui.connect, hidBlockerText(blocker).tip);
 } else {
   navigator.hid.addEventListener("connect", ({ device }) => {
+    // The device that dropped off after a change is opened by its watch (`expectReconnect`).
+    if (reconnecting?.connected(device)) return;
     const picked = active ? null : pickDevice([device]);
     if (picked) void connectHid(picked.device, picked.modelId);
   });
   navigator.hid.addEventListener("disconnect", ({ device }) => {
+    // A drop expected after a change keeps the page and waits for the device to come back.
+    if (reconnecting?.disconnected(device)) return;
     if (active?.hid === device) {
       void stop();
     }

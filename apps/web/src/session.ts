@@ -228,8 +228,9 @@ export class Session {
     this.closed = true;
     this.stopKeepalive();
     this.stopInput();
-    // A keepalive tick still going is settled (logged in full unless it repeated); then what was left out is summed up.
-    this.endTick();
+    // A keepalive tick still going is settled (logged in full unless it repeated; one the close cuts short is not
+    // said to have got no reply); then what was left out is summed up.
+    this.endTick(this.tick !== null && Date.now() - this.tick.start <= this.keepaliveMs);
     this.sumUp(Date.now());
     this.reply?.resolve(false);
     await this.link.close();
@@ -393,10 +394,10 @@ export class Session {
 
   /**
    * Settles the keepalive tick in progress: counted when it repeated the last exchange (also without a reply,
-   * as before); otherwise logged in full (held lines first, "no reply" when none came) and kept as the exchange
-   * the next ticks are compared with.
+   * as before); otherwise logged in full (held lines first, "no reply" when none came and it was not `cutShort`)
+   * and kept as the exchange the next ticks are compared with.
    */
-  private endTick(): void {
+  private endTick(cutShort = false): void {
     const tick = this.tick;
     this.tick = null;
     if (!tick || tick.done) return;
@@ -407,7 +408,7 @@ export class Session {
       return;
     }
     this.reveal(tick);
-    if (tick.replies.length === 0) this.log("info", `no reply to the keepalive within ${this.keepaliveMs} ms`);
+    if (tick.replies.length === 0 && !cutShort) this.log("info", `no reply to the keepalive within ${this.keepaliveMs} ms`);
     this.lastExchange = { tx: tick.tx, replies: tick.replies };
   }
 

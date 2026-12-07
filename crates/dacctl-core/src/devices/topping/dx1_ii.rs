@@ -30,7 +30,11 @@
 //!
 //! Every write waits for what the official app waits for: the device's echo of a single value, the 12 output
 //! frames after an output state write, the 7 cycle range frames, the microphone's 4 state frames. Volume and
-//! mute frames go out without waiting, at most every 100 ms, as the official app sends them.
+//! mute frames go out without waiting, at most every 100 ms, as the official app sends them. A real DX1 II
+//! answered each of these (2026-12-08): single values echoed twice, groups sent whole as type 0x21. Waking it
+//! from standby is sent only: it answers nothing and drops off USB, and the platform reconnects
+//! ([`Driver::reconnect_after`]). Next writes wait until the device has answered the last Next read, as it
+//! is busy sending its state for about 9 s after a connect (`Round::settled`).
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -38,8 +42,8 @@ use std::collections::BTreeMap;
 use crate::driver::{Driver, Error, Keepalive, Update};
 use crate::eq::{DevicePresets, Eq, EqBand, EqSpec, Limits};
 use crate::model::{
-    ActionId, ActionSpec, AfterAction, Choice, Confirm, DeviceModel, Section, SectionItem, SettingId, SettingKind,
-    SettingSpec, Status, Unit,
+    ActionId, ActionSpec, AfterAction, Choice, Confirm, DeviceModel, Reconnect, Section, SectionItem, SettingId,
+    SettingKind, SettingSpec, Status, Unit,
 };
 use crate::transport::Request;
 
@@ -134,6 +138,14 @@ const MIC_MS: u32 = 1000;
 const MIC_PROBES: u32 = 3;
 /// Heartbeats without a microphone state after which its values count as stale (the official app: 2.5 s).
 const MIC_STALE_BEATS: u32 = 3;
+/// Why Next writes wait after a connect ([`Round::settled`]).
+const SETTLING: &str = "the DX1 II is still sending its state after connecting; wait a few seconds";
+/// Heartbeats after the Next reads went out before writes are taken even though their last answer has not come
+/// ([`Round::settled`]). A real DX1 II answers them about 4–5 s after its flag (2026-12-07).
+const SETTLE_BACKSTOP_TICKS: u32 = 12;
+/// Waking a real DX1 II from standby makes it drop off USB about 40 ms later and come back a few seconds later
+/// (2026-12-08). The platform waits this long for the drop, then this long for it to come back.
+const WAKE_RECONNECT: Reconnect = Reconnect { watch_ms: 3_000, timeout_ms: 30_000 };
 
 /// The official app's basic reads after the connect sequence (`requestBasicInfo` for a DX1-style device), in
 /// order.
@@ -640,8 +652,13 @@ struct Round {
     upload_seen: bool,
     /// The PEQ config fallback was decided.
     configs_checked: bool,
-    /// The Next session reads were queued.
+    /// The Next session reads were queued, and the tick count then.
     next_reads: bool,
+    next_reads_tick: u32,
+    /// The device has answered the last Next read (`0x1206`), so it is done sending what this connect asked for:
+    /// its dump, the PEQ configs again, and the answers, about 9 s on a real DX1 II (2026-12-07). Until then a
+    /// write's echo would come only after all that, later than the official 1.8 s, so Next writes wait for this.
+    settled: bool,
 }
 
 /// The official app's PEQ save timing for this model: 60 ms after selecting the slot, nothing after the
@@ -1305,6 +1322,9 @@ impl Dx1IiDriver {
         if self.set.is_none() && ticks >= FLAG_BACKSTOP_TICKS {
             self.take_set(CommandSet::Legacy, updates);
         }
+        if self.round.next_reads && ticks >= self.round.next_reads_tick + SETTLE_BACKSTOP_TICKS {
+            self.round.settled = true;
+        }
     }
 
     /// The device echoed a heartbeat: about a second went by. Ages the volume guard and the microphone state.
@@ -1325,6 +1345,7 @@ impl Dx1IiDriver {
         self.take_set(set, updates);
         if set == CommandSet::Next && !self.round.next_reads {
             self.round.next_reads = true;
+            self.round.next_reads_tick = self.sequence.ticks();
             self.sequence.extend(NEXT_READS.map(read));
         }
     }
@@ -1355,6 +1376,9 @@ impl Dx1IiDriver {
     /// Why a setting cannot change now, the official app's locks (module 77949 `M`, the Next home screen).
     fn lock_reason(&self, id: SettingId) -> Option<&'static str> {
         let Some(set) = self.set else { return Some("the DX1 II has not said yet which commands it speaks") };
+        if set == CommandSet::Next && !self.round.settled {
+            return Some(SETTLING);
+        }
         match self.lock() {
             Some(STATE_STANDBY) if id != SettingId::Power => {
                 return Some("the DX1 II is in standby; power it on first");
@@ -1797,9 +1821,13 @@ impl Dx1IiDriver {
                 vec![answered(cmd, value as u32)]
             }
             SettingId::Power => {
+                let waking = value == 1 && self.state == Some(STATE_STANDBY);
                 let state = if value == 1 { STATE_WORKING } else { STATE_STANDBY };
                 self.state = Some(state);
-                vec![answered(CMD_STATE, state)]
+                // A real DX1 II drops off USB at once on waking and sends no answer (2026-12-08): send it only,
+                // and let the platform reconnect (`reconnect_after`). Standby is echoed (twice) as the official
+                // controller waits for.
+                vec![if waking { write(CMD_STATE, state, 0) } else { answered(CMD_STATE, state) }]
             }
             SettingId::Mute => {
                 let output = self.output.ok_or(Error::NotReady(id))?;
@@ -1899,7 +1927,13 @@ impl Driver for Dx1IiDriver {
                 }
             }
             cmd::MCU_EQ_ENABLE_STATE if single => self.eq_state(frame.data),
-            cmd::MCU_EQ_CURRENT_CONFIG if single => self.select(frame.data, &mut updates),
+            cmd::MCU_EQ_CURRENT_CONFIG if single => {
+                // The answer to the last Next read (a read answer, unlike the dump's): the connect traffic is over.
+                if self.round.next_reads && frame.protocol_type < hid::WRITE_NACK {
+                    self.round.settled = true;
+                }
+                self.select(frame.data, &mut updates)
+            }
             cmd::SWITCH_MCU_CONFIG if single => {
                 if frame.data == u32::MAX {
                     self.eq_enabled = Some(false);
@@ -2142,6 +2176,11 @@ impl Driver for Dx1IiDriver {
         DX1_II_SECTIONS
     }
 
+    /// Waking from standby makes a real DX1 II drop off USB and come back (2026-12-08).
+    fn reconnect_after(&self, id: SettingId, value: i32) -> Option<Reconnect> {
+        (id == SettingId::Power && value == 1 && self.state == Some(STATE_STANDBY)).then_some(WAKE_RECONNECT)
+    }
+
     /// The official warnings before fixed 0 dB goes on or off.
     fn confirmation(&self, id: SettingId, value: i32) -> Option<&'static Confirm> {
         match (id, value) {
@@ -2180,6 +2219,7 @@ impl Driver for Dx1IiDriver {
             Some(CommandSet::Legacy) => {
                 return Some("this DX1 II firmware uses the older command set, which has no scenes in dacctl");
             }
+            Some(CommandSet::Next) if !self.round.settled => return Some(SETTLING),
             Some(CommandSet::Next) => {}
         }
         match self.lock() {
@@ -2265,12 +2305,14 @@ mod tests {
         words.chunks(78).map(|c| c[..STORED_WORDS].to_vec()).collect()
     }
 
-    /// A simulated DX1 II that behaves as the user's did (2026-12-07). `0x1101` makes it send its whole state
-    /// (the connect dump, in the logged order); it answers reads only after what it is sending, in order, with
-    /// the protocol types the real one used; a `0x1106` read makes it send the PEQ configs again; and it sends
-    /// an all-zero report whenever it has nothing else. Its values are the real device's, cross-checked with
-    /// the official app's screen; tests change them. That it echoes setting writes is assumed (the official
-    /// Next controller waits for an echo).
+    /// A simulated DX1 II that behaves as the user's did (2026-12-07 and 2026-12-08). `0x1101` makes it send
+    /// its whole state (the connect dump, in the logged order); it answers reads only after what it is sending,
+    /// in order, with the protocol types the real one used; a `0x1106` read makes it send the PEQ configs again;
+    /// and it sends an all-zero report whenever it has nothing else. Writes it answers as the real one did
+    /// (2026-12-08, `docs/protocols/topping/dx1-ii.md`): a single value with its echo twice, a group with the
+    /// whole group again as type 0x21, standby with the outputs, a scene recall with what it changed; waking
+    /// from standby makes it drop off USB ([`Sim::gone`]). Its values are the real device's, cross-checked with
+    /// the official app's screen; tests change them.
     struct Sim {
         /// `0x8107`; `None` sends none, neither in the dump nor as an answer.
         flag: Option<u32>,
@@ -2299,10 +2341,30 @@ mod tests {
         sampling_after_heartbeat: bool,
         /// The microphone state's 4 words; `None` sends none.
         mic: Option<[u32; 4]>,
-        /// Scenes stored with 0x7700: the output state and the input.
-        scenes: [Option<([u32; 12], u32)>; 3],
-        /// Whether it echoes setting writes (assumed; the official Next controller waits for the echo).
+        /// Scenes stored with 0x7700: the output state and [`SCENE_VALUES`].
+        scenes: [Option<([u32; 12], [u32; 6])>; 3],
+        /// Whether it echoes setting writes (the real one echoes each twice, 2026-12-08).
         echoes: bool,
+        /// It dropped off USB on waking from standby, as the real one did (2026-12-08): it takes and sends
+        /// nothing more. The platform reconnects to it (a new session).
+        gone: bool,
+        /// Idle polls until it reports a microphone change saved ([`MIC_SAVE_POLLS`]).
+        mic_saved_in: Option<u32>,
+        /// Frames it sends at its next idle polls.
+        later: std::collections::VecDeque<Vec<u8>>,
+    }
+
+    /// About 2 s of polls: the real one reported a microphone change saved (state bits 16–17 back to 1, the
+    /// sequence counted up again) 2.06 s after the write (2026-12-08 p2).
+    const MIC_SAVE_POLLS: u32 = 125;
+
+    /// What a scene recall sent besides the outputs and the preview (the real one, 2026-12-08 p5): input, OPT
+    /// mode, PCM filter, gain, then analog and OPT balance. That a scene keeps exactly these is assumed.
+    const SCENE_VALUES: [u16; 6] = [CMD_INPUT, CMD_OPT_MODE, CMD_FILTER, CMD_GAIN, CMD_ANALOG_BALANCE, CMD_OPT_BALANCE];
+
+    /// A single value's echo as the real one sends it: twice, about 16 ms apart (2026-12-08).
+    fn twice(echo: Vec<u8>) -> Vec<Vec<u8>> {
+        vec![echo.clone(), echo]
     }
 
     impl Sim {
@@ -2349,6 +2411,9 @@ mod tests {
                 mic: Some(MIC_WORDS),
                 scenes: [None; 3],
                 echoes: true,
+                gone: false,
+                mic_saved_in: None,
+                later: Default::default(),
             }
         }
 
@@ -2434,6 +2499,7 @@ mod tests {
 
         fn write(&mut self, f: Frame) -> Vec<Vec<u8>> {
             let echo = real_frame(hid::WRITE_NACK, f.total, f.cur, f.cmd, f.data);
+            let own_value = |s: &Sim, c: u16| own(c, s.value(c).unwrap_or(0));
             let slot = self.current as usize;
             match f.cmd {
                 cmd::CONNECT_STATE => {
@@ -2465,30 +2531,54 @@ mod tests {
                     vec![echo]
                 }
                 CMD_OUTPUT_STATE => self.write_output(f),
+                // The whole group again, as type 0x21 (2026-12-08 p2).
                 CMD_CYCLE_RANGE if f.total == 7 && (2..=7).contains(&f.cur) => {
                     self.cycle[usize::from(f.cur) - 1] = f.data;
-                    group(hid::WRITE_NACK, f.cmd, &self.cycle, 1)
+                    group(hid::WRITE_ACK, f.cmd, &self.cycle, 1)
                 }
-                CMD_STATE if matches!(f.data, 1 | 2) => {
+                // Standby: the echo twice, the outputs (type 0x20), the state once more (2026-12-08 p4).
+                CMD_STATE if f.data == STATE_STANDBY => {
                     self.state = f.data;
-                    vec![echo]
-                }
-                // Scenes (assumed): saving keeps the outputs and the input, recalling restores them and sends
-                // the input.
-                CMD_SCENE_SAVE if (1..=3).contains(&f.data) => {
-                    self.scenes[f.data as usize - 1] = Some((self.output, self.value(CMD_INPUT).unwrap_or(0)));
-                    vec![echo]
-                }
-                CMD_SCENE_RECALL if (1..=3).contains(&f.data) => {
-                    let mut out = vec![echo];
-                    if let Some((output, input)) = self.scenes[f.data as usize - 1] {
-                        self.output = output;
-                        self.values.iter_mut().filter(|(c, _)| *c == CMD_INPUT).for_each(|v| v.1 = input);
-                        out.push(own(CMD_INPUT, input));
-                    }
+                    let mut out = twice(echo.clone());
+                    out.extend(group(hid::WRITE_NACK, CMD_OUTPUT_STATE, &self.output, 1));
+                    out.push(echo);
                     out
                 }
-                // The microphone (assumed): applies the value and sends its state again.
+                // Waking from standby: no answer, it drops off USB about 37 ms later and comes back working a
+                // few seconds later (2026-12-08 p4).
+                CMD_STATE if f.data == STATE_WORKING && self.state == STATE_STANDBY => {
+                    self.state = STATE_WORKING;
+                    self.gone = true;
+                    Vec::new()
+                }
+                CMD_STATE if f.data == STATE_WORKING => twice(echo),
+                // Saving: the echo twice (2026-12-08 p5).
+                CMD_SCENE_SAVE if (1..=3).contains(&f.data) => {
+                    let values = SCENE_VALUES.map(|c| self.value(c).unwrap_or(0));
+                    self.scenes[f.data as usize - 1] = Some((self.output, values));
+                    twice(echo)
+                }
+                // Recalling: the echo, the preview, the echo again, what the scene set, in this order (2026-12-08
+                // p5, C3). An empty slot (not seen) is taken as recalling what is set now.
+                CMD_SCENE_RECALL if (1..=3).contains(&f.data) => {
+                    if let Some((output, values)) = self.scenes[f.data as usize - 1] {
+                        self.output = output;
+                        for (c, v) in SCENE_VALUES.into_iter().zip(values) {
+                            self.values.iter_mut().filter(|(k, _)| *k == c).for_each(|e| e.1 = v);
+                        }
+                    }
+                    let mut out = vec![echo.clone()];
+                    out.extend(group(hid::WRITE_NACK, CMD_PREVIEW, &self.preview, 0));
+                    out.push(echo);
+                    out.extend(SCENE_VALUES[..4].iter().map(|&c| own_value(self, c)));
+                    out.extend(group(hid::WRITE_NACK, CMD_OUTPUT_STATE, &self.output, 1));
+                    out.extend(SCENE_VALUES[4..].iter().map(|&c| own_value(self, c)));
+                    out.push(own(cmd::MCU_EQ_ENABLE_STATE, self.eq_bits | 0xC0));
+                    out
+                }
+                // The microphone: the echo once, then its state (type 0x20) with the sequence counted up and the
+                // saved state (bits 16–17) 0; about 2 s later the state again, saved (1), the sequence counted up
+                // once more (2026-12-08 p2).
                 CMD_MIC_VOLUME | CMD_MIC_MUTE => {
                     let Some(words) = &mut self.mic else { return Vec::new() };
                     if f.cmd == CMD_MIC_VOLUME {
@@ -2496,8 +2586,13 @@ mod tests {
                     } else {
                         words[1] = words[1] & !0x100 | (f.data & 1) << 8;
                     }
+                    words[1] &= !0x3_0000;
                     words[2] += 1;
-                    self.mic_frames()
+                    let words = *words;
+                    self.mic_saved_in = Some(MIC_SAVE_POLLS);
+                    let mut out = vec![echo];
+                    out.extend(group(hid::WRITE_NACK, CMD_MIC_STATE, &words, 1));
+                    out
                 }
                 // L preamp, L on, R preamp, R on.
                 c @ 0x9C01..=0x9C04 => {
@@ -2521,17 +2616,18 @@ mod tests {
                 c => match self.values.iter_mut().find(|(v, _)| *v == c) {
                     Some(value) => {
                         value.1 = f.data;
-                        if self.echoes { vec![echo] } else { Vec::new() }
+                        if self.echoes { twice(echo) } else { Vec::new() }
                     }
                     None => Vec::new(),
                 },
             }
         }
 
-        /// An output state frame (assumed device behaviour, not seen on the real one): it applies and the 12
-        /// frames come again (the official app waits for them after the state word and the mute bits). At fixed
-        /// 0 dB the device keeps a snapshot of the outputs, volumes, link and target, and restores it when fixed
-        /// 0 dB goes off; with a link the OPT volume moves by the analog volume's step.
+        /// An output state frame: it applies and the 12 frames come again as type 0x21 (2026-12-08 p3). Fixed
+        /// 0 dB on sets every volume to 0 dB (990) and keeps a snapshot of the outputs, link, target and mute
+        /// (word 8, `0x0F` for the real one's) and of the volumes (words 9–12); off restores the volumes and
+        /// clears the snapshot (2026-12-08 p6). With a link the OPT volume moves by the analog volume's step
+        /// (assumed).
         fn write_output(&mut self, f: Frame) -> Vec<Vec<u8>> {
             if f.total != 12 || !(2..=7).contains(&f.cur) {
                 return Vec::new();
@@ -2542,14 +2638,13 @@ mod tests {
                 if fixed && !was_fixed {
                     o[7] = 1 | (o[1] & 7) << 1 | (o[1] >> 4 & 1) << 4 | (o[1] >> 5 & 1) << 5 | (o[6] & 3) << 6;
                     o.copy_within(2..6, 8);
-                    o[1] = f.data;
+                    o[2..6].fill(990);
                 } else if !fixed && was_fixed && o[7] & 1 == 1 {
                     o.copy_within(8..12, 2);
-                    o[1] = f.data;
-                } else {
-                    o[1] = f.data;
+                    o[7..12].fill(0);
                 }
-                return group(hid::WRITE_NACK, f.cmd, &self.output, 1);
+                o[1] = f.data;
+                return group(hid::WRITE_ACK, f.cmd, &self.output, 1);
             }
             let at = usize::from(f.cur) - 1;
             if (3..=5).contains(&f.cur) && o[1] & 16 != 0 {
@@ -2557,14 +2652,16 @@ mod tests {
                 o[5] = (i64::from(o[5]) + step).clamp(0, 990) as u32;
             }
             o[at] = f.data;
-            group(hid::WRITE_NACK, f.cmd, &self.output, 1)
+            group(hid::WRITE_ACK, f.cmd, &self.output, 1)
         }
     }
 
     impl Device for Sim {
         fn receive(&mut self, report: &[u8]) -> Vec<Vec<u8>> {
             let f = hid::parse(report).expect("a TOPPING frame");
-            if f.protocol_type == hid::WRITE_NACK {
+            if self.gone {
+                Vec::new()
+            } else if f.protocol_type == hid::WRITE_NACK {
                 self.write(f)
             } else if self.answers {
                 self.answer(f)
@@ -2576,7 +2673,23 @@ mod tests {
         /// The real one sent an all-zero report whenever it had nothing else, also with nothing sent in the
         /// session (2026-12-07).
         fn idle(&mut self) -> Option<Vec<u8>> {
-            Some(vec![0; 16])
+            if self.gone {
+                return None;
+            }
+            match self.mic_saved_in {
+                Some(0) => {
+                    self.mic_saved_in = None;
+                    if let Some(words) = &mut self.mic {
+                        words[1] = words[1] & !0x3_0000 | 0x1_0000;
+                        words[2] += 1;
+                        let words = *words;
+                        self.later.extend(group(hid::WRITE_NACK, CMD_MIC_STATE, &words, 1));
+                    }
+                }
+                Some(polls) => self.mic_saved_in = Some(polls - 1),
+                None => {}
+            }
+            Some(self.later.pop_front().unwrap_or_else(|| vec![0; 16]))
         }
     }
 
@@ -2868,6 +2981,9 @@ mod tests {
         let after: Vec<u16> =
             wire.frames()[before..].iter().map(|f| f.cmd).filter(|&c| !KEEPALIVE.contains(&c)).collect();
         assert_eq!(after, NEXT_READS);
+        // Writes wait for the answer to the last of them (or the settle backstop: this device answers none).
+        assert!(matches!(wire.driver.set(SettingId::ScreenBrightness, 1), Err(Error::NotAllowed { .. })));
+        wire.heartbeats(SETTLE_BACKSTOP_TICKS);
         assert!(wire.driver.set(SettingId::ScreenBrightness, 1).is_ok());
     }
 
@@ -3241,8 +3357,339 @@ mod tests {
         assert_eq!(wire.device.cycle[3], 3);
     }
 
-    /// The power button: standby (`0x7100` = 2) and back (1), each waiting for the device state; in standby
-    /// nothing else changes, and a busy device takes nothing.
+    // What the real one sent for writes (사용자의 DX1 II, 2026-12-08, node-hid 하네스 p2–p6): the heartbeats, the
+    // microphone keepalive reads and the all-zero reports are left out.
+
+    /// p2: the knob's double press set to 9; a single value, echoed twice.
+    const P2_KNOB: &str = "
+         10.662  TX  22 33 20 01 01 83 00 00 09 00 00 00 00 66 77 00
+         10.688  RX  22 33 20 01 01 83 00 00 09 00 00 CC 8D 66 77 00
+         10.704  RX  22 33 20 01 01 83 00 00 09 00 00 CC 8D 66 77 00
+";
+
+    /// p2: the scenes the knob cycles set to C1 + C2; the whole group again as type 0x21.
+    const P2_SCENE_OPTIONS: &str = "
+         20.821  TX  22 33 20 07 07 81 0D 00 00 00 03 00 00 66 77 00
+         20.863  RX  22 33 21 07 01 81 0D 00 00 03 01 67 3D 66 77 00
+         20.879  RX  22 33 21 07 02 81 0D 00 00 00 70 B3 CE 66 77 00
+         20.895  RX  22 33 21 07 03 81 0D 00 00 00 07 55 9E 66 77 00
+         20.911  RX  22 33 21 07 04 81 0D 00 00 00 07 95 E8 66 77 00
+         20.927  RX  22 33 21 07 05 81 0D 00 00 00 FF D7 F9 66 77 00
+         20.943  RX  22 33 21 07 06 81 0D 00 00 00 0F 93 CA 66 77 00
+         20.959  RX  22 33 21 07 07 81 0D 00 00 00 03 56 DA 66 77 00
+";
+
+    /// p2: the microphone volume set to 31, and its state read right after (the official write); the echo once,
+    /// the state as type 0x20 with the sequence counted up, then the read's answer as type 0x10.
+    const P2_MIC: &str = "
+         36.308  TX  22 33 20 01 01 81 10 00 00 00 1F 27 DC 66 77 00
+         36.319  TX  22 33 10 01 01 81 12 00 00 00 00 2E B0 66 77 00
+         36.350  RX  22 33 20 01 01 81 10 00 00 00 1F 27 DC 66 77 00
+         36.366  RX  22 33 20 04 01 81 12 00 01 00 7F 30 34 66 77 00
+         36.382  RX  22 33 20 04 02 81 12 00 00 02 1F B8 57 66 77 00
+         36.398  RX  22 33 20 04 03 81 12 00 00 00 03 D1 47 66 77 00
+         36.414  RX  22 33 20 04 04 81 12 00 00 00 1E 18 F1 66 77 00
+         36.430  RX  22 33 10 04 01 81 12 00 01 00 7F 31 60 66 77 00
+         36.446  RX  22 33 10 04 02 81 12 00 00 02 1F B9 03 66 77 00
+         36.462  RX  22 33 10 04 03 81 12 00 00 00 03 D0 13 66 77 00
+         36.478  RX  22 33 10 04 04 81 12 00 00 00 1E 19 A5 66 77 00
+";
+
+    /// p3: mute on; the output group again as type 0x21.
+    const P3_MUTE: &str = "
+         10.665  TX  22 33 20 0C 07 81 0A 00 00 00 01 00 00 66 77 00
+         10.710  RX  22 33 21 0C 01 81 0A 00 00 0F 02 15 8C 66 77 00
+         10.726  RX  22 33 21 0C 02 81 0A 00 00 00 87 46 7B 66 77 00
+         10.742  RX  22 33 21 0C 03 81 0A 00 00 02 9E 2C AB 66 77 00
+         10.758  RX  22 33 21 0C 04 81 0A 00 00 02 9E EC DD 66 77 00
+         10.774  RX  22 33 21 0C 05 81 0A 00 00 02 4E B0 CC 66 77 00
+         10.790  RX  22 33 21 0C 06 81 0A 00 00 03 DE 4C FE 66 77 00
+         10.806  RX  22 33 21 0C 07 81 0A 00 00 00 01 E4 AF 66 77 00
+         10.822  RX  22 33 21 0C 08 81 0A 00 00 00 00 24 91 66 77 00
+         10.838  RX  22 33 21 0C 09 81 0A 00 00 00 00 E4 81 66 77 00
+         10.854  RX  22 33 21 0C 0A 81 0A 00 00 00 00 E4 B2 66 77 00
+         10.870  RX  22 33 21 0C 0B 81 0A 00 00 00 00 24 A2 66 77 00
+         10.886  RX  22 33 21 0C 0C 81 0A 00 00 00 00 E4 D4 66 77 00
+";
+
+    /// p4: standby; the echo twice, the outputs as type 0x20, the state once more.
+    const P4_STANDBY: &str = "
+         17.065  TX  22 33 20 01 01 71 00 00 00 00 02 00 00 66 77 00
+         17.086  RX  22 33 20 01 01 71 00 00 00 00 02 1D C9 66 77 00
+         17.102  RX  22 33 20 01 01 71 00 00 00 00 02 1D C9 66 77 00
+         17.118  RX  22 33 20 0C 01 81 0A 00 00 0F 02 85 81 66 77 00
+         17.134  RX  22 33 20 0C 02 81 0A 00 00 00 87 D6 76 66 77 00
+         17.150  RX  22 33 20 0C 03 81 0A 00 00 02 9E BC A6 66 77 00
+         17.166  RX  22 33 20 0C 04 81 0A 00 00 02 9E 7C D0 66 77 00
+         17.182  RX  22 33 20 0C 05 81 0A 00 00 02 4E 20 C1 66 77 00
+         17.198  RX  22 33 20 0C 06 81 0A 00 00 03 DE DC F3 66 77 00
+         17.214  RX  22 33 20 0C 07 81 0A 00 00 00 00 B4 63 66 77 00
+         17.230  RX  22 33 20 0C 08 81 0A 00 00 00 00 B4 9C 66 77 00
+         17.246  RX  22 33 20 0C 09 81 0A 00 00 00 00 74 8C 66 77 00
+         17.262  RX  22 33 20 0C 0A 81 0A 00 00 00 00 74 BF 66 77 00
+         17.278  RX  22 33 20 0C 0B 81 0A 00 00 00 00 B4 AF 66 77 00
+         17.294  RX  22 33 20 0C 0C 81 0A 00 00 00 00 74 D9 66 77 00
+         17.310  RX  22 33 20 01 01 71 00 00 00 00 02 1D C9 66 77 00
+";
+
+    /// p4: waking; no answer, the device dropped off USB 37 ms later.
+    const P4_WAKE: &str = "
+         20.088  TX  22 33 20 01 01 71 00 00 00 00 01 00 00 66 77 00
+";
+
+    /// p5: saving C3; echoed twice.
+    const P5_SAVE: &str = "
+         10.672  TX  22 33 20 01 01 77 00 00 00 00 03 00 00 66 77 00
+         10.698  RX  22 33 20 01 01 77 00 00 00 00 03 BB 08 66 77 00
+         10.714  RX  22 33 20 01 01 77 00 00 00 00 03 BB 08 66 77 00
+";
+
+    /// p5: recalling C3; the echo, the preview, the echo again, input, OPT mode, filter, gain, the outputs
+    /// (type 0x20), both balances and the PEQ state, then the answer to the output read.
+    const P5_RECALL: &str = "
+         13.706  TX  22 33 20 01 01 78 00 00 00 00 03 00 00 66 77 00
+         13.802  RX  22 33 20 01 01 78 00 00 00 00 03 44 08 66 77 00
+         13.818  RX  22 33 20 03 00 11 1C 00 00 FF 00 57 40 66 77 00
+         13.834  RX  22 33 20 03 01 11 1C 00 00 00 00 67 11 66 77 00
+         13.850  RX  22 33 20 03 02 11 1C 00 00 00 00 67 22 66 77 00
+         13.866  RX  22 33 20 01 01 78 00 00 00 00 03 44 08 66 77 00
+         13.882  RX  22 33 20 01 01 7B 00 00 00 00 00 76 48 66 77 00
+         13.898  RX  22 33 20 01 01 7C 00 00 00 00 00 C1 49 66 77 00
+         13.914  RX  22 33 20 01 01 73 00 00 00 00 04 FD 48 66 77 00
+         13.930  RX  22 33 20 01 01 75 00 00 00 00 00 58 49 66 77 00
+         13.943  TX  22 33 10 01 01 81 0A 00 00 00 00 00 00 66 77 00
+         13.946  RX  22 33 20 0C 01 81 0A 00 00 0F 02 85 81 66 77 00
+         13.962  RX  22 33 20 0C 02 81 0A 00 00 00 87 D6 76 66 77 00
+         13.978  RX  22 33 20 0C 03 81 0A 00 00 02 9E BC A6 66 77 00
+         13.994  RX  22 33 20 0C 04 81 0A 00 00 02 9E 7C D0 66 77 00
+         14.010  RX  22 33 20 0C 05 81 0A 00 00 02 4E 20 C1 66 77 00
+         14.026  RX  22 33 20 0C 06 81 0A 00 00 03 DE DC F3 66 77 00
+         14.042  RX  22 33 20 0C 07 81 0A 00 00 00 00 B4 63 66 77 00
+         14.058  RX  22 33 20 0C 08 81 0A 00 00 00 00 B4 9C 66 77 00
+         14.074  RX  22 33 20 0C 09 81 0A 00 00 00 00 74 8C 66 77 00
+         14.090  RX  22 33 20 0C 0A 81 0A 00 00 00 00 74 BF 66 77 00
+         14.106  RX  22 33 20 0C 0B 81 0A 00 00 00 00 B4 AF 66 77 00
+         14.122  RX  22 33 20 0C 0C 81 0A 00 00 00 00 74 D9 66 77 00
+         14.138  RX  22 33 20 01 01 81 0B 00 00 00 00 ED F9 66 77 00
+         14.154  RX  22 33 20 01 01 81 0C 00 00 00 00 2D 4C 66 77 00
+         14.170  RX  22 33 20 01 01 12 04 00 00 00 C4 1C B1 66 77 00
+         14.186  RX  22 33 10 0C 01 81 0A 00 00 0F 02 84 D5 66 77 00
+         14.202  RX  22 33 10 0C 02 81 0A 00 00 00 87 D7 22 66 77 00
+         14.218  RX  22 33 10 0C 03 81 0A 00 00 02 9E BD F2 66 77 00
+         14.234  RX  22 33 10 0C 04 81 0A 00 00 02 9E 7D 84 66 77 00
+         14.250  RX  22 33 10 0C 05 81 0A 00 00 02 4E 21 95 66 77 00
+         14.266  RX  22 33 10 0C 06 81 0A 00 00 03 DE DD A7 66 77 00
+         14.282  RX  22 33 10 0C 07 81 0A 00 00 00 00 B5 37 66 77 00
+         14.298  RX  22 33 10 0C 08 81 0A 00 00 00 00 B5 C8 66 77 00
+         14.314  RX  22 33 10 0C 09 81 0A 00 00 00 00 75 D8 66 77 00
+         14.330  RX  22 33 10 0C 0A 81 0A 00 00 00 00 75 EB 66 77 00
+         14.346  RX  22 33 10 0C 0B 81 0A 00 00 00 00 B5 FB 66 77 00
+         14.362  RX  22 33 10 0C 0C 81 0A 00 00 00 00 75 8D 66 77 00
+";
+
+    /// p6: fixed 0 dB on; every volume at 990 and the snapshot in words 8–12 (`0x0F`, 670, 670, 590, 990).
+    const P6_FIXED_ON: &str = "
+         10.672  TX  22 33 20 0C 02 81 0A 00 00 00 8D 00 00 66 77 00
+         10.715  RX  22 33 21 0C 01 81 0A 00 00 0F 02 15 8C 66 77 00
+         10.731  RX  22 33 21 0C 02 81 0A 00 00 00 8D 41 FB 66 77 00
+         10.747  RX  22 33 21 0C 03 81 0A 00 00 03 DE 4C AB 66 77 00
+         10.763  RX  22 33 21 0C 04 81 0A 00 00 03 DE 8C DD 66 77 00
+         10.779  RX  22 33 21 0C 05 81 0A 00 00 03 DE 4C CD 66 77 00
+         10.795  RX  22 33 21 0C 06 81 0A 00 00 03 DE 4C FE 66 77 00
+         10.811  RX  22 33 21 0C 07 81 0A 00 00 00 00 24 6E 66 77 00
+         10.827  RX  22 33 21 0C 08 81 0A 00 00 00 0F 20 D1 66 77 00
+         10.843  RX  22 33 21 0C 09 81 0A 00 00 02 9E 2C 01 66 77 00
+         10.859  RX  22 33 21 0C 0A 81 0A 00 00 02 9E 2C 32 66 77 00
+         10.875  RX  22 33 21 0C 0B 81 0A 00 00 02 4E 70 23 66 77 00
+         10.891  RX  22 33 21 0C 0C 81 0A 00 00 03 DE 4C 54 66 77 00
+         11.073  TX  22 33 10 01 01 81 0A 00 00 00 00 00 00 66 77 00
+         11.099  RX  22 33 10 0C 01 81 0A 00 00 0F 02 84 D5 66 77 00
+         11.115  RX  22 33 10 0C 02 81 0A 00 00 00 8D D0 A2 66 77 00
+         11.131  RX  22 33 10 0C 03 81 0A 00 00 03 DE DD F2 66 77 00
+         11.147  RX  22 33 10 0C 04 81 0A 00 00 03 DE 1D 84 66 77 00
+         11.163  RX  22 33 10 0C 05 81 0A 00 00 03 DE DD 94 66 77 00
+         11.179  RX  22 33 10 0C 06 81 0A 00 00 03 DE DD A7 66 77 00
+         11.195  RX  22 33 10 0C 07 81 0A 00 00 00 00 B5 37 66 77 00
+         11.211  RX  22 33 10 0C 08 81 0A 00 00 00 0F B1 88 66 77 00
+         11.227  RX  22 33 10 0C 09 81 0A 00 00 02 9E BD 58 66 77 00
+         11.243  RX  22 33 10 0C 0A 81 0A 00 00 02 9E BD 6B 66 77 00
+         11.259  RX  22 33 10 0C 0B 81 0A 00 00 02 4E E1 7A 66 77 00
+         11.275  RX  22 33 10 0C 0C 81 0A 00 00 03 DE DD 0D 66 77 00
+";
+
+    /// p6: fixed 0 dB off; the volumes back and the snapshot cleared.
+    const P6_FIXED_OFF: &str = "
+         14.085  TX  22 33 20 0C 02 81 0A 00 00 00 87 00 00 66 77 00
+         14.123  RX  22 33 21 0C 01 81 0A 00 00 0F 02 15 8C 66 77 00
+         14.139  RX  22 33 21 0C 02 81 0A 00 00 00 87 46 7B 66 77 00
+         14.155  RX  22 33 21 0C 03 81 0A 00 00 02 9E 2C AB 66 77 00
+         14.171  RX  22 33 21 0C 04 81 0A 00 00 02 9E EC DD 66 77 00
+         14.187  RX  22 33 21 0C 05 81 0A 00 00 02 4E B0 CC 66 77 00
+         14.203  RX  22 33 21 0C 06 81 0A 00 00 03 DE 4C FE 66 77 00
+         14.219  RX  22 33 21 0C 07 81 0A 00 00 00 00 24 6E 66 77 00
+         14.235  RX  22 33 21 0C 08 81 0A 00 00 00 00 24 91 66 77 00
+         14.251  RX  22 33 21 0C 09 81 0A 00 00 00 00 E4 81 66 77 00
+         14.267  RX  22 33 21 0C 0A 81 0A 00 00 00 00 E4 B2 66 77 00
+         14.283  RX  22 33 21 0C 0B 81 0A 00 00 00 00 24 A2 66 77 00
+         14.299  RX  22 33 21 0C 0C 81 0A 00 00 00 00 E4 D4 66 77 00
+         14.480  TX  22 33 10 01 01 81 0A 00 00 00 00 00 00 66 77 00
+         14.507  RX  22 33 10 0C 01 81 0A 00 00 0F 02 84 D5 66 77 00
+         14.523  RX  22 33 10 0C 02 81 0A 00 00 00 87 D7 22 66 77 00
+         14.539  RX  22 33 10 0C 03 81 0A 00 00 02 9E BD F2 66 77 00
+         14.555  RX  22 33 10 0C 04 81 0A 00 00 02 9E 7D 84 66 77 00
+         14.571  RX  22 33 10 0C 05 81 0A 00 00 02 4E 21 95 66 77 00
+         14.587  RX  22 33 10 0C 06 81 0A 00 00 03 DE DD A7 66 77 00
+         14.603  RX  22 33 10 0C 07 81 0A 00 00 00 00 B5 37 66 77 00
+         14.619  RX  22 33 10 0C 08 81 0A 00 00 00 00 B5 C8 66 77 00
+         14.635  RX  22 33 10 0C 09 81 0A 00 00 00 00 75 D8 66 77 00
+         14.651  RX  22 33 10 0C 0A 81 0A 00 00 00 00 75 EB 66 77 00
+         14.667  RX  22 33 10 0C 0B 81 0A 00 00 00 00 B5 FB 66 77 00
+         14.683  RX  22 33 10 0C 0C 81 0A 00 00 00 00 75 8D 66 77 00
+";
+
+    /// Plays a logged exchange on a connected driver: each `TX` line must be the next of `requests` (or of what
+    /// the driver asks for after them), a request that waits for a reply must get it from an `RX` line before
+    /// the next `TX`, as the web runner takes it, and every `RX` line goes to the driver.
+    fn exchange(d: &mut dyn Driver, requests: Vec<Request>, log: &str) -> Vec<Update> {
+        let mut queue: std::collections::VecDeque<Request> = requests.into();
+        let mut waiting: Option<Request> = None;
+        let mut updates = Vec::new();
+        let unanswered =
+            |w: &Option<Request>| w.as_ref().filter(|r| r.reply.is_some()).map(|r| r.packet.data().to_vec());
+        for (kind, bytes) in log.lines().filter_map(testing::log_line) {
+            if kind == "RX" {
+                if waiting.as_ref().is_some_and(|r| r.is_reply(0, &bytes)) {
+                    waiting = None;
+                }
+                updates.extend(d.handle_input(0, &bytes));
+            } else {
+                assert_eq!(unanswered(&waiting), None, "no reply before the next request");
+                let next = queue.pop_front().expect("a request for every TX line");
+                assert_eq!(testing::hex_string(next.packet.data()), testing::hex_string(&bytes));
+                waiting = Some(next);
+            }
+            for r in d.take_requests().into_iter().rev() {
+                queue.push_front(r);
+            }
+        }
+        assert_eq!(unanswered(&waiting), None, "no reply");
+        assert!(queue.is_empty(), "{} requests not sent", queue.len());
+        updates
+    }
+
+    /// Writes as the real one answered them (사용자의 DX1 II, 2026-12-08, node-hid 하네스): a single value echoed
+    /// twice, a group answered by the whole group as type 0x21, the microphone echoed once with its state after,
+    /// mute; each from the state that run started in, which is the simulated device's.
+    #[test]
+    fn takes_the_answers_the_real_one_sent() {
+        let mut wire = connect(Sim::new());
+        let d = &mut *wire.driver;
+        let requests = d.set(SettingId::KnobDoubleFunction, 9).unwrap();
+        assert!(warnings(&exchange(d, requests, P2_KNOB)).is_empty());
+        assert_eq!(d.value(SettingId::KnobDoubleFunction), Some(9));
+        let requests = d.set(SettingId::SceneOptions, 3).unwrap();
+        exchange(d, requests, P2_SCENE_OPTIONS);
+        assert_eq!(d.value(SettingId::SceneOptions), Some(3));
+        let requests = d.set(SettingId::MicVolume, 31).unwrap();
+        exchange(d, requests, P2_MIC);
+        assert_eq!(d.value(SettingId::MicVolume), Some(31));
+        assert_eq!(d.unavailable(SettingId::MicVolume), None);
+
+        let mut wire = connect(Sim::new());
+        let d = &mut *wire.driver;
+        let volume = d.value(SettingId::Volume);
+        let requests = d.set(SettingId::Mute, 1).unwrap();
+        exchange(d, requests, P3_MUTE);
+        assert_eq!([SettingId::Mute, SettingId::Volume].map(|id| d.value(id)), [Some(1), volume]);
+    }
+
+    /// Standby and waking as the real one answered (2026-12-08 p4): standby is echoed (twice) and the outputs
+    /// come as well; waking is sent only, as the device drops off USB without an answer, and the platform is
+    /// told to reconnect.
+    #[test]
+    fn stands_by_and_wakes_as_the_real_one_did() {
+        let mut wire = connect(Sim::new());
+        let d = &mut *wire.driver;
+        let requests = d.set(SettingId::Power, 0).unwrap();
+        exchange(d, requests, P4_STANDBY);
+        assert_eq!(d.value(SettingId::Power), Some(0));
+        assert_eq!(d.unavailable(SettingId::Volume), Some("the DX1 II is in standby; power it on first"));
+        assert_eq!(d.reconnect_after(SettingId::Power, 1), Some(WAKE_RECONNECT));
+        let requests = d.set(SettingId::Power, 1).unwrap();
+        exchange(d, requests, P4_WAKE);
+    }
+
+    /// Scenes as the real one answered (2026-12-08 p5): saving C3 is echoed twice; recalling it sends the
+    /// preview, the settings it set and the outputs, and the output read is answered after them.
+    #[test]
+    fn saves_and_recalls_scenes_as_the_real_one_did() {
+        // The gain was low that day (p5's dump); the simulated device's is the 2026-12-07 one.
+        let mut sim = Sim::new();
+        sim.values.iter_mut().filter(|(c, _)| *c == CMD_GAIN).for_each(|v| v.1 = 0);
+        let mut wire = connect(sim);
+        let d = &mut *wire.driver;
+        let before: Vec<_> = DX1_II_SETTINGS.iter().map(|s| d.value(s.id)).collect();
+        let requests = d.act(ActionId::SceneSave, 2).unwrap();
+        exchange(d, requests, P5_SAVE);
+        let requests = d.act(ActionId::SceneRecall, 2).unwrap();
+        assert!(warnings(&exchange(d, requests, P5_RECALL)).is_empty());
+        // C3 held what was set, so nothing changed.
+        assert_eq!(DX1_II_SETTINGS.iter().map(|s| d.value(s.id)).collect::<Vec<_>>(), before);
+    }
+
+    /// Fixed 0 dB as the real one answered (2026-12-08 p6): on, every volume reads 990 and the device keeps
+    /// the outputs and volumes before (words 8–12); off, it restores them and clears that.
+    #[test]
+    fn fixes_the_line_outputs_as_the_real_one_did() {
+        let mut wire = connect(Sim::new());
+        let d = &mut *wire.driver;
+        let volume = d.value(SettingId::Volume);
+        let requests = d.set(SettingId::LineOutMode, 1).unwrap();
+        exchange(d, requests, P6_FIXED_ON);
+        assert_eq!(d.value(SettingId::LineOutMode), Some(1));
+        assert!(d.unavailable(SettingId::Volume).is_some_and(|r| r.contains("fixed at 0 dB")));
+        let requests = d.set(SettingId::LineOutMode, 0).unwrap();
+        exchange(d, requests, P6_FIXED_OFF);
+        assert_eq!([SettingId::LineOutMode, SettingId::Volume].map(|id| d.value(id)), [Some(0), volume]);
+        assert_eq!(d.unavailable(SettingId::Volume), None);
+        // The simulated device does the same.
+        let mut wire = connect(Sim::new());
+        let requests = wire.driver.set(SettingId::LineOutMode, 1).unwrap();
+        apply(&mut wire, requests);
+        assert_eq!(wire.device.output, [0x0F02, 0x8D, 990, 990, 990, 990, 0, 0x0F, 670, 670, 590, 990]);
+        let requests = wire.driver.set(SettingId::LineOutMode, 0).unwrap();
+        apply(&mut wire, requests);
+        assert_eq!(wire.device.output, Sim::new().output);
+    }
+
+    /// The first ~9 s after a connect the device sends its dump, the configs again and the answers to the Next
+    /// reads, the last of which (`0x1206`) answers at 9.07 s on the real one (2026-12-08 p1). A write's echo
+    /// would come only after all that, so Next writes wait for that answer (or the backstop).
+    #[test]
+    fn holds_writes_until_the_connect_traffic_is_done() {
+        let mut d = DX1_II.open();
+        d.handle_input(0, &one(CMD_WEB_FEATURE_FLAG, NEXT_HOME));
+        let reason = Some("the DX1 II is still sending its state after connecting; wait a few seconds");
+        assert_eq!(d.unavailable(SettingId::DigitalFilter), reason);
+        assert!(matches!(d.set(SettingId::DigitalFilter, 1), Err(Error::NotAllowed { .. })));
+        assert!(matches!(d.act(ActionId::SceneRecall, 0), Err(Error::ActionNotAllowed { .. })));
+        // The dump's own `0x1206` (type 0x20) is not the answer (p1 4.655); the read answer is (p1 9.071).
+        d.handle_input(0, &hex("22 33 20 01 01 12 06 00 00 00 02 8E 48 66 77 00"));
+        assert_eq!(d.unavailable(SettingId::DigitalFilter), reason);
+        d.handle_input(0, &hex("22 33 10 01 01 12 06 00 00 00 02 8F 1C 66 77 00"));
+        assert_eq!(d.unavailable(SettingId::DigitalFilter), None);
+        // Through a connect the simulated device answers it after its dump and the configs.
+        let mut wire = Wire::new(DX1_II.open(), Sim::new());
+        assert_eq!(wire.init(), 0);
+        wire.heartbeats(4);
+        assert_eq!(wire.driver.unavailable(SettingId::DigitalFilter), reason);
+        wire.heartbeats(8);
+        wire.wait(100);
+        assert_eq!(wire.driver.unavailable(SettingId::DigitalFilter), None);
+    }
+
+    /// The power button: standby (`0x7100` = 2) waits for its echo; waking (1) is sent only and the platform
+    /// reconnects; in standby nothing else changes, and a busy device takes nothing.
     #[test]
     fn powers_off_to_standby_and_on_again() {
         let mut wire = connect(Sim::new());
@@ -3250,7 +3697,8 @@ mod tests {
         let request = only(&mut wire.driver, SettingId::Power, 0);
         assert_eq!(request.packet.data(), hex("22 33 20 01 01 71 00 00 00 00 02 00 00 66 77 00"));
         assert!(request.is_reply(0, &real_frame(hid::WRITE_NACK, 1, 1, CMD_STATE, 1)));
-        assert_eq!(wire.run(vec![request]), 0);
+        apply(&mut wire, vec![request]);
+        assert_eq!(wire.unanswered, 0);
         let d = &mut wire.driver;
         assert_eq!(d.value(SettingId::Power), Some(0));
         for id in [SettingId::DigitalFilter, SettingId::Volume, SettingId::Output, SettingId::MicVolume] {
@@ -3259,10 +3707,19 @@ mod tests {
         assert!(matches!(d.set(SettingId::DigitalFilter, 1), Err(Error::NotAllowed { .. })));
         assert!(matches!(d.act(ActionId::SceneRecall, 0), Err(Error::ActionNotAllowed { .. })));
         assert_eq!(d.unavailable(SettingId::Power), None);
+        assert_eq!(d.reconnect_after(SettingId::Power, 0), None);
+        // Waking: the real one drops off USB at once and answers nothing (2026-12-08 p4), so the request is sent
+        // only, and the platform is told to wait for it to come back.
+        assert_eq!(d.reconnect_after(SettingId::Power, 1), Some(WAKE_RECONNECT));
         let request = only(d, SettingId::Power, 1);
         assert_eq!(request.packet.data(), hex("22 33 20 01 01 71 00 00 00 00 01 00 00 66 77 00"));
+        assert_eq!(request.reply, None);
         assert_eq!(wire.run(vec![request]), 0);
-        assert!(wire.driver.set(SettingId::DigitalFilter, 1).is_ok());
+        assert!(wire.device.gone);
+        // Already working: no reconnect, and the echo is waited for.
+        assert_eq!(wire.driver.reconnect_after(SettingId::Power, 1), None);
+        let mut wire = connect(Sim::new());
+        assert_eq!(wire.driver.reconnect_after(SettingId::Power, 1), None);
         // The device menu (3): everything locked, the power button too.
         wire.driver.handle_input(0, &one(CMD_STATE, 3));
         assert_eq!(wire.driver.unavailable(SettingId::Power), Some("Device is busy, controls are temporarily locked"));
@@ -3376,6 +3833,7 @@ mod tests {
         // Blocked by the OPT input (capability bit 6 and state bit 12): shown, not writable.
         let mut d = DX1_II.open();
         d.handle_input(0, &one(CMD_WEB_FEATURE_FLAG, NEXT_HOME));
+        d.handle_input(0, &one(cmd::MCU_EQ_CURRENT_CONFIG, 0));
         for frame in group(hid::READ_NACK, CMD_MIC_STATE, &[0x0001_007F, 0x0001_121E, 3, 30], 1) {
             d.handle_input(0, &frame);
         }

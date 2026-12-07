@@ -2934,3 +2934,9 @@ a {
 .eq.q-mode .toggle.mode button.on {
   background: var(--q);
 }
+
+/* A device that dropped off USB as expected after a change: its page waits, locked, until it is back. */
+#device.reconnecting :is(#settings, #eq-slot) {
+  opacity: 0.5;
+  pointer-events: none;
+}
