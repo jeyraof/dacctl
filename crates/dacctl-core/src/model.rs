@@ -140,10 +140,10 @@ pub enum SettingId {
     /// The USB audio class the device enumerates as (UAC 2.0 or 1.0). Changing it makes the device drop off USB
     /// and come back. Choices are per model.
     UacMode,
-    /// When the device's Bluetooth receiver is on, such as always, only on the Bluetooth input, or never. Choices
-    /// are per model.
+    /// When the device's Bluetooth receiver is on, such as always, only on the Bluetooth input, or never (or just
+    /// off and on). Choices are per model.
     BluetoothMode,
-    /// `1` allows the aptX Adaptive codec on the device's Bluetooth receiver.
+    /// `1` allows the aptX codec on the device's Bluetooth receiver (the E50 II's: aptX Adaptive).
     BluetoothAptx,
     /// Read only: whether a Bluetooth source is connected. Codes are per model ([`SettingKind::Status`]).
     BluetoothConnected,
@@ -159,16 +159,50 @@ pub enum SettingId {
     RemoteC1Action,
     /// What the remote's second custom button (C2) does. Choices are per model.
     RemoteC2Action,
-    /// The inputs ([`SettingId::Input`]) the device's buttons cycle through: a [`SettingKind::Mask`].
+    /// The inputs ([`SettingId::Input`]) the device's buttons (and its automatic input switching) cycle through: a
+    /// [`SettingKind::Mask`].
     InputOptions,
     /// The screen brightness levels the device's buttons cycle through.
     BrightnessOptions,
     /// The DSD filters ([`SettingId::DsdFilter`]) the device's buttons cycle through.
     DsdFilterOptions,
+    // DX9 Discrete
+    /// How far one step of the device's volume knob goes, such as 0.5 dB or 1 dB. Choices are per model.
+    VolumeStep,
+    /// Whether the device switches inputs by itself when a signal comes (auto) or only when told (manual).
+    /// Choices are per model.
+    InputSwitchMode,
+    /// Phase of the I²S (IIS) input. Choices are per model (standard, inverted).
+    I2sPhase,
+    /// Channel order of DSD on the I²S (IIS) input. Choices are per model (standard, swapped).
+    I2sDsdChannel,
+    /// Polarity of the I²S (IIS) input's DSD mute signal. Choices are per model.
+    I2sDsdMute,
+    /// `1` lets DSD pass without the device's DSP.
+    DsdBypass,
+    /// The output level a classic VU meter's 0 dB stands for, such as +4 dBu. Choices are per model.
+    VuMeterReference,
+    /// The look of the device's VU meter. Choices are per model.
+    VuMeterStyle,
+    /// The level meter (bar) the device's screen shows. Choices are per model.
+    LevelMeter,
+    /// Orientation or arrangement of the device's screen, such as normal or inverted. Choices are per model.
+    ScreenMode,
+    /// What makes the device's 12 V trigger (power trigger) switch other equipment on and off. Choices are per
+    /// model.
+    PowerTrigger,
+    /// Whether the device keeps a volume per input, per output, or one for all. Choices are per model.
+    VolumeMemory,
+    /// Whether the device keeps an EQ choice per input, per output, or one for all. Choices are per model.
+    EqMemory,
+    /// What the remote control's button A does. Choices are per model.
+    RemoteButtonA,
+    /// What the remote control's button B does. Choices are per model.
+    RemoteButtonB,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 75] = [
+    pub const ALL: [SettingId; 90] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -245,6 +279,22 @@ impl SettingId {
         SettingId::InputOptions,
         SettingId::BrightnessOptions,
         SettingId::DsdFilterOptions,
+        // DX9 Discrete
+        SettingId::VolumeStep,
+        SettingId::InputSwitchMode,
+        SettingId::I2sPhase,
+        SettingId::I2sDsdChannel,
+        SettingId::I2sDsdMute,
+        SettingId::DsdBypass,
+        SettingId::VuMeterReference,
+        SettingId::VuMeterStyle,
+        SettingId::LevelMeter,
+        SettingId::ScreenMode,
+        SettingId::PowerTrigger,
+        SettingId::VolumeMemory,
+        SettingId::EqMemory,
+        SettingId::RemoteButtonA,
+        SettingId::RemoteButtonB,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -326,6 +376,22 @@ impl SettingId {
             SettingId::InputOptions => "input_options",
             SettingId::BrightnessOptions => "brightness_options",
             SettingId::DsdFilterOptions => "dsd_filter_options",
+            // DX9 Discrete
+            SettingId::VolumeStep => "volume_step",
+            SettingId::InputSwitchMode => "input_switch_mode",
+            SettingId::I2sPhase => "i2s_phase",
+            SettingId::I2sDsdChannel => "i2s_dsd_channel",
+            SettingId::I2sDsdMute => "i2s_dsd_mute",
+            SettingId::DsdBypass => "dsd_bypass",
+            SettingId::VuMeterReference => "vu_meter_reference",
+            SettingId::VuMeterStyle => "vu_meter_style",
+            SettingId::LevelMeter => "level_meter",
+            SettingId::ScreenMode => "screen_mode",
+            SettingId::PowerTrigger => "power_trigger",
+            SettingId::VolumeMemory => "volume_memory",
+            SettingId::EqMemory => "eq_memory",
+            SettingId::RemoteButtonA => "remote_button_a",
+            SettingId::RemoteButtonB => "remote_button_b",
         }
     }
 
