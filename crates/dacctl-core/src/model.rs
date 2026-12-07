@@ -58,6 +58,8 @@ pub enum SettingId {
     ResidentDisplay,
     /// Idle time before the device goes to standby by itself. Choice values are per model (minutes, `0` never).
     AutoStandby,
+    /// `1` lets the device's infrared remote control it.
+    RemoteControl,
     /// Language of the device's own screen. Choice values are per model.
     DeviceLanguage,
     /// Accent colour of the device's screen. Choices are per model.
@@ -75,7 +77,7 @@ pub enum SettingId {
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 34] = [
+    pub const ALL: [SettingId; 35] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -103,6 +105,7 @@ impl SettingId {
         SettingId::Crossfeed,
         SettingId::ResidentDisplay,
         SettingId::AutoStandby,
+        SettingId::RemoteControl,
         SettingId::DeviceLanguage,
         SettingId::ThemeColor,
         SettingId::ThemeMode,
@@ -142,6 +145,7 @@ impl SettingId {
             SettingId::Crossfeed => "crossfeed",
             SettingId::ResidentDisplay => "resident_display",
             SettingId::AutoStandby => "auto_standby",
+            SettingId::RemoteControl => "remote_control",
             SettingId::DeviceLanguage => "device_language",
             SettingId::ThemeColor => "theme_color",
             SettingId::ThemeMode => "theme_mode",

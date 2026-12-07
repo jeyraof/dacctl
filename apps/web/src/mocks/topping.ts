@@ -7,6 +7,7 @@ export const SIMULATORS: Simulators = {
   "topping.e50-ii": { create: () => new MockE50IiLink() },
   "topping.d900": { create: () => new MockD900Link() },
   "topping.dx9-discrete": { create: () => new MockDx9DiscreteLink() },
+  "topping.dx1-ii": { create: () => new MockDx1IiLink() },
 };
 
 // TOPPING HID frames (docs/protocols/topping/hid.md), shared by the simulators of every TOPPING model.
@@ -145,11 +146,14 @@ function config(name: string, preamp: number, shaped: Partial<Record<number, Raw
   return { name, preampL: preamp, preampR: preamp, enabledL: true, enabledR: true, bandsL: bands, bandsR: bands.map((b) => ({ ...b })) };
 }
 
-/** The 78 words of a config (official layout: name and band count, flags and preamps, 11 + 11 bands, 4 zeros). */
-function configWords(c: Config): number[] {
+/**
+ * The 78 words of a config (official layout: name and band count, flags and preamps, 11 + 11 bands, 4 zeros).
+ * `bandCount` is the band count the header stores.
+ */
+function configWords(c: Config, bandCount = 11): number[] {
   const head = new Uint8Array(16);
   head.set(new TextEncoder().encode(c.name).slice(0, 15));
-  head[15] = 11;
+  head[15] = bandCount;
   const view = new DataView(head.buffer);
   const words = [0, 4, 8, 12].map((i) => view.getUint32(i, true));
   words.push(Number(c.enabledL), c.preampL, Number(c.enabledR), c.preampR);
@@ -682,5 +686,180 @@ export class MockDx9DiscreteLink extends MockDx5IiLink {
       return;
     }
     super.handle(f);
+  }
+}
+
+// DX1 II (docs/protocols/topping/dx1-ii.md).
+
+const DX1II = {
+  hardwareVersion: 0x1201,
+  deviceId: 0x1203,
+  eqEnableState: 0x1204,
+  heartbeat: 0x111a,
+  state: 0x7100,
+  uacVersions: 0x8105,
+  webFeatureFlag: 0x8107,
+  outputState: 0x810a,
+  cycleRange: 0x810d,
+} as const;
+
+/** Single-value settings the simulated DX1 II stores, echoes and sends after the state read (Next set). */
+const DX1II_SETTINGS = {
+  input: 0x7b00,
+  filter: 0x7300,
+  gain: 0x7500,
+  brightness: 0x7a00,
+  autoScreenOff: 0x7d00,
+  displayMode: 0x8109,
+  autoStandby: 0x7900,
+  remoteDisable: 0x8102,
+  analogBalance: 0x810b,
+} as const;
+
+/**
+ * Simulated TOPPING DX1 II with current firmware (the "Next" command set). It answers the reads in
+ * docs/protocols/topping/dx1-ii.md in the layouts the official app parses, echoes the writes, and applies
+ * what dacctl sends. Its settings and PEQ configs are invented. When a real DX1 II sends its settings is
+ * unconfirmed; this one sends them after the device state read (`0x7100`).
+ */
+export class MockDx1IiLink extends MockToppingLink {
+  /** `0x8107` answer: `0xc0` the Next set, `0x80` the older one, `null` no answer. */
+  flag: number | null = 0xc0;
+  /** Device state: 1 working, 2 standby. */
+  state = 1;
+  /** Invented values. */
+  readonly settings = new Map<number, number>([
+    [DX1II_SETTINGS.input, 0], // USB
+    [DX1II_SETTINGS.filter, 4], // F-5
+    [DX1II_SETTINGS.gain, 0], // low
+    [DX1II_SETTINGS.brightness, 1], // L-2
+    [DX1II_SETTINGS.autoScreenOff, 1], // 10 s
+    [DX1II_SETTINGS.displayMode, 0], // volume
+    [DX1II_SETTINGS.autoStandby, 5], // 1 min
+    [DX1II_SETTINGS.remoteDisable, 0], // remote on
+    [DX1II_SETTINGS.analogBalance, 0], // centre
+  ]);
+  /** Output state, 12 words: protocol 2; LO + HP + OPT with PEQ on both; volumes −30 dB and 0 dB (OPT); no mute. */
+  readonly output = [2, 7 | (2 << 6), 690, 690, 690, 990, 0, 0, 0, 0, 0, 0];
+  /** PEQ on (bit 2 says bit 1 is valid; bit 0 running). */
+  peqOn = true;
+  current = 0;
+  /** Invented configs in the three slots, 10 bands each. */
+  readonly configs: Config[] = [
+    config("EQ1", PREAMP["-4"], {
+      0: { enabled: true, type: 4, gain: 40, freq: 105, q: 7070 },
+      2: { enabled: true, type: 1, gain: -20, freq: 125, q: 10000 },
+      6: { enabled: true, type: 1, gain: 15, freq: 3000, q: 14000 },
+    }),
+    config("EQ2", PREAMP["-2.5"], { 6: { enabled: true, type: 1, gain: 25, freq: 2500, q: 12000 } }),
+    config("EQ3", PREAMP["0"], {}),
+  ];
+  heartbeats = 0;
+  /** Every write frame received: command, frame number and value. */
+  readonly writes: [number, number, number][] = [];
+
+  protected handle(f: ToppingFrame): void {
+    if (f.type === WRITE_NACK) {
+      this.writes.push([f.cmd, f.cur, f.data]);
+      this.write(f);
+      return;
+    }
+    switch (f.cmd) {
+      case DX1II.eqEnableState:
+        this.one(f.cmd, this.peqOn ? 7 : 4);
+        return;
+      case UPLOAD:
+        this.reply(UPLOAD, this.configs.length, 2, 0);
+        this.reply(UPLOAD, 0, 2, 1);
+        for (const c of this.configs) this.replyWords(UPLOAD, configWords(c, 10).slice(0, 74));
+        return;
+      case DX1II.hardwareVersion:
+        this.one(f.cmd, 0x0100);
+        return;
+      case SOFTWARE_VERSION:
+        this.one(f.cmd, 0x0319);
+        return;
+      case DX1II.state:
+        this.one(f.cmd, this.state);
+        for (const [cmd, value] of this.settings) this.one(cmd, value);
+        return;
+      case DX1II.uacVersions:
+        this.one(f.cmd, 0x23191619);
+        return;
+      case DX1II.webFeatureFlag:
+        if (this.flag !== null) this.one(f.cmd, this.flag);
+        return;
+      case DX1II.outputState:
+        this.oneBased(f.cmd, this.output);
+        return;
+      case DX1II.cycleRange:
+        this.oneBased(f.cmd, [1, 0x70, 7, 7, 0xff, 0xf, 7]);
+        return;
+      case MCU_EQ_CURRENT_CONFIG:
+        this.one(f.cmd, this.current);
+        return;
+      default:
+        this.one(f.cmd, 0);
+    }
+  }
+
+  private write(f: ToppingFrame): void {
+    const current = this.configs[this.current];
+    if (f.cmd === DX1II.heartbeat) {
+      this.heartbeats++;
+      return;
+    }
+    if (f.cmd === SWITCH_MCU_CONFIG || f.cmd === MCU_EQ_CURRENT_CONFIG) {
+      if (f.data === 0xffffffff) this.peqOn = false;
+      else if (f.data < this.configs.length) [this.current, this.peqOn] = [f.data, true];
+      this.one(f.cmd, f.data);
+      return;
+    }
+    if (f.cmd === DX1II.outputState && f.total === 12 && f.cur >= 1 && f.cur <= 12) {
+      this.output[f.cur - 1] = f.data;
+      this.oneBased(f.cmd, this.output);
+      return;
+    }
+    if (this.settings.has(f.cmd)) {
+      this.settings.set(f.cmd, f.data);
+      this.one(f.cmd, f.data);
+      return;
+    }
+    if (f.cmd === 0x9c01) current.preampL = f.data;
+    else if (f.cmd === 0x9c02) current.enabledL = f.data === 1;
+    else if (f.cmd === 0x9c03) current.preampR = f.data;
+    else if (f.cmd === 0x9c04) current.enabledR = f.data === 1;
+    else if (f.cmd >= 0x9101 && f.cmd <= 0x9b0a) {
+      const band = ((f.cmd >> 8) & 0x0f) - 1;
+      const param = f.cmd & 0xff;
+      const b = (param <= 5 ? current.bandsL : current.bandsR)[band];
+      const value = f.data | 0;
+      switch ((param - 1) % 5) {
+        case 0:
+          b.type = value;
+          break;
+        case 1:
+          b.freq = value;
+          break;
+        case 2:
+          b.gain = value;
+          break;
+        case 3:
+          b.q = value;
+          break;
+        default:
+          b.enabled = value === 1;
+      }
+    }
+  }
+
+  /** One frame numbered 1, as the official Next handler requires. */
+  private one(cmd: number, data: number): void {
+    this.reply(cmd, data >>> 0, 1, 1);
+  }
+
+  /** A multi-frame value numbered from 1 (the Next groups). */
+  private oneBased(cmd: number, words: readonly number[]): void {
+    words.forEach((word, i) => this.reply(cmd, word >>> 0, words.length, i + 1));
   }
 }

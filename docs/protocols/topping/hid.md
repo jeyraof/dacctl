@@ -2,7 +2,7 @@
 
 TOPPING의 USB 장비 중 공식 **TOPPING Home WEB** 웹앱(https://home.toppingaudio.com)이 제어하는 모델이 쓰는 USB HID 제어 프로토콜입니다.
 공식 다운로드 페이지(2026-08-06)가 지원 모델로 적은 것은 DX1 II, DX5 II(펌웨어 V2.39 이상), E50 II(V1.56 이상), DX9 Discrete(V0.46 이상), D900(V1.52 이상)이고,
-모두 USB `152A:8750`을 같이 씁니다. 모델별 범위와 지원 기능은 모델 문서([DX5 II](dx5-ii.md))에 있습니다.
+모두 USB `152A:8750`을 같이 씁니다. 모델별 범위와 지원 기능은 모델 문서([DX5 II](dx5-ii.md), [E50 II](e50-ii.md), [D900](d900.md), [DX9 Discrete](dx9-discrete.md), [DX1 II](dx1-ii.md))에 있습니다.
 
 > 이 문서는 프로토콜을 사실관계(바이트 표, 순서, 규칙)로 기술합니다. 제조사 코드나 바이너리는 저장소에 넣지 않습니다.
 
@@ -246,7 +246,11 @@ dacctl은 음수 쪽 표를 그대로 갖고(`peq::PREAMP_TABLE`) −12 ~ 0 dB�
 | `mod.rs` | `VENDOR_ID`, `PRODUCT_ID`, `APP_FILTER`, `MODELS`, `UNSUPPORTED`, `identify_by_name` (product string 규칙) |
 | `hid.rs` | `Frame`(필드, `write`/`read`/`at`, `bytes`/`report`/`packet`), `Layout::{Shifted, Full}`, `crc16`, `parse`, `reply_to`, `send`/`query`(요청 만들기), `Words`/`Start`(여러 프레임 값), `text_from_words`, `nibble_version`, `product_key`/`alnum_key`/`key_matches`, 공통 명령 `cmd::*`, 프로토콜 종류 상수 |
 | `peq.rs` | `PeqConfig`(78개 값 형식, `parse`/`words`, `linked_eq`, `from_eq`, `with_eq`), `RawBand`, `PREAMP_TABLE`과 `preamp_value`/`preamp_db`, `FILTER_CODES`, `EDITABLE_FILTER_TYPES`, `as_peaking`, `runtime_writes`(DX5 II 저장 순서), `ConfigUpload`/`Upload`, `band_cmd` |
-| `dx5_ii.rs` | DX5 II 모델과 드라이버 |
+| `dx5_ii.rs` | DX5 II 모델과 드라이버 ([DX5 II](dx5-ii.md)) |
+| `e50_ii.rs` | E50 II 모델과 드라이버 ([E50 II](e50-ii.md)) |
+| `d900.rs` | D900 모델과 드라이버 ([D900](d900.md)) |
+| `dx9_discrete.rs` | DX9 Discrete 모델과 드라이버 ([DX9 Discrete](dx9-discrete.md)) |
+| `dx1_ii.rs` | DX1 II 모델과 드라이버 ([DX1 II](dx1-ii.md)) |
 | `testing.rs` | 테스트 도우미: `device_frame`, `device_words`, `run`/`run_init`(러너처럼 요청을 보내고 장치 응답 여러 개를 돌려줌), `sent` |
 
 새 모델은 `<model>.rs`에 명령 표, 설정, `DeviceModel`(`name_filters: &[APP_FILTER]`, `hid_ids: &[]`, `product_names`에 공식 규칙의 패턴), 드라이버를 두고 `MODELS`에 한 줄을 더합니다.
