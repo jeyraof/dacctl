@@ -825,6 +825,7 @@ export class MockDx1IiLink extends MockToppingLink {
   private readonly outbox: number[][] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
   private idleMs = 0;
+  private samplingAfterHeartbeat = false;
 
   onInput(listener: InputListener): () => void {
     this.timer ??= setInterval(() => this.poll(), this.pollMs);
@@ -922,13 +923,17 @@ export class MockDx1IiLink extends MockToppingLink {
     const current = this.configs[this.current];
     switch (f.cmd) {
       case CONNECT_STATE:
+        this.samplingAfterHeartbeat = true;
         return [echo, ...(this.dumps ? this.dump() : [])];
       case AGREEMENT_CONFIG:
         return [];
-      case DX1II.heartbeat:
-        // The echo, then the sample rate, as the real one answered a heartbeat.
+      case DX1II.heartbeat: {
+        // The echo; after the first heartbeat of a connect, then the sample rate (as the real one, twice).
         this.heartbeats++;
-        return [echo, this.own(DX1II.sampling, 0)];
+        const sampling = this.samplingAfterHeartbeat ? [this.own(DX1II.sampling, 0)] : [];
+        this.samplingAfterHeartbeat = false;
+        return [echo, ...sampling];
+      }
       case SWITCH_MCU_CONFIG:
       case MCU_EQ_CURRENT_CONFIG:
         if (f.data === 0xffffffff) this.peqOn = false;

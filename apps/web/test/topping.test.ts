@@ -488,9 +488,26 @@ describe("Session with a TOPPING DX1 II", () => {
     const rx = log.filter((e) => e.kind === "rx").map((e) => e.text);
     const zero = Array<string>(16).fill("00").join(" ");
     expect(rx.filter((t) => t === zero).length).toBeGreaterThan(0);
-    expect(rx.some((t) => /^\(\d+ more of the same all-zero report\)$/.test(t))).toBe(true);
+    expect(rx.some((t) => /^\(.*\d+ more all-zero reports?\)$/.test(t))).toBe(true);
     // Never two in a row: the second of a run is counted, not logged.
     expect(rx.some((t, i) => t === zero && rx[i + 1] === zero)).toBe(false);
+  });
+
+  it("keeps the log still while idle: heartbeats with the same echo and the zero filler are summed up every 30 s", async () => {
+    const { link, session, log } = connectDx1Ii();
+    await settle(session.init());
+    const connect = log.length;
+    const heartbeats = link.heartbeats;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(link.heartbeats - heartbeats).toBe(60);
+    const idle = log.slice(connect).map((e) => `${e.kind} ${e.text}`);
+    expect(idle).toEqual([
+      expect.stringMatching(/^rx \(\d+ keepalives with the same reply, \d+ more all-zero reports\)$/),
+      expect.stringMatching(/^rx \(\d+ keepalives with the same reply, \d+ more all-zero reports\)$/),
+    ]);
+    // The first heartbeat exchange after the connect is in the log in full, echo included.
+    expect(log.map((e) => e.text)).toContain("22 33 20 01 01 11 1A 00 00 00 01 7E D9 66 77 00");
+    await session.close();
   });
 
   it("keeps a heartbeat every second once connected, and stops it on close", async () => {

@@ -987,6 +987,8 @@ mod tests {
         preview: [u32; 3],
         sample_rate: u32,
         heartbeats: u32,
+        /// Whether the next heartbeat's echo is followed by the sample rate (the first after `0x1101`).
+        sampling_after_heartbeat: bool,
     }
 
     impl Sim {
@@ -1029,6 +1031,7 @@ mod tests {
                 preview: [0x0000_FF00, 0, 0],
                 sample_rate: 0,
                 heartbeats: 0,
+                sampling_after_heartbeat: false,
             }
         }
 
@@ -1111,6 +1114,7 @@ mod tests {
             let slot = self.current as usize;
             match f.cmd {
                 cmd::CONNECT_STATE => {
+                    self.sampling_after_heartbeat = true;
                     let mut out = vec![echo];
                     if self.dumps {
                         out.extend(self.dump());
@@ -1118,10 +1122,15 @@ mod tests {
                     out
                 }
                 cmd::AGREEMENT_CONFIG => Vec::new(),
-                // The echo, then the sample rate (as logged after a heartbeat).
+                // The echo; after the first heartbeat of a connect, then the sample rate (logged twice,
+                // 2026-12-07; the later heartbeats got the echo alone).
                 cmd::HEARTBEAT => {
                     self.heartbeats += 1;
-                    vec![echo, own(CMD_SAMPLING, self.sample_rate)]
+                    let mut out = vec![echo];
+                    if std::mem::take(&mut self.sampling_after_heartbeat) {
+                        out.push(own(CMD_SAMPLING, self.sample_rate));
+                    }
+                    out
                 }
                 cmd::SWITCH_MCU_CONFIG | cmd::MCU_EQ_CURRENT_CONFIG => {
                     if f.data == u32::MAX {

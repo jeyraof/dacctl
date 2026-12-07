@@ -42,17 +42,41 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /** How often a feature report is read again while it is not yet the reply (`readFeatureReply`). */
 const FEATURE_POLL_MS = 20;
 
-/** How long a run of identical all-zero input reports goes on before the log counts it anyway (`logInput`). */
-const ZERO_RUN_LOG_MS = 10_000;
+/**
+ * How often the log sums up the routine traffic it leaves out (see `Quiet`) while nothing else is logged. A
+ * connected device then adds about two lines a minute, so the 1000-line log keeps hours of history.
+ */
+const QUIET_SUMMARY_MS = 30_000;
 
-/** Identical all-zero input reports in a row: the first is logged, the rest are counted. */
-interface ZeroRun {
-  reportId: number;
-  length: number;
-  /** Reports not in the log yet. */
-  count: number;
-  /** When the log last said something about this run. */
+/**
+ * Routine traffic the log counts instead of writing out: identical all-zero input reports in a row (some devices
+ * send one every 16 ms when they have nothing else to say; the first of a run is logged), and keepalives that
+ * repeat an exchange already logged (`KeepaliveSent`). The counts go into one line when something else is
+ * logged, when the session closes, or every `QUIET_SUMMARY_MS`.
+ */
+interface Quiet {
+  /** The all-zero report of the current run, whose first is in the log. A logged line ends the run. */
+  zeroRun: { reportId: number; length: number } | null;
+  /** All-zero reports left out. */
+  zeros: number;
+  /** Keepalives left out because the first non-zero report after them was the reply logged before. */
+  sameReply: number;
+  /** Keepalives left out because, as before, no non-zero report came within the keepalive interval. */
+  noReply: number;
+  /** When the log last summed up. */
   since: number;
+}
+
+/**
+ * A keepalive sent and not settled yet. It is settled by the first non-zero report after it (its reply), or
+ * as having none once the keepalive interval has passed or the next keepalive goes out. One that repeats a TX
+ * already logged is held back (`hidden`) and counted if it settles as that one did; otherwise it is logged in
+ * full, at the time it was sent.
+ */
+interface KeepaliveSent {
+  text: string;
+  time: number;
+  hidden: boolean;
 }
 
 interface ReplyWait {
@@ -78,8 +102,9 @@ interface WaitingSet {
  *   until it is the reply or `timeoutMs` has passed. Each read goes to `driver.handleInput` and the log.
  * - Once the init queries are done, whatever `driver.keepalive()` returns (a heartbeat some devices need)
  *   is sent every `intervalMs` in the same queue, for as long as it returns something.
- * - The log keeps the first of identical all-zero input reports in a row and counts the rest in one line
- *   (`logInput`). The driver still gets every report.
+ * - The log counts routine traffic instead of writing it out (`Quiet`): identical all-zero input reports in
+ *   a row after the first, and keepalives whose TX and reply repeat the last ones logged. Anything else is
+ *   logged in full. The driver still gets every report.
  */
 export class Session {
   private queue: Promise<unknown> = Promise.resolve();
@@ -89,7 +114,11 @@ export class Session {
   private closed = false;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private keepaliveQueued = false;
-  private zeroRun: ZeroRun | null = null;
+  private keepaliveMs = 0;
+  private quiet: Quiet = { zeroRun: null, zeros: 0, sameReply: 0, noReply: 0, since: Date.now() };
+  /** A keepalive TX line → the reply line that followed it when it was last logged (`null`: none came). */
+  private keepaliveReplies = new Map<string, string | null>();
+  private keepaliveSent: KeepaliveSent | null = null;
 
   constructor(
     private readonly link: HidLink,
@@ -151,7 +180,11 @@ export class Session {
     this.closed = true;
     this.stopKeepalive();
     this.stopInput();
-    this.endZeroRun();
+    // A keepalive still waiting for its reply is logged in full; then what was left out is summed up.
+    const sent = this.keepaliveSent;
+    this.keepaliveSent = null;
+    if (sent?.hidden) this.log("tx", sent.text, sent.time);
+    this.sumUp(Date.now());
     this.reply?.resolve(false);
     await this.link.close();
   }
@@ -163,6 +196,7 @@ export class Session {
     if (!keepalive) return;
     const interval = keepalive.intervalMs;
     keepalive.free();
+    this.keepaliveMs = interval;
     this.keepaliveTimer = setInterval(() => this.sendKeepalive(), interval);
   }
 
@@ -186,9 +220,12 @@ export class Session {
         return;
       }
       const requests = keepalive.requests();
+      this.keepaliveMs = keepalive.intervalMs;
       keepalive.free();
+      // What the driver queues after a keepalive is not one, and is logged like any request.
+      const own = new Set(requests);
       await this.runAll(requests, async (request) => {
-        await this.run(request);
+        await this.run(request, own.has(request));
       });
     }).catch(() => {
       this.keepaliveQueued = false;
@@ -230,14 +267,14 @@ export class Session {
     return out;
   }
 
-  /** Sends one request. Resolves to false when it expected a reply and none arrived. */
-  private async run(request: DeviceRequest): Promise<boolean> {
+  /** Sends one request (a keepalive's own, or another). Resolves to false when it expected a reply and none arrived. */
+  private async run(request: DeviceRequest, keepalive = false): Promise<boolean> {
     const data = this.payload(request);
     const featureId = request.featureReportId;
     for (let attempt = 0; attempt <= request.retries; attempt++) {
       if (this.closed) throw new SessionError("disconnected");
       const reply = request.expectsReply && featureId === undefined ? this.waitForReply(request) : null;
-      this.log("tx", frame(request.reportId, data));
+      this.logSent(frame(request.reportId, data), keepalive);
       try {
         await this.link.sendReport(request.reportId, data);
       } catch (error) {
@@ -302,40 +339,92 @@ export class Session {
   }
 
   /**
-   * Logs an input report. Some devices fill the time between frames with all-zero reports (a TOPPING DX1 II
-   * sends one every 16 ms when it has nothing else to send), which would push everything else out of the log.
-   * Of identical all-zero reports in a row only the first is logged; the rest are counted in one line when
-   * something else is logged, when the session closes, or every `ZERO_RUN_LOG_MS` while the run goes on.
+   * Logs a request sent. A keepalive whose TX line has been logged before is held back until it settles
+   * (`KeepaliveSent`); the one before it, if still unsettled, settles now as having no reply.
    */
-  private logInput(reportId: number, data: Uint8Array, note: string): void {
-    const zero = note === "" && data.length > 0 && data.every((b) => b === 0);
-    const run = this.zeroRun;
-    if (zero && run && run.reportId === reportId && run.length === data.length) {
-      run.count++;
-      if (Date.now() - run.since >= ZERO_RUN_LOG_MS) this.countZeroRun();
+  private logSent(text: string, keepalive: boolean): void {
+    this.settleKeepaliveIfLate();
+    if (!keepalive) {
+      this.log("tx", text);
       return;
     }
-    this.log("rx", frame(reportId, data) + note);
-    if (zero) this.zeroRun = { reportId, length: data.length, count: 0, since: Date.now() };
+    if (this.keepaliveSent) this.settleKeepalive(null);
+    const hidden = this.keepaliveReplies.has(text);
+    this.keepaliveSent = { text, time: Date.now(), hidden };
+    if (!hidden) this.log("tx", text);
   }
 
-  /** Logs how many reports of the current run are not in the log yet. */
-  private countZeroRun(): void {
-    const run = this.zeroRun;
-    if (!run || run.count === 0) return;
-    const text = `(${run.count} more of the same all-zero report)`;
-    this.events.onLog?.({ time: Date.now(), kind: "rx", text });
-    run.count = 0;
-    run.since = Date.now();
+  /**
+   * Logs an input report, unless it is routine traffic (`Quiet`): an all-zero report like the one before
+   * it, or the reply of a held-back keepalive that repeats the reply logged before.
+   */
+  private logInput(reportId: number, data: Uint8Array, note: string): void {
+    this.settleKeepaliveIfLate();
+    const text = frame(reportId, data) + note;
+    if (note === "" && data.length > 0 && data.every((b) => b === 0)) {
+      const run = this.quiet.zeroRun;
+      if (run && run.reportId === reportId && run.length === data.length) {
+        this.quiet.zeros++;
+        this.sumUpIfDue();
+        return;
+      }
+      this.log("rx", text);
+      this.quiet.zeroRun = { reportId, length: data.length };
+      return;
+    }
+    if (this.keepaliveSent && this.settleKeepalive(text)) return;
+    this.log("rx", text);
   }
 
-  private endZeroRun(): void {
-    this.countZeroRun();
-    this.zeroRun = null;
+  /** Settles the pending keepalive as having no reply once the keepalive interval has passed. */
+  private settleKeepaliveIfLate(): void {
+    const sent = this.keepaliveSent;
+    if (sent && Date.now() - sent.time > this.keepaliveMs) this.settleKeepalive(null);
   }
 
-  private log(kind: LogKind, text: string): void {
-    this.endZeroRun();
-    this.events.onLog?.({ time: Date.now(), kind, text });
+  /**
+   * Settles the pending keepalive with `reply` (the first non-zero report after it, or `null` for none in
+   * time). Counts it when it repeats what was logged for the same TX before, and returns true. Otherwise logs
+   * the held-back TX and, for no reply, says so; the caller logs the reply. This exchange is then what the
+   * next ones are compared with.
+   */
+  private settleKeepalive(reply: string | null): boolean {
+    const sent = this.keepaliveSent!;
+    this.keepaliveSent = null;
+    if (sent.hidden && this.keepaliveReplies.get(sent.text) === reply) {
+      if (reply === null) this.quiet.noReply++;
+      else this.quiet.sameReply++;
+      this.sumUpIfDue();
+      return true;
+    }
+    this.keepaliveReplies.set(sent.text, reply);
+    if (sent.hidden) this.log("tx", sent.text, sent.time);
+    if (reply === null) this.log("info", `no reply to the keepalive within ${this.keepaliveMs} ms`);
+    return false;
+  }
+
+  private sumUpIfDue(): void {
+    if (Date.now() - this.quiet.since >= QUIET_SUMMARY_MS) this.sumUp(Date.now());
+  }
+
+  /** Logs one line with what was left out since the last one, if anything. */
+  private sumUp(time: number): void {
+    const q = this.quiet;
+    const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+    const parts = [
+      q.sameReply > 0 ? `${count(q.sameReply, "keepalive", "keepalives")} with the same reply` : "",
+      q.noReply > 0 ? `${count(q.noReply, "keepalive", "keepalives")} without a reply, as before` : "",
+      q.zeros > 0 ? count(q.zeros, "more all-zero report", "more all-zero reports") : "",
+    ].filter(Boolean);
+    q.sameReply = q.noReply = q.zeros = 0;
+    q.since = Date.now();
+    if (parts.length > 0) this.events.onLog?.({ time, kind: "rx", text: `(${parts.join(", ")})` });
+  }
+
+  /** Logs a line in full, after summing up what was left out before it. A run of all-zero reports ends. */
+  private log(kind: LogKind, text: string, time = Date.now()): void {
+    this.sumUp(time);
+    this.quiet.zeroRun = null;
+    this.events.onLog?.({ time, kind, text });
   }
 }
