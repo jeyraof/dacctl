@@ -1,6 +1,6 @@
 import type { Simulators } from "./index.ts";
 import { BUNNY_SIM, FISSION_SIM, inventedSim, MockKtMicroLink, ONE_DSP_SIM } from "./tanchjim-ktmicro.ts";
-import { bandFromReply, MockTtgkLink, type TtgkSimOptions } from "./tanchjim-ttgk.ts";
+import { bandFromReply, MockSpaceLink, MockTtgkLink, type SpaceSimOptions, type TtgkSimOptions } from "./tanchjim-ttgk.ts";
 
 /**
  * A real STARGATE II as devicePEQ found it (capture `walkplay_schemeno15_tanchjim_stargate_ii.json`,
@@ -26,6 +26,61 @@ export const STARGATE_II_SIM: TtgkSimOptions = {
 };
 
 /**
+ * A real SPACE PRO as devicePEQ found it (capture `walkplay_schemeno16_tanchjim_space_pro.json`,
+ * 2026-05-03): firmware 1.0, these ten band replies, global gain 0 dB, preset number 0x65. devicePEQ read
+ * none of its DAC settings; those and the microphone gain are invented.
+ */
+export const SPACE_PRO_SIM: SpaceSimOptions = {
+  bands: 10,
+  initialBands: [
+    "80 09 00 00 00 00 00 00 00 00 40 5D A4 5D 80 81 A0 A2 3F A3 5B A2 7F 7F 5F 5D C0 3E 00 B6 00 00 00 02 00 65",
+    "80 09 00 00 01 00 00 00 00 00 40 1D CC BC 80 03 4B 44 3F E3 33 43 7F FD B4 BB C0 7D 00 B6 00 00 00 02 00 65",
+    "80 09 00 00 02 00 00 00 00 00 40 8C 99 79 81 94 BC 8A 3E 74 66 86 7E 6C 43 75 C1 FA 00 B6 00 00 00 02 00 65",
+    "80 09 00 00 03 00 00 00 00 00 40 E3 2B F3 82 52 FA 1D 3D 1D D4 0C 7D AE 05 E2 C2 F4 01 B6 00 00 00 02 00 65",
+    "80 09 00 00 04 00 00 00 00 00 40 EE DC E5 85 E8 34 5D 3A 12 23 1A 7A 18 CB A2 C5 E8 03 B6 00 00 00 02 00 65",
+    "80 09 00 00 05 00 00 00 00 00 40 08 35 C7 8B 4E 87 39 35 F8 CA 38 74 B2 78 C6 CA D0 07 B6 00 00 00 02 00 65",
+    "80 09 00 00 06 00 00 00 00 00 40 C3 29 6C 97 BA 3E 44 2C 3D D6 93 68 46 C1 BB D3 A0 0F B6 00 00 00 02 00 65",
+    "80 09 00 00 07 00 00 00 00 00 40 BB 29 04 AE AB AA AA 1E 45 D6 FB 51 55 55 55 E1 40 1F B6 00 00 00 02 00 65",
+    "80 09 00 00 08 00 00 00 00 00 40 44 D3 3E D8 78 59 82 0F BC 2C C1 27 88 A6 7D F0 80 3E B6 00 00 00 02 00 65",
+    "80 09 00 00 09 00 00 00 00 00 40 B6 B3 EB 85 EA 5A 57 3A 4A 4C 14 7A 16 A5 A8 C5 E8 03 B5 00 00 00 02 00 65",
+  ].map(bandFromReply),
+  firmware: "1.0",
+  preamp: 0,
+  preset: 0x65,
+  micGain: 0,
+  filter: 1,
+  gain: 0,
+  dacMode: 0,
+  dre: true,
+  channelGain: [0, 0],
+};
+
+/**
+ * A SPACE II or SPACE PRO AT with the official app's reset EQ (31 Hz to 16 kHz, Q 0.71 = 182/256, 0 dB,
+ * peaking; the coefficients, which dacctl does not read, are left zero). Firmware, DAC settings and the
+ * microphone gain are invented.
+ */
+export const SPACE_RESET_SIM: SpaceSimOptions = {
+  bands: 10,
+  initialBands: [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000].map((freq) => ({
+    freq,
+    q: 182,
+    gain: 0,
+    type: 2,
+    coefficients: Array<number>(20).fill(0),
+  })),
+  firmware: "1.0",
+  preamp: 0,
+  preset: 20,
+  micGain: 0,
+  filter: 2,
+  gain: 1,
+  dacMode: 1,
+  dre: false,
+  channelGain: [0, -2],
+};
+
+/**
  * TANCHJIM simulators, by model id. TTGK devices share `tanchjim-ttgk.ts`. Each group of models adds its
  * lines under its own comment.
  */
@@ -33,6 +88,9 @@ export const SIMULATORS: Simulators = {
   // TTGK: STARGATE II
   "tanchjim.stargate-ii": { create: () => new MockTtgkLink(STARGATE_II_SIM) },
   // TTGK: SPACE series
+  "tanchjim.space-ii": { create: () => new MockSpaceLink(SPACE_RESET_SIM) },
+  "tanchjim.space-pro": { create: () => new MockSpaceLink(SPACE_PRO_SIM) },
+  "tanchjim.space-pro-at": { create: () => new MockSpaceLink(SPACE_RESET_SIM) },
   // TTGK: wired earphones and DSP M
   "tanchjim.ola-ii-dsp": { create: () => new MockTtgkLink(OLA_II_DSP_SIM) },
   "tanchjim.bunny-g": { create: () => new MockTtgkLink(TTGK_EARPHONE_SIM) },

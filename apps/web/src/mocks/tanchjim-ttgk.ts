@@ -185,3 +185,92 @@ export function bandFromReply(hex: string): TtgkSimBand {
   const u16 = (i: number) => b[i] | (b[i + 1] << 8);
   return { freq: u16(27), q: u16(29), gain: (u16(31) << 16) >> 16, type: b[33], coefficients: b.slice(7, 27) };
 }
+
+// SPACE series (SPACE II, SPACE PRO, SPACE PRO AT)
+
+/** The SPACE series' DAC settings at start, as the device holds them. */
+export interface SpaceSimOptions extends TtgkSimOptions {
+  /** Digital filter, 1 to 5. */
+  filter: number;
+  /** Output gain: 0 low, 1 high. */
+  gain: number;
+  /** DAC output mode: 0 Class AB, 1 Class H. */
+  dacMode: number;
+  /** DRE optimization on (the device byte is then 00). */
+  dre: boolean;
+  /** Gain of each channel `[left, right]`, whole dB (0 or negative). */
+  channelGain: [number, number];
+}
+
+/**
+ * Simulated SPACE series device: a TTGK device that also answers the DAC setting queries of the official
+ * app's `Space2Command` (docs/protocols/tanchjim/ttgk.md, "SPACE 계열") and applies their writes. Values
+ * are in byte 3 of the reply (DRE inverted: 00 is on); the balance reply holds the channel's whole dB in
+ * byte 5 and leaves byte 4 as the query had it, as a WalkPlay device (NiceHCK Octave) answers. These reply
+ * layouts follow the official app's parser; no real SPACE reply to these queries has been seen. The volume
+ * (`80 85`), which dacctl does not offer, is not simulated.
+ */
+export class MockSpaceLink extends MockTtgkLink {
+  filter: number;
+  gain: number;
+  dacMode: number;
+  dre: boolean;
+  channelGain: [number, number];
+
+  constructor(options: SpaceSimOptions) {
+    super(options);
+    this.filter = options.filter;
+    this.gain = options.gain;
+    this.dacMode = options.dacMode;
+    this.dre = options.dre;
+    this.channelGain = [...options.channelGain];
+  }
+
+  protected override answer(cmd: number, frame: number[], reply: number[]): boolean {
+    switch (cmd) {
+      case 0x11:
+        reply[3] = this.filter;
+        return true;
+      case 0x19:
+        reply[3] = this.gain;
+        return true;
+      case 0x1d:
+        reply[3] = this.dacMode;
+        return true;
+      case 0x32:
+        reply[3] = this.dre ? 0x00 : 0x01;
+        return true;
+      case 0x16: {
+        const channel = frame[3];
+        if (channel > 1) return false;
+        reply[5] = this.channelGain[channel] & 0xff;
+        return true;
+      }
+      default:
+        return super.answer(cmd, frame, reply);
+    }
+  }
+
+  protected override apply(cmd: number, frame: number[]): void {
+    switch (cmd) {
+      case 0x11:
+        this.filter = frame[3];
+        return;
+      case 0x19:
+        this.gain = frame[3];
+        return;
+      case 0x1d:
+        this.dacMode = frame[3];
+        return;
+      case 0x32:
+        this.dre = frame[3] === 0x00;
+        return;
+      case 0x16:
+        // dB × 256 in bytes 4..5; whole dB in byte 5.
+        if (frame[3] <= 1) this.channelGain[frame[3]] = (frame[5] << 24) >> 24;
+        return;
+      default:
+        super.apply(cmd, frame);
+    }
+  }
+}

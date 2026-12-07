@@ -108,11 +108,12 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | 모델 | 전송 | 문서 | 단계 | 검증 |
 | --- | --- | --- | --- | --- |
 | STARGATE II | USB HID | [tanchjim/stargate-ii.md](tanchjim/stargate-ii.md) | L2 구현 (공식 Android 앱 2.5.8 기준: 8밴드 PEQ, 전체 게인, 마이크 게인) | Unverified |
+| SPACE II | USB HID | [tanchjim/space-ii.md](tanchjim/space-ii.md) | L2 구현 (공식 Android 앱 2.5.8 기준: 게인, 디지털 필터, 마이크 게인, DAC 출력 모드, DRE 최적화, 채널 밸런스, 10밴드 PEQ와 전체 게인. 볼륨은 앱이 바꿀 때마다 플래시에 저장해서 넣지 않음) | Unverified |
+| SPACE PRO | USB HID | [tanchjim/space-pro.md](tanchjim/space-pro.md) | L2 구현 (SPACE II와 같음. EQ 응답은 devicePEQ 실기기 기록으로 확인) | Unverified |
+| SPACE PRO AT | USB HID (product string으로 식별, PID 모름) | [tanchjim/space-pro-at.md](tanchjim/space-pro-at.md) | L2 구현 (SPACE II와 같음) | Unverified |
 | OLA II DSP | USB HID | [tanchjim/ttgk-wired.md](tanchjim/ttgk-wired.md) | L2 구현 (공식 Android 앱 2.5.8 기준: 8밴드 PEQ, 전체 게인, 마이크 게인. product string으로 식별, VID 추정) | Unverified |
 | BUNNY G (앱의 BUNNY FOR GAMING) | USB HID | [tanchjim/ttgk-wired.md](tanchjim/ttgk-wired.md) | L2 구현 (OLA II DSP와 같음) | Unverified |
 | DSP M | USB HID | [tanchjim/ttgk-wired.md](tanchjim/ttgk-wired.md) | L2 구현 (공식 Android 앱 2.5.8 기준: 8밴드 PEQ, 전체 게인. 마이크 없음) | Unverified |
-
-<!-- TTGK 표의 줄 순서: STARGATE II, SPACE 계열, 유선 이어폰과 DSP M. KT Micro 프로토콜(DSP 이어폰)은 이 아래에 표를 따로 둠 -->
 
 프로토콜: [TANCHJIM KT Micro](tanchjim/ktmicro.md) (`ktmicro.rs`, 리포트 `0x4B`, 10바이트 레지스터 프레임). 모델: `dsp_earphones.rs`, 문서 하나에 모델 표.
 

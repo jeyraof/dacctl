@@ -100,6 +100,8 @@ devices/
   tanchjim/ mod.rs     MODELS, UNSUPPORTED, VENDOR_ID (TTGK 장비), VENDOR_ID_KTMICRO (DSP 이어폰)
            ttgk.rs     TANCHJIM TTGK 프로토콜 (드라이버 `TtgkDriver`, 모델별 `Profile`. WalkPlay 계열이지만 따로 둠)
            stargate_ii.rs 모델 정의 (TTGK `Profile`)
+           space.rs    모델 정의 (TTGK `Profile`, SPACE II·SPACE PRO·SPACE PRO AT)
+           ttgk_wired.rs 모델 정의 (TTGK `Profile`, OLA II DSP·BUNNY G·DSP M)
            ktmicro.rs  TANCHJIM KT Micro 레지스터 프로토콜 (드라이버 `KtMicroDriver`, 모델별 `Profile`)
            dsp_earphones.rs 모델 정의 (KT Micro `Profile`, DSP 이어폰 11개)
 ```

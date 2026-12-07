@@ -16,6 +16,11 @@
 //! A model is a [`Profile`]: its [`DeviceModel`] (settings and EQ limits) and the queries the official app
 //! sends it at connect ([`Query`]). Settings of other TTGK models get a [`Query`] variant, an arm in
 //! [`TtgkDriver::handle_input`] and one in [`TtgkDriver::set`].
+//!
+//! The SPACE series (SPACE II, SPACE PRO, SPACE PRO AT) adds the DAC settings of the official app's
+//! `Space2Command`: digital filter, output gain, DAC output mode and DRE, each one byte
+//! ([`BYTE_SETTINGS`]), and the channel balance. Its volume is left out: the app follows every volume
+//! change with a flash save (`01 04`), which dacctl's volume slider would send while it is dragged.
 
 use crate::driver::{Driver, Error, Update};
 use crate::eq::{Biquad, Eq, EqBand, EqSpec};
@@ -46,6 +51,29 @@ const CMD_EQ: u8 = 0x09;
 const CMD_EQ_DONE: u8 = 0x0A;
 /// `CMD_FIRMWARE_VERSION`.
 const CMD_VERSION: u8 = 0x0C;
+/// SPACE series: digital filter (`READ_FILTER`, `filterSettingCommand`).
+const CMD_FILTER: u8 = 0x11;
+/// SPACE series: channel balance (`READ_CHANNEL_BALANCE`, `channelBalanceSettingCommand`).
+const CMD_CHANNEL_BALANCE: u8 = 0x16;
+/// SPACE series: output gain (`READ_DAC_GAIN`, `setDacGainCommand`).
+const CMD_GAIN: u8 = 0x19;
+/// SPACE series: DAC output mode, Class AB or Class H (`READ_DAC_MODE`, `dacOutputModeSettingCommand`).
+const CMD_DAC_MODE: u8 = 0x1D;
+/// SPACE series: DRE optimization (`READ_DRE_STATE`, `setDreEnableCommand`).
+const CMD_DRE: u8 = 0x32;
+
+/// SPACE series settings held in one byte: read with `80 <cmd>`, answered in byte 3; written with
+/// `01 <cmd> 01 <byte>`. The byte is the setting's value, except for DRE ([`byte_value`]).
+pub const BYTE_SETTINGS: [(SettingId, u8); 4] = [
+    (SettingId::DigitalFilter, CMD_FILTER),
+    (SettingId::Gain, CMD_GAIN),
+    (SettingId::AmpMode, CMD_DAC_MODE),
+    (SettingId::Dre, CMD_DRE),
+];
+
+/// Channel numbers of the balance frames.
+const LEFT: u8 = 0;
+const RIGHT: u8 = 1;
 
 /// Length bytes of the official app's frames.
 const EQ_READ_LEN: u8 = 0x1F;
@@ -58,6 +86,10 @@ const QUERY_RETRIES: u8 = 1;
 const READ_GAP_MS: u32 = 20;
 /// The official app's `UNIFIED_DELAY_TIME`, kept after every write.
 const WRITE_GAP_MS: u32 = 400;
+/// After a digital filter, output gain, DAC output mode or DRE write. The official app sends nothing
+/// right after these; devicePEQ measured another WalkPlay device dropping writes for up to 600 ms after
+/// such DAC settings, so dacctl waits as its WalkPlay driver does.
+const DAC_SETTLE_MS: u32 = 700;
 
 /// EQ band replies are read up to byte 35 (the preset number).
 const EQ_REPLY_LEN: usize = 36;
@@ -81,6 +113,48 @@ pub enum Query {
     Eq,
     /// Microphone gain (`80 02`), for [`SettingId::MicGain`].
     MicGain,
+    /// SPACE series: digital filter (`80 11`), for [`SettingId::DigitalFilter`].
+    DigitalFilter,
+    /// SPACE series: output gain (`80 19`), for [`SettingId::Gain`].
+    Gain,
+    /// SPACE series: DAC output mode (`80 1D`), for [`SettingId::AmpMode`].
+    DacMode,
+    /// SPACE series: DRE optimization (`80 32`), for [`SettingId::Dre`].
+    Dre,
+    /// SPACE series: channel balance, left then right (`80 16 02 00`, `80 16 02 01`), for
+    /// [`SettingId::Balance`].
+    Balance,
+}
+
+/// Position of a one-byte setting in [`BYTE_SETTINGS`].
+fn byte_index(id: SettingId) -> Option<usize> {
+    BYTE_SETTINGS.iter().position(|&(s, _)| s == id)
+}
+
+/// The setting value of a one-byte setting's device byte. DRE is inverted, as the official app reads and
+/// writes it: `00` is on (`1`), `01` off (`0`); any other byte is no DRE state (`-1`, which no spec
+/// accepts).
+fn byte_value(id: SettingId, byte: u8) -> i32 {
+    match (id, byte) {
+        (SettingId::Dre, 0x00) => 1,
+        (SettingId::Dre, 0x01) => 0,
+        (SettingId::Dre, _) => -1,
+        _ => i32::from(byte),
+    }
+}
+
+/// The device byte of a one-byte setting's value (the inverse of [`byte_value`]).
+fn value_byte(id: SettingId, value: i32) -> u8 {
+    match id {
+        SettingId::Dre => u8::from(value == 0),
+        _ => value as u8,
+    }
+}
+
+/// Per-channel gains `[left, right]` in whole dB for a balance value, as the official app sets them:
+/// leaning right attenuates the left channel by `balance` dB and leaning left the right one.
+fn balance_gains(balance: i32) -> [i32; 2] {
+    if balance > 0 { [-balance, 0] } else { [0, balance] }
 }
 
 /// What differs between TTGK models. The EQ layout comes from [`DeviceModel::eq`].
@@ -121,6 +195,14 @@ fn write(head: &[u8], len: usize) -> Request {
         retries: 0,
         settle_ms: WRITE_GAP_MS,
     }
+}
+
+/// A one-byte setting's write, `01 <cmd> 01 <byte>` in 63 bytes. The official app builds the digital
+/// filter, gain and DAC output mode frames 66 bytes long (a padding string too many); its USB layer sends
+/// the first 64 as the report and the two zero bytes left over as a vendor control request, which WebHID
+/// cannot send and which carries nothing. dacctl sends the report only.
+fn byte_write(cmd: u8, byte: u8) -> Request {
+    Request { settle_ms: DAC_SETTLE_MS, ..write(&[WRITE, cmd, 0x01, byte], FRAME_LEN) }
 }
 
 /// The official app's save sequence (`saveReg`): `01 0A 04 00 00 FF FF`, then `01 01`, 400 ms apart. It
@@ -214,12 +296,25 @@ pub struct TtgkDriver {
     preamp: Option<i8>,
     /// Preset number from the band replies.
     preset: Option<u8>,
+    /// SPACE series: the device bytes of [`BYTE_SETTINGS`], in that order.
+    bytes: [Option<u8>; BYTE_SETTINGS.len()],
+    /// SPACE series: the gain of each channel `[left, right]` from the balance replies, in whole dB.
+    channel_gain: [Option<i8>; 2],
 }
 
 impl TtgkDriver {
     pub fn new(profile: &'static Profile) -> Self {
         let bands = profile.model.eq.map_or(0, |eq| eq.bands);
-        TtgkDriver { profile, firmware: None, mic_gain: None, eq_bands: vec![None; bands], preamp: None, preset: None }
+        TtgkDriver {
+            profile,
+            firmware: None,
+            mic_gain: None,
+            eq_bands: vec![None; bands],
+            preamp: None,
+            preset: None,
+            bytes: [None; BYTE_SETTINGS.len()],
+            channel_gain: [None; 2],
+        }
     }
 
     fn eq_spec(&self) -> Option<&'static EqSpec> {
@@ -247,6 +342,20 @@ impl TtgkDriver {
         let (min, max) = self.range(SettingId::MicGain)?;
         Some(i32::from(self.mic_gain?).clamp(min, max))
     }
+
+    /// A one-byte setting's value, once read.
+    fn byte_setting_value(&self, id: SettingId) -> Option<i32> {
+        let i = byte_index(id)?;
+        self.bytes[i].map(|byte| byte_value(id, byte))
+    }
+
+    /// Balance from both channel gains: `right - left` in whole dB, so a quieter left channel leans
+    /// right, clamped to the model's range. `None` until both channels have been read.
+    fn balance(&self) -> Option<i32> {
+        let [Some(left), Some(right)] = self.channel_gain else { return None };
+        let (min, max) = self.range(SettingId::Balance)?;
+        Some((i32::from(right) - i32::from(left)).clamp(min, max))
+    }
 }
 
 impl Driver for TtgkDriver {
@@ -266,6 +375,15 @@ impl Driver for TtgkDriver {
                     out.push(read(&[READ, CMD_DAC, 0x02, 0x00, 0x00], &[]));
                 }
                 Query::MicGain => out.push(read(&[READ, CMD_DIGITAL_ADC], &[])),
+                Query::Balance => {
+                    for channel in [LEFT, RIGHT] {
+                        out.push(read(&[READ, CMD_CHANNEL_BALANCE, 0x02, channel], &[(3, channel)]));
+                    }
+                }
+                Query::DigitalFilter => out.push(read(&[READ, CMD_FILTER], &[])),
+                Query::Gain => out.push(read(&[READ, CMD_GAIN], &[])),
+                Query::DacMode => out.push(read(&[READ, CMD_DAC_MODE], &[])),
+                Query::Dre => out.push(read(&[READ, CMD_DRE], &[])),
             }
         }
         out
@@ -306,7 +424,27 @@ impl Driver for TtgkDriver {
                 self.mic_gain = Some(r[4] as i8);
                 self.mic_gain_db().map(|value| Update::Setting { id: SettingId::MicGain, value }).into_iter().collect()
             }
-            _ => Vec::new(),
+            // Channel in byte 3. The gain is whole dB in byte 5: the official app writes dB × 256 little
+            // endian in bytes 4..5 and reads bytes 5..6 as one big-endian number ÷ 256, which gives the
+            // whole dB only if byte 5 holds them (byte 6 stays 00 from the zero-padded query). A WalkPlay
+            // device (NiceHCK Octave) answers its balance query the same way, byte 5 only. Fractions are
+            // never written (the app's balance moves in 1 dB steps for TTGK devices).
+            CMD_CHANNEL_BALANCE if self.supports(SettingId::Balance) && r.len() >= 6 && r[3] <= RIGHT => {
+                self.channel_gain[r[3] as usize] = Some(r[5] as i8);
+                self.balance().map(|value| Update::Setting { id: SettingId::Balance, value }).into_iter().collect()
+            }
+            // A one-byte setting, in byte 3 as the official app reads it. A value the model does not
+            // offer leaves the setting unknown (and unwritable).
+            cmd => {
+                let Some(i) = BYTE_SETTINGS.iter().position(|&(_, c)| c == cmd) else { return Vec::new() };
+                let id = BYTE_SETTINGS[i].0;
+                let value = byte_value(id, r[3]);
+                if !self.profile.model.setting(id).is_some_and(|spec| spec.accepts(value)) {
+                    return Vec::new();
+                }
+                self.bytes[i] = Some(r[3]);
+                vec![Update::Setting { id, value }]
+            }
         }
     }
 
@@ -326,14 +464,42 @@ impl Driver for TtgkDriver {
                 requests.extend(save_requests());
                 Ok(requests)
             }
-            _ => Err(Error::Unsupported(id)),
+            // As the official app's balance slider writes it (`changeBalance`): both channels, dB × 256
+            // little endian, the attenuated one negative; left then right, or right then left when
+            // centring. No save frame. Only once both channels have been read.
+            SettingId::Balance => {
+                if self.channel_gain.contains(&None) {
+                    return Err(Error::NotReady(id));
+                }
+                let gains = balance_gains(value);
+                let order = if value == 0 { [RIGHT, LEFT] } else { [LEFT, RIGHT] };
+                Ok(order
+                    .into_iter()
+                    .map(|channel| {
+                        let db = gains[channel as usize];
+                        self.channel_gain[channel as usize] = Some(db as i8);
+                        let [lo, hi] = ((db * 256) as i16).to_le_bytes();
+                        write(&[WRITE, CMD_CHANNEL_BALANCE, 0x04, channel, lo, hi], FRAME_LEN)
+                    })
+                    .collect())
+            }
+            // A one-byte setting, as the official app's device screen writes it: one frame, no save frame.
+            // Only once the setting has been read.
+            id => {
+                let i = byte_index(id).ok_or(Error::Unsupported(id))?;
+                self.bytes[i].ok_or(Error::NotReady(id))?;
+                let byte = value_byte(id, value);
+                self.bytes[i] = Some(byte);
+                Ok(vec![byte_write(BYTE_SETTINGS[i].1, byte)])
+            }
         }
     }
 
     fn value(&self, id: SettingId) -> Option<i32> {
         match id {
             SettingId::MicGain => self.mic_gain_db(),
-            _ => None,
+            SettingId::Balance => self.balance(),
+            id => self.byte_setting_value(id),
         }
     }
 
