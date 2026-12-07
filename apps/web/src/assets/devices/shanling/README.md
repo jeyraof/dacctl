@@ -17,3 +17,4 @@
 | `ua4.webp` | SHANLING UA4 (지원하지 않음) | https://en.shanling.com/uploads/image/45f337a5ffffb6e4f5bf6cf57407dc34.jpg (`/product/444`) |
 | `ua5.webp` | SHANLING UA5 (지원하지 않음) | https://shanling.com/uploads/image/76605c7c8f53a9e19e82b7b21fc06793.jpeg (중문 사이트 `/product/4652`, 410×513) |
 | `ua-mini.webp` | SHANLING UA Mini (지원하지 않음) | https://en.shanling.com/uploads/image/9bf56cb701b3796ecf77b9bd5e859c10.jpg (`/product/469`) |
+| `eh50.webp` | SHANLING EH50 | https://en.shanling.com/upload/EH50%20Images%20(5).jpg (EH50 출시 소식 `/article/101511`의 흰 배경 사진 "EH50 Images (5)", 검은색, 800×800, 2026-12-07 받음) |

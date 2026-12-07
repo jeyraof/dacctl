@@ -50,12 +50,23 @@ const PAGE_VALUES: usize = 3;
 const ECHO_SETTING: usize = 3;
 const ECHO_VALUE: usize = 4;
 
-/// The official app sends a page read once and waits as long as it takes; dacctl gives up after this,
-/// resending once.
-const READ_TIMEOUT_MS: u32 = 1000;
-const READ_RETRIES: u8 = 1;
-/// The official app waits 500 ms after each page reply before reading the next page.
-const READ_SETTLE_MS: u32 = 500;
+/// How the driver reads the parameter pages. The official app's screens time them differently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reads {
+    /// How long to wait for a page reply before resending.
+    pub timeout_ms: u32,
+    /// How many times to resend an unanswered page read.
+    pub retries: u8,
+    /// Pause after a page read before the next one.
+    pub settle_ms: u32,
+    /// Read the next page even when a page did not reply. Otherwise the reads stop at that page.
+    pub skip_unanswered: bool,
+}
+
+/// The UA screens send a page read once and wait as long as it takes; dacctl gives up after 1000 ms,
+/// resending once, and reads nothing more. The app waits 500 ms after each page reply before reading the
+/// next page.
+pub const READS_UA: Reads = Reads { timeout_ms: 1000, retries: 1, settle_ms: 500, skip_unanswered: false };
 
 /// Why every write is refused once the device reported the update-mode version.
 pub const UPDATE_MODE: &str = "the device is waiting for a firmware update; dacctl leaves it alone";
@@ -168,12 +179,20 @@ pub struct Aa55Driver {
     /// The page whose reply the next read waits for, and whether it has come.
     awaited_page: Cell<u8>,
     awaited_reply: Cell<bool>,
+    reads: Reads,
 }
 
 impl Aa55Driver {
+    /// A driver that reads the pages as the UA screens do ([`READS_UA`]).
     pub fn new(profile: &'static Profile) -> Self {
+        Self::with_reads(profile, READS_UA)
+    }
+
+    /// A driver that reads the pages with other timing.
+    pub fn with_reads(profile: &'static Profile, reads: Reads) -> Self {
         let fields = profile.fields.len();
         Aa55Driver {
+            reads,
             profile,
             values: vec![None; fields],
             pending: vec![None; fields],
@@ -194,10 +213,15 @@ impl Aa55Driver {
                 data: frame(self.profile.flag, READ_PAGE, page),
             },
             reply: Some(ReplyMatch::Content { bytes: vec![(2, PAGE_REPLY + page)] }),
-            timeout_ms: READ_TIMEOUT_MS,
-            retries: READ_RETRIES,
-            settle_ms: READ_SETTLE_MS,
+            timeout_ms: self.reads.timeout_ms,
+            retries: self.reads.retries,
+            settle_ms: self.reads.settle_ms,
         }
+    }
+
+    /// Whether the device reported the update-mode version, after which the driver sends nothing.
+    pub fn update_mode(&self) -> bool {
+        self.update_mode
     }
 
     fn page_reply(&mut self, number: u8, r: &[u8]) -> Vec<Update> {
@@ -277,7 +301,8 @@ impl Driver for Aa55Driver {
 
     fn take_requests(&mut self) -> Vec<Request> {
         let next = self.next_page.get();
-        if self.update_mode || !self.awaited_reply.get() || next >= self.profile.pages.len() {
+        let answered = self.awaited_reply.get() || self.reads.skip_unanswered;
+        if self.update_mode || !answered || next >= self.profile.pages.len() {
             return Vec::new();
         }
         self.next_page.set(next + 1);

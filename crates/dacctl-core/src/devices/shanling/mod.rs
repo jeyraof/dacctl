@@ -6,6 +6,7 @@
 //! for it (`name_filters`) and its USB product string.
 
 pub mod aa55;
+pub mod eh50;
 pub mod ua6;
 
 use crate::model::{DeviceModel, UnsupportedModel};
@@ -24,6 +25,7 @@ pub const PRODUCT_ID_UA6_B: u16 = 0x303A;
 pub(crate) static MODELS: &[&DeviceModel] = &[
     &ua6::UA6,
     &ua6::UA6_II,
+    &eh50::EH50,
 ];
 
 /// Why the vendor-request models are not supported (official app, see `docs/protocols/README.md`), and the
