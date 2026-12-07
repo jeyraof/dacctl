@@ -5,7 +5,7 @@
   "scripts": {
     "wasm": "cargo build -p dacctl-wasm --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir wasm ../../target/wasm32-unknown-unknown/release/dacctl_wasm.wasm",
     "dev": "pnpm wasm && vite",
-    "build": "pnpm wasm && tsc && vite build",
+    "build": "pnpm wasm && tsc && vite build && node scripts/prerender.ts",
     "preview": "vite preview",
     "check": "tsc",
     "test": "pnpm wasm && vitest run"

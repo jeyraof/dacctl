@@ -1,5 +1,6 @@
 import { applyStaticText, lang, SWITCH_TO, t } from "./i18n.ts";
 import { icon, PLUG, setTip } from "./icons.ts";
+import { routePath, switchLangPath } from "./routes.ts";
 import {
   type Lang,
   loadSidebarCollapsed,
@@ -88,18 +89,28 @@ const US_FLAG = (() => {
 
 let nextFlag = 0;
 
-/** A flag for the language button: the Korean one for Korean, the US one for English. */
+/** The inside of a flag's SVG, clipped by the clip path `clip` (an id unique in the page). */
+function flagShapes(language: Lang, clip: string): string {
+  return (
+    `<clipPath id="${clip}"><rect x="-36" y="-24" width="72" height="48" rx="6"/></clipPath>` +
+    `<g clip-path="url(#${clip})">${language === "ko" ? TAEGUKGI : US_FLAG}</g>` +
+    // The edge, so the white reads on a white sidebar.
+    `<rect class="flag-edge" x="-36" y="-24" width="72" height="48" rx="6" fill="none" vector-effect="non-scaling-stroke"/>`
+  );
+}
+
+/** The flag as markup, for the pre-rendered pages (static-site.ts). */
+export function flagMarkup(language: Lang, clip: string): string {
+  return `<svg viewBox="-36 -24 72 48" aria-hidden="true" class="flag">${flagShapes(language, clip)}</svg>`;
+}
+
+/** A flag for the language link: the Korean one for Korean, the US one for English. */
 function flag(language: Lang): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "-36 -24 72 48");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("class", "flag");
-  const clip = `flag-clip-${nextFlag++}`;
-  svg.innerHTML =
-    `<clipPath id="${clip}"><rect x="-36" y="-24" width="72" height="48" rx="6"/></clipPath>` +
-    `<g clip-path="url(#${clip})">${language === "ko" ? TAEGUKGI : US_FLAG}</g>` +
-    // The edge, so the white reads on a white sidebar.
-    `<rect class="flag-edge" x="-36" y="-24" width="72" height="48" rx="6" fill="none" vector-effect="non-scaling-stroke"/>`;
+  svg.innerHTML = flagShapes(language, `flag-clip-${nextFlag++}`);
   return svg;
 }
 
@@ -113,27 +124,32 @@ export interface Shell {
   /** Opens the sidebar if it is collapsed to a rail, as its button would (and remembered the same way). */
   expandSidebar(): void;
   /**
-   * Asks `allow` before the language button reloads the page; it returns false to stay. Set once the page
-   * knows what a reload would lose (unapplied EQ edits).
+   * Asks `allow` before the language link leaves the page; it returns false to stay. Set once the page
+   * knows what leaving would lose (unapplied EQ edits).
    */
   guardLanguageSwitch(allow: () => boolean): void;
+  /** Points the language link at the current address in the other language, after the address changed. */
+  updateLanguageLink(): void;
 }
 
 /**
- * The app shell's own buttons: collapsing the sidebar to a rail, switching the language and switching
- * between the light and dark theme. The choices are remembered (prefs.ts) and live as attributes on
- * `<html>`, `data-sidebar`, `lang` and `data-theme`, which style.css follows. Also fills index.html's
- * static text in the page's language. Needs no wasm, so it runs before the core loads.
+ * The app shell's own controls: collapsing the sidebar to a rail, the language link and switching between
+ * the light and dark theme. The sidebar and theme choices are remembered (prefs.ts) and live as attributes
+ * on `<html>`, `data-sidebar` and `data-theme`, which style.css follows. The language is the address's
+ * (routes.ts): the link goes to the same page in the other language and remembers that choice, which the
+ * home page follows (index.html). Also fills index.html's static text in the page's language and points
+ * the logo at the home page in it. Needs no wasm, so it runs before the core loads.
  */
 export function setupShell(): Shell {
   const root = document.documentElement;
   const toggle = byId<HTMLButtonElement>("sidebar-toggle");
   const connect = byId<HTMLButtonElement>("connect");
-  const langButton = byId<HTMLButtonElement>("lang-toggle");
+  const langLink = byId<HTMLAnchorElement>("lang-toggle");
   const themeButton = byId<HTMLButtonElement>("theme-toggle");
   const colorScheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
 
   applyStaticText();
+  document.querySelector(".logo")?.setAttribute("href", routePath({ kind: "home" }, lang));
   // Shown in place of the label when the sidebar is collapsed.
   connect.prepend(icon(...PLUG));
 
@@ -153,17 +169,25 @@ export function setupShell(): Shell {
   };
   toggle.addEventListener("click", () => setCollapsed(!collapsed));
 
-  // The button shows the flag of the language it switches to, and says so in that language. Switching
-  // reloads the page in the other language, unless the page would lose something and the user says no.
+  // The link shows the flag of the language it switches to, and says so in that language. It loads the
+  // same page in the other language and remembers the choice, unless the page would lose something and
+  // the user says no. (A device reconnects there and is read again, a simulator restarts, the log stays.)
   const next = otherLang(lang);
   let allowSwitch = () => true;
-  langButton.replaceChildren(flag(next));
-  langButton.lang = next;
-  setTip(langButton, SWITCH_TO[next]);
-  langButton.addEventListener("click", () => {
-    if (!allowSwitch()) return;
+  langLink.replaceChildren(flag(next));
+  langLink.lang = next;
+  langLink.hreflang = next;
+  setTip(langLink, SWITCH_TO[next]);
+  const updateLanguageLink = () => {
+    langLink.href = switchLangPath(location.pathname, next) + location.search + location.hash;
+  };
+  updateLanguageLink();
+  langLink.addEventListener("click", (event) => {
+    if (!allowSwitch()) {
+      event.preventDefault();
+      return;
+    }
     saveLang(localStorage, next);
-    location.reload();
   });
 
   // With nothing picked, the theme follows the system's, as the page did before it had a theme button.
@@ -194,5 +218,6 @@ export function setupShell(): Shell {
     guardLanguageSwitch: (allow) => {
       allowSwitch = allow;
     },
+    updateLanguageLink,
   };
 }

@@ -146,7 +146,7 @@ cd apps/web
 pnpm install
 pnpm dev     # wasm 빌드 후 개발 서버 (http://localhost:5173)
 pnpm test    # wasm 빌드 후 러너 테스트 (실제 wasm + 시뮬레이터)
-pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
+pnpm build   # wasm 빌드, 타입 검사, dist/ 생성, 페이지 미리 그리기 (scripts/prerender.ts)
 ```
 
 - **wasm 빌드:** `pnpm wasm`이 `dacctl-wasm`을 `wasm32-unknown-unknown`으로 빌드하고 `wasm-bindgen --target web`으로
@@ -158,6 +158,8 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   오른쪽에 연결한 장치의 설정과 EQ(열린 장치가 없으면 시작 화면), 본문 맨 아래에 Protocol log를 여닫는 줄이 있습니다. 장비 목록은 사이드바 안에서 따로 스크롤되므로 로고 줄과 아래 버튼은 늘 보입니다. 열린 장비는 목록 맨 위 "Connected" 묶음으로 올라가고 상태("Reading settings…",
   "Connected", "Simulated")를 보여 주며, 나머지는 제조사별로 흐리게 보입니다.
   나머지 중 Verified 모델은 "Supported", Unverified 모델은 "Unverified" 묶음에 있습니다 (빈 묶음은 숨김).
+  지원 모델의 줄은 그 모델 페이지로 가는 링크(`<a href>`)입니다. 열린 장치가 없으면 링크대로 모델 페이지로 가고, 장치(시뮬레이터 포함)가 열려 있으면 링크를 따르지 않고
+  예전처럼 그 모델로 바꿉니다(아래 "장치 선택"). 그래서 연결이 말없이 끊기지 않습니다.
   Verified 모델은 사이드바와 장치 헤더의 이름 오른쪽에 확인 표시가 있고, 마우스를 올리거나 키보드로 초점을 주면 "Verified" 풍선 도움말이 나옵니다.
   Unverified 모델을 열면 장치 헤더 아래에 아직 실기기로 확인하지 않았다는 안내와 GitHub 장비 보고 링크(`.github/ISSUE_TEMPLATE/device-report.yml`, 모델 id가 채워짐)가 나옵니다.
   둘 다 동작은 같습니다 (장치 선택 창 필터, 사이드바에서 열기, 모든 설정).
@@ -171,21 +173,23 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   키보드, 터치, 화면 낭독기 사용자는 이 길을 씁니다. 마우스를 올리면 사이드바 오른쪽(좁은 화면에서는 줄 아래나 위)에 레일의 장비 카드와 같은 모양의 카드(제조사, 이름, 긴 이유)가 뜹니다.
   카드는 `popover`(manual)로 최상위 층에 떠서 스크롤되는 목록에 잘리지 않고, 포인터를 받지 않으며, 줄을 벗어나거나 Escape, 스크롤로 사라집니다. 같은 내용을 펼침으로 볼 수 있으므로 보조 기술에서는 숨기고(`aria-hidden`), 이미 펼친 줄에는 뜨지 않습니다.
   고른 장치를 코어가 식별하지 못하지만 product string이 이 목록의 모델이면(`identify_unsupported`), "not supported yet" 대신 그 이유를 알림에 보여 줍니다.
-- **시작 화면:** 열린 장치가 없을 때(`?demo` 없이 열 때, Disconnect 뒤, 장치가 빠졌을 때) 본문에 [`src/start.ts`](../apps/web/src/start.ts)의 시작 화면이 나옵니다. 위에서부터:
-  - 소개: 지원 제조사(모델 목록에서 뽑음), 제목, 모델 수(`models().length`)가 들어간 한 문단, "Connect device"(사이드바의 Connect와 같음)와 "Try the BTR25 simulator"(`?demo=btr25`),
+- **시작 화면:** 홈(`/`, `/ko/`)의 페이지입니다. 열린 장치가 없을 때(`?demo` 없이 열 때, Disconnect 뒤, 장치가 빠졌을 때) 본문에 [`src/start.ts`](../apps/web/src/start.ts)의 시작 화면이 나옵니다.
+  다른 페이지처럼 문자열로 그리고(`renderStartScreen`, 빌드가 미리 그린 것을 그대로 씀) `hydrateStartScreen`이 버튼과 거르기를 붙입니다. 위에서부터:
+  - 소개: 지원 제조사(모델 목록에서 뽑음), 제목, 모델 수(`models().length`)가 들어간 한 문단, "Connect device"(사이드바의 Connect와 같음)와 "Try the BTR25 simulator"(`/fiio/btr25/?demo=btr25`),
     체크 표시가 붙은 세 문장(먼저 읽고 바꾼 것만 씀, 대부분의 설정은 바로 바뀌고 EQ 밴드 편집만 "Apply to device"를 눌러야 씀, 모든 모델에 시뮬레이터가 있음).
     오른쪽은 BTR25 EQ 패널을 본뜬 정지 화면입니다. `eq.ts`와 같은 클래스로 만들어 모양이 같고, `inert`라서 초점도 클릭도 받지 않습니다.
     장치의 곡선은 점선, 아직 적용하지 않은 편집은 실선이고, 실제 패널처럼 코어의 `eqResponse`로 그립니다(전체 게인 −3 dB 포함). 보조 기술에는 요약 문장 하나(`role="img"`와 `aria-label`)로만 보입니다.
   - "Settings you can change": 설정 종류마다 작은 정지 컨트롤 모양이 붙은 칩(장식이라 보조 기술에는 이름 목록만)과 "모델마다 다름" 한 줄.
   - "Devices": Verified 모델은 큰 사진 카드(제조사, 이름과 확인 표시, 모델의 설정과 EQ로 만든 짧은 요약 `controlSummary()`(예: "10-band PEQ · Presets · Global gain"), "Connect"와 "Try simulator"),
-    Unverified 모델은 작은 타일(사진, 이름, 제조사, "Unverified" 꼬리표)입니다. 타일 전체가 연결 버튼이고, 오른쪽 끝의 ▸는 버튼 밖의 시뮬레이터 링크입니다.
-    Connect는 사이드바에서 그 모델을 누른 것과 같습니다(`openModel`: 허용한 장치가 있으면 바로 열고, 없으면 그 모델의 필터로 선택 창).
-    "Try simulator"는 `?demo=<줄임 이름 또는 모델 id>`로 갑니다. 시뮬레이터가 없는 모델은 이 링크를 숨기지만, 지금은 모든 모델에 있습니다(`test/start.test.ts`가 확인).
+    Unverified 모델은 작은 타일(사진, 이름, 제조사, "Unverified" 꼬리표)입니다. 카드의 사진과 이름, 타일 전체가 모델 페이지로 가는 링크이고, 타일 오른쪽 끝의 ▸는 링크 밖의 시뮬레이터 링크입니다.
+    Connect는 그 모델로 연결합니다(`openModel`: 허용한 장치가 있으면 바로 열고, 없으면 그 모델의 필터로 선택 창).
+    "Try simulator"는 모델 페이지의 `?demo=<줄임 이름 또는 모델 id>`로 갑니다(`/fiio/btr25/?demo=btr25`). 시뮬레이터가 없는 모델은 이 링크를 숨기지만, 지금은 모든 모델에 있습니다(`test/start.test.ts`가 확인).
   - 거르기: 제조사 칩("All brands"와 제조사별 모델 수, `aria-pressed`)과 "Find your model" 검색칸이 카드와 타일을 함께 거릅니다.
     검색은 대소문자, 공백, 문장부호를 무시하고 입력한 낱말이 모두 제조사와 이름에 들어 있으면 맞습니다("btr 25", "fiio btr25", "dc-tonfa").
     묶음 제목의 수("Verified · 4")는 보이는 모델 수이고, 빈 묶음은 숨깁니다. 하나도 맞지 않으면 "No model matches."와 "Reset filters"(검색칸으로 초점)가 나옵니다.
     보이는 모델 수는 화면 낭독기용 상태 줄(`role="status"`)로 잠시 뒤 알립니다. 거르기 상태는 저장하지 않습니다.
   - 맨 아래 각주: `unsupportedModels()`의 수와 "Unsupported" 버튼. 누르면 사이드바를 펴고(레일이면), Unsupported 묶음을 열어(접힘 상태와 같이 저장) 보이게 스크롤하고 그 제목 버튼에 초점을 옮깁니다(`DeviceList.revealSection`, `Shell.expandSidebar`).
+  - "Brand pages": 모든 제조사 페이지로 가는 링크(지원 모델 수). 지원 모델이 없는 제조사(JCally)도 있습니다.
   - 배치는 시작 화면 자신의 너비를 따릅니다(container query, 사이드바를 접고 펴도 바뀜): 860px 미만이면 한 단에 Verified 카드 2×2, 560px 미만이면 EQ 정지 화면에서 밴드 열과 축 글자를 빼고 타일을 두 줄로 놓습니다.
     사진은 가운데가 밝은 판(`--plate`, `--plate-hi`) 위에 놓여 어두운 테마에서도 검은 장비가 보이고, 늦게 읽습니다(`loading="lazy"`). 장치를 열거나 닫으면 본문을 맨 위로 스크롤합니다.
 - **접히는 묶음:** "Unverified"와 "Unsupported" 제목은 펼치고 접는 버튼(`aria-expanded`, 제목 왼쪽의 꺾쇠)입니다. 접으면 제목 아래에 제조사별 모델 수("iBasso 6 · FiiO 23")가 한 줄로 나오고, 그 줄을 눌러도 펼쳐집니다.
@@ -203,17 +207,19 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   Chrome 기본 컨트롤(select, 슬라이더, 스크롤바)도 같이 바뀝니다. 빌드(lightningcss)는 `light-dark()`를 오래된 Chrome용 변수 조합으로 바꿔 내보내지만 동작은 같습니다.
   세 설정(`data-sidebar`, `data-theme`, `lang`)은 `index.html` `<head>`의 첫 번째 인라인 스크립트가 첫 그리기 전에 적용하므로 새로고침해도 기본값이 잠깐 보이지 않습니다.
   그 뒤는 [`src/shell.ts`](../apps/web/src/shell.ts)가 맡고, 키와 값, 기본 언어를 고르는 규칙은 [`src/prefs.ts`](../apps/web/src/prefs.ts)와 같아야 합니다 (`test/prefs.test.ts`가 인라인 스크립트를 실행해 확인).
-- **언어:** 영어와 한국어. 사이드바 아래 테마 버튼 왼쪽의 언어 버튼 하나로 오갑니다. 버튼은 바꿀 언어의 국기(영어일 때 태극기, 한국어일 때 미국 국기)를 보여 주고,
+- **언어:** 영어와 한국어. **주소가 언어를 정합니다:** `/ko/` 아래는 한국어, 나머지는 영어입니다(`langOfPath`, 아래 "페이지와 주소").
+  사이드바 아래 테마 버튼 왼쪽의 언어 링크(`<a hreflang>`) 하나로 같은 페이지의 다른 언어 주소로 갑니다(`/fiio/btr25/` ↔ `/ko/fiio/btr25/`, `?demo=`와 `#`은 그대로). 링크는 바꿀 언어의 국기(영어일 때 태극기, 한국어일 때 미국 국기)를 보여 주고,
   풍선 도움말과 접근 가능한 이름도 바꿀 언어로 씁니다("한국어로 보기"/"View in English", 버튼에 그 언어의 `lang`).
   국기는 이모지가 아니라 `shell.ts`의 인라인 SVG입니다(Windows Chrome은 국기 이모지를 글자 두 개로 보여 줌). 태극기는 국기법 시행령의 비율대로 그립니다:
   태극 지름은 세로의 1/2, 4괘는 대각선 위에서 태극과 지름의 1/4 떨어져 건(왼쪽 위)·곤(오른쪽 아래)·감(오른쪽 위)·리(왼쪽 아래). 미국 국기는 13줄과 왼쪽 위 파란 칸(별은 점으로 줄임)입니다.
   둘 다 3:2이고 밝은 테마에서 흰 부분이 보이도록 옅은 테두리가 있습니다.
-  고른 언어는 localStorage `dacctl.lang`("en"/"ko")에 저장합니다. 고른 적이 없으면 브라우저 언어(`navigator.languages`, 없으면 `navigator.language`)를 앞에서부터 보고
-  처음 나오는 한국어(`ko`, `ko-*`)나 영어를 고르고, 둘 다 없으면 영어입니다(`preferredLang`). 인라인 스크립트가 이 결과를 첫 그리기 전에 `<html lang>`에 넣고,
-  [`src/i18n.ts`](../apps/web/src/i18n.ts)가 시작할 때 `<html lang>`을 한 번 읽어 그 언어로 화면을 만듭니다.
-  **바꾸면 페이지를 다시 불러옵니다** (저장한 뒤 `location.reload()`). 모든 화면 조각을 그 자리에서 다시 그리지 않아도 되고, 다시 불러와도 잃는 것이 거의 없기 때문입니다:
+  링크를 누르면 고른 언어를 localStorage `dacctl.lang`("en"/"ko")에 저장합니다. **영어 홈(`/`)만** 저장한 언어를 따릅니다: 저장한 언어가, 없으면 브라우저 언어(`navigator.languages`, 없으면 `navigator.language`를 앞에서부터 보고
+  처음 나오는 한국어(`ko`, `ko-*`)나 영어, 둘 다 없으면 영어, `preferredLang`)가 한국어이면 `index.html`의 인라인 스크립트가 첫 그리기 전에 `location.replace("/ko/" + 쿼리 + #)`로 보냅니다.
+  다른 주소는 어떤 경우에도 보내지 않고, 저장한 것도 한국어 브라우저도 아닌 방문자(검색엔진)는 영어 홈에 그대로 있습니다. 미리 그린 파일의 `<html lang>`이 이미 그 언어이고, 인라인 스크립트도 주소로 같은 값을 넣으며
+  (개발 서버와 404.html용), [`src/i18n.ts`](../apps/web/src/i18n.ts)가 시작할 때 `<html lang>`을 한 번 읽어 그 언어로 화면을 만듭니다.
+  **바꾸면 다른 언어의 페이지를 새로 불러옵니다.** 모든 화면 조각을 그 자리에서 다시 그리지 않아도 되고, 새로 불러와도 잃는 것이 거의 없기 때문입니다:
   허용한 WebHID 장치는 자동으로 다시 연결해 설정을 읽기만 하고(쓰기 없음), `?demo=`는 시뮬레이터를 그대로 열고, Protocol log는 `sessionStorage`에 남습니다.
-  열린 장치의 EQ 패널에 아직 적용하지 않은 편집("Edited, not applied", `EqPanel.hasUnappliedEdits()`)이 있을 때만 지금 언어로 `confirm()`을 띄우고, 취소하면 아무것도 하지 않습니다.
+  열린 장치의 EQ 패널에 아직 적용하지 않은 편집("Edited, not applied", `EqPanel.hasUnappliedEdits()`)이 있을 때만 지금 언어로 `confirm()`을 띄우고, 취소하면 링크를 따르지 않습니다.
   - **문구:** 화면의 모든 문구는 `i18n.ts`의 메시지 목록 `en`과 `ko`에서 옵니다. `t(key, params)`는 `{name}` 자리를 채우고, 수가 들어가는 문구는 복수형(`one`/`other`, `Intl.PluralRules`)을 고릅니다.
     문장 안에 굵은 글자나 버튼이 있는 문구는 `tNodes()`로 그 자리에 요소를 넣습니다. `ko`는 `en`과 키가 같아야 해서(타입 검사) 빠진 번역은 빌드가 막고,
     `test/i18n.test.ts`가 자리 표시자가 같은지, 한국어가 영어를 그대로 베끼지 않았는지 확인합니다. `index.html`의 고정 문구도 영어를 쓰지 않고 `data-i18n`(글자), `data-i18n-label`(`aria-label`),
@@ -235,8 +241,8 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 - **파비콘:** `public/favicon.svg`(파란 타일 위 EQ 슬라이더 셋)와 이것을 헤드리스 Chrome으로 그린 `public/favicon-32.png`(SVG 파비콘을 쓰지 않는 Safari용), `public/apple-touch-icon.png`(180px, 모서리까지 채운 정사각형)입니다. SVG를 바꾸면 PNG도 다시 그립니다.
 - **제품 사진:** `src/assets/devices/<brand>/<model>.webp`가 모델 id `<brand>.<model>`의 사진입니다. `src/devices.ts`가 `import.meta.glob`으로 모두 읽으므로 사진만 넣으면 됩니다.
   원본 주소는 제조사 폴더의 `README.md`에 적습니다.
-- **장치 선택:** "Connect device"의 `requestDevice` 필터는 `hidFilters()`입니다: 모델들의 VID 전체(여러 브랜드가 같이 쓰는 VID는 모델의 PID만)와 `nameFilters`(FiiO는 공식 웹앱의 필터에서 부트로더·복구 장치를 뺀 것). 목록에서 장비를 누르면
-  이미 허용한 그 모델의 장치를 바로 열고, 없으면 그 모델의 VID·PID와 `nameFilters`로 거른 선택 창을 띄웁니다.
+- **장치 선택:** "Connect device"의 `requestDevice` 필터는 `hidFilters()`입니다: 모델들의 VID 전체(여러 브랜드가 같이 쓰는 VID는 모델의 PID만)와 `nameFilters`(FiiO는 공식 웹앱의 필터에서 부트로더·복구 장치를 뺀 것). 모델 페이지나 카드의 Connect, 그리고 장치가 열려 있을 때 사이드바에서 다른 모델을 누르면
+  이미 허용한 그 모델의 장치를 바로 열고, 없으면 그 모델의 VID·PID와 `nameFilters`로 거른 선택 창을 띄웁니다 (열린 장치는 다른 장치를 고른 뒤에 닫음).
   고른 장치들 중 코어가 식별하는 첫 장치를 열되, 출력 리포트가 있는 인터페이스를 우선합니다.
   한 번 허용한 장치는 페이지를 다시 열거나 다시 꽂으면 자동으로 연결합니다.
 - **연결할 수 없는 환경:** [`src/support.ts`](../apps/web/src/support.ts)의 `hidBlocker()`가 WebHID를 쓸 수 없는 이유를 이 순서로 정합니다.
@@ -254,8 +260,9 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   시뮬레이터(`?demo=`, 시작 화면의 "Try simulator", 시뮬레이터 중 목록에서 다른 시뮬레이터로 바꾸기)는 그대로 됩니다.
   WebHID가 있는 브라우저에서 `requestDevice`나 `getDevices`가 `SecurityError`로 거부되면(위 검사가 놓친 권한 정책) 오류 문구 대신 `blocked` 안내를 보여 줍니다.
   그 밖의 오류는 전처럼 "Could not open the device picker: …"입니다.
-- **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 예전 줄임 이름
-  `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`도 됩니다. 시뮬레이터 중에 사이드바에서 다른 모델을 누르면 그 모델의 시뮬레이터로 바뀝니다.
+- **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 앱의 링크는 모델 페이지에 붙여 씁니다(`/ibasso/dc-tonfa/?demo=tonfa`). 어느 주소에 붙여도 되고, 예전 링크(`/?demo=tonfa`)와 줄임 이름
+  `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`도 됩니다. 시뮬레이터 중에 사이드바에서 다른 모델을 누르면 그 모델의 시뮬레이터 주소로 갑니다.
+  `?demo=` 주소는 `noindex`이고 canonical이 그 모델의 페이지라 검색 결과에 따로 올라가지 않습니다 (`router.ts`. 링크에는 `rel="nofollow"`).
   시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`, `topping.ts`, `tanchjim.ts`, `moondrop.ts`, `fosi.ts`, `shanling.ts`)가 모델 id별로 등록하고
   (iBasso의 리포트 `0x4B` 모델은 `ibasso-hid64.ts`에 두고 `ibasso.ts`가 합침),
   여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`. TANCHJIM TTGK 장비는 `tanchjim-ttgk.ts`). `index.ts`는 모으기만 합니다. 시작 화면은 모든 모델에 시뮬레이터 링크를 둡니다.
@@ -277,6 +284,29 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   실기기 검증(L3) 기록에 씁니다.
   로그는 탭의 `sessionStorage`에 저장되므로 새로고침하거나 다시 연결해도 남습니다 (최근 1000줄).
 - **다시 읽기와 연결 끊기:** 사이드바의 연결된 장비 오른쪽에 아이콘으로 있습니다. 새로고침 아이콘("Re-read settings")은 연결을 유지한 채 초기 조회를 다시 보냅니다. 쓰기 뒤 장치 값을 확인할 때 씁니다.
+- **페이지와 주소 (검색엔진):** 홈, 제조사, 지원 모델마다 주소가 있고, 빌드가 각 주소의 HTML 파일을 미리 그려 둡니다. "FiiO BTR25 web control", "FiiO 웹 드라이버" 같은 검색에 맞는 페이지가 있게 하려는 것입니다.
+  - **주소** ([`src/routes.ts`](../apps/web/src/routes.ts)): 영어 `/`, `/<brand>/`, `/<brand>/<model>/`, 한국어는 같은 것을 `/ko/` 아래에. `<brand>`와 `<model>`은 모델 id의 두 반쪽(`fiio.btr25` → `/fiio/btr25/`)이라
+    id만큼 안정됩니다. 모든 페이지는 코어의 `models()`와 `unsupportedModels()`에서 만들어지므로 모델이나 제조사를 더하면 페이지도 생깁니다(목록을 손으로 쓰지 않음).
+    지원하지 않는 모델은 따로 페이지가 없고 제조사 페이지에 이유와 함께 나옵니다. 지원 모델이 없는 제조사(JCally)도 이유를 적은 제조사 페이지가 있습니다.
+  - **보이는 내용** ([`src/pages.ts`](../apps/web/src/pages.ts), 홈은 `start.ts`): 모델 페이지는 이동 경로, 사진(alt "FiiO BTR25"), "FiiO BTR25 web control"("… 웹 컨트롤") 제목과 Verified/Unverified,
+    한 문단 소개(PC·Mac의 Chrome·Edge, 별도 드라이버나 앱 설치 없음), Connect와 시뮬레이터, 바꿀 수 있는 것 전부(코어의 설정 정의와 EqSpec으로 만든 표: PEQ 밴드·범위·필터 종류, 전체 게인, 설정마다 값),
+    검증 상태(Unverified는 공식 앱 프로토콜로 만들었고 실기기로 확인하지 않았다는 말과 보고 링크), 필요한 것, 질문(드라이버가 아니라는 것, 휴대폰·Safari·Firefox, 공식 앱인지), 같은 제조사의 다른 모델,
+    "비공식, 제휴 없음" 문장입니다. 이름이 그렇게 생긴 모델은 다른 표기도 적습니다("DC-Tonfa" → "DC Tonfa", "DX5 II" → "DX5II").
+    제조사 페이지는 홈과 같은 카드·타일, 지원하지 않는 모델과 이유, 질문, 다른 제조사 링크입니다. 숨긴 글자나 검색엔진에만 보이는 글은 쓰지 않습니다(스팸 신호).
+    한국어 페이지는 제조사를 국내에서 쓰는 표기와 같이 씁니다("FiiO(피오)", "MOONDROP(수월우)"): [`src/brands.ts`](../apps/web/src/brands.ts)의 `BRAND_INFO`(제조사 id별 한국어 표기와 출처, 공식 앱 이름). 없는 제조사는 라틴 이름만.
+    "드라이버"는 정직하게 씁니다: 이 장비들은 OS에 들어 있는 USB 오디오 드라이버로 소리를 내고, DACctl은 드라이버가 아니라 설정을 바꾸는 웹 앱이라고 적습니다.
+  - **미리 그리기:** `pnpm build`의 마지막 단계 [`scripts/prerender.ts`](../apps/web/scripts/prerender.ts)가 네트워크와 브라우저 없이(CI의 Node 24) 앱 모듈을 Vite로 불러
+    [`src/static-site.ts`](../apps/web/src/static-site.ts)의 `generateSite()`로 빌드된 `dist/index.html`을 틀 삼아 모든 페이지를 씁니다: `dist/<brand>/<model>/index.html` 등 두 언어 전부,
+    `404.html`(GitHub Pages가 없는 주소에 보여 줌, `noindex`), `sitemap.xml`, `robots.txt`. 페이지마다 `<html lang>`, 제목, 셸의 고정 문구(`data-i18n`), 로고와 언어 링크, 본문 `#page`의 화면이 들어가므로
+    JavaScript 없이도 읽힙니다. 제품 사진 주소는 Vite 매니페스트에서 읽고(`build.manifest`, 읽은 뒤 지움), 사진은 og:image로 쓰도록 작아도 인라인하지 않습니다(`assetsInlineLimit`).
+    사이트맵의 `lastmod`는 마지막 커밋 날짜입니다. 자산 주소는 루트 기준(`base: "/"`)이라 어느 깊이의 페이지와 404.html에서도 맞습니다.
+  - **브라우저에서** ([`src/router.ts`](../apps/web/src/router.ts)): `#page`의 `data-route`가 지금 주소와 같으면 미리 그린 화면을 그대로 두고 버튼만 붙입니다(`hydratePage`, 깜빡임 없음).
+    다르면(개발 서버, 다른 언어의 404) 같은 함수로 그립니다. 같은 언어의 페이지 링크는 새로 불러오지 않고 그 자리에서 그리고 주소(`pushState`), 제목, 메타데이터, 언어 링크를 바꾸며 새 제목(h1)에 초점을 줍니다.
+    다른 언어, `?demo=`, 바깥 링크, 보조 키를 누른 클릭은 보통대로 엽니다. 장치가 열려 있으면 본문은 장치 화면이고 제목은 "FiiO BTR25 · DACctl"입니다.
+  - **메타데이터** ([`src/seo.ts`](../apps/web/src/seo.ts)): 페이지마다 다른 제목과 설명(두 언어), canonical(절대 주소), `hreflang` en/ko/x-default, Open Graph와 Twitter 카드(모델 페이지는 제품 사진, 홈은 앱 아이콘),
+    JSON-LD(홈은 `WebSite`와 `WebApplication`: 무료, WebHID가 필요한 브라우저, OS 목록. 제조사·모델 페이지는 `BreadcrumbList`). `meta keywords`는 쓰지 않습니다.
+    검색엔진 소유 확인 토큰(Google Search Console, 네이버 서치어드바이저, Bing)은 [`src/site-config.ts`](../apps/web/src/site-config.ts)의 `SITE_VERIFICATION`에 넣으면 모든 페이지에 들어가고, 비어 있으면 빠집니다.
+  - `test/site.test.ts`가 주소의 안정성과 중복, 페이지마다 언어·제목·설명·canonical·hreflang, 사이트맵이 페이지와 같은지, JavaScript 없이 모델 페이지에 제목과 설정 목록이 있는지 확인합니다.
 - **배포:** `main`에 푸시하면 `.github/workflows/pages.yml`이 `cargo test`, 웹 테스트, 빌드를 거쳐 `dist/`를 GitHub Pages에 올립니다.
   주소는 https://dac.leejaeyoung.org 입니다 (저장소 Pages 설정의 사용자 도메인, DNS는 Cloudflare의 CNAME `dac` → `jeyraof.github.io`).
   WebHID는 HTTPS에서만 동작하므로 Pages의 "Enforce HTTPS"를 켜 둡니다. 워크플로의 `wasm-bindgen` CLI 버전은 `Cargo.lock`에서 읽습니다.

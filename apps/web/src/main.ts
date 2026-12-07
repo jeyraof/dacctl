@@ -14,14 +14,18 @@ import { type Control, createControl } from "./controls.ts";
 import { unsupportedText, warningText } from "./core-text.ts";
 import { createDeviceList, deviceImage, verifiedMark } from "./devices.ts";
 import { createEqPanel, EQ_PANEL_SETTINGS, type EqPanel } from "./eq.ts";
-import { t, tNodes } from "./i18n.ts";
+import { lang, t, tNodes } from "./i18n.ts";
 import { setTip } from "./icons.ts";
 import { type HidLink, WebHidLink } from "./link.ts";
 import { demoName, findSimulator } from "./mocks/index.ts";
+import { isPlainClick, startRouter } from "./router.ts";
+import { createSite, modelPath } from "./routes.ts";
+import { deviceTitle } from "./seo.ts";
 import { type LogEntry, Session, SessionError } from "./session.ts";
 import { setupShell } from "./shell.ts";
-import { createStartScreen } from "./start.ts";
+import { reportUrl } from "./site-config.ts";
 import { type HidBlocker, hidBlocker, hidBlockerText } from "./support.ts";
+import { simulatorHref, type ViewContext } from "./view.ts";
 
 // The sidebar, language and theme buttons work while the wasm core is still loading.
 const shell = setupShell();
@@ -37,7 +41,7 @@ const ui = {
   connect: byId<HTMLButtonElement>("connect"),
   notice: byId("notice"),
   content: byId("content"),
-  start: byId("start"),
+  page: byId("page"),
   deviceList: byId("device-list"),
   device: byId("device"),
   deviceImage: byId<HTMLImageElement>("device-image"),
@@ -155,13 +159,9 @@ function hex4(n: number): string {
   return `0x${n.toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
-/** A new GitHub issue from the device report form, with the model filled in if given. */
-function reportUrl(modelId?: string): string {
-  const query = new URLSearchParams({ template: "device-report.yml", ...(modelId ? { model: modelId } : {}) });
-  return `https://github.com/jeyraof/dacctl/issues/new?${query}`;
-}
-
 const unsupported = unsupportedModels();
+const site = createSite(models(), unsupported);
+const view: ViewContext = { site, lang, image: deviceImage, demo: demoName };
 
 const heroVerified = verifiedMark(true);
 ui.deviceNameRow.append(heroVerified);
@@ -338,9 +338,10 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
     }),
   );
   ui.eqSlot.replaceChildren(...(eq ? [eq.root] : []));
-  ui.start.hidden = true;
+  ui.page.hidden = true;
   ui.device.hidden = false;
   ui.connect.hidden = true;
+  router.applyHead();
   // The start screen may have been scrolled far down; the device page starts at its top.
   ui.content.scrollTop = 0;
   logInfo("info", `opened ${model.vendor} ${model.name}${hid ? "" : " (simulated)"}`);
@@ -385,9 +386,10 @@ async function stop(): Promise<void> {
   ui.device.hidden = true;
   ui.eqSlot.replaceChildren();
   deviceList.setActive(null);
-  ui.start.hidden = false;
+  ui.page.hidden = false;
   ui.connect.hidden = false;
   ui.content.scrollTop = 0;
+  router.applyHead();
   logInfo("info", "closed");
 }
 
@@ -480,9 +482,9 @@ async function requestDevice(model?: ModelInfo): Promise<void> {
  */
 async function openModel(model: ModelInfo): Promise<void> {
   if (active?.modelId === model.id || connecting) return;
-  const demoValue = demoName(model.id);
-  if (active && !active.hid && demoValue) {
-    location.search = `?demo=${demoValue}`;
+  const simulatorPage = simulatorHref(view, model.id);
+  if (active && !active.hid && simulatorPage) {
+    location.assign(simulatorPage);
     return;
   }
   if (blocker) return explainBlocker(blocker);
@@ -501,10 +503,17 @@ async function openModel(model: ModelInfo): Promise<void> {
 
 // Page setup
 
+// Each row links to its model's page. While a device is open, a click switches to the clicked model as
+// before (keeping the open one until another is chosen) instead of following the link.
 const deviceList = createDeviceList({
   models: models(),
   unsupported,
-  onPick: (model) => void openModel(model),
+  href: (model) => modelPath(site, model.id, lang),
+  onPick: (model, event) => {
+    if (!active || !isPlainClick(event)) return;
+    event.preventDefault();
+    void openModel(model);
+  },
   reportUrl: reportUrl(),
 });
 ui.deviceList.replaceChildren(deviceList.root);
@@ -515,21 +524,32 @@ function connectDevice(): void {
   else void requestDevice();
 }
 
-// Its model cards and tiles connect as the sidebar's rows do; every model also offers its simulator.
-const startScreen = createStartScreen({
-  models: models(),
-  unsupported,
-  blocker: blocker && hidBlockerText(blocker),
-  onConnect: (model) => (model ? void openModel(model) : connectDevice()),
-  onShowUnsupported: () => {
-    shell.expandSidebar();
-    deviceList.revealSection("unsupported");
-  },
-});
-ui.start.append(startScreen.root);
+const simulator = demo === null ? undefined : findSimulator(demo);
 
-// Switching the language reloads the page: a device reconnects and is read again, a simulator restarts,
-// and the log stays. Only EQ edits not applied yet would be lost, so the user is asked first.
+// The page at this address (home, a brand, a model), shown while no device is open. Its Connect buttons
+// work as the sidebar's rows did: a model's opens that model, the home page's any supported device.
+const router = startRouter({
+  ctx: view,
+  container: ui.page,
+  scroller: ui.content,
+  blocker: blocker && hidBlockerText(blocker),
+  handlers: {
+    onConnect: (model) => (model ? void openModel(model) : connectDevice()),
+    onShowUnsupported: () => {
+      shell.expandSidebar();
+      deviceList.revealSection("unsupported");
+    },
+  },
+  simulatedModel: simulator?.modelId ?? null,
+  titleOverride: () => {
+    const open = active && site.models.find((m) => m.id === active?.modelId);
+    return open ? deviceTitle(open) : null;
+  },
+  onNavigate: () => shell.updateLanguageLink(),
+});
+
+// Switching the language loads this page in the other language: a device reconnects and is read again, a
+// simulator restarts, and the log stays. Only EQ edits not applied yet would be lost, so the user is asked.
 shell.guardLanguageSwitch(() => !active?.eq?.hasUnappliedEdits() || confirm(t("shell.langUnapplied")));
 
 deviceList.disconnect.addEventListener("click", () => void stop());
@@ -559,7 +579,6 @@ if (blocker) {
   });
 }
 
-const simulator = demo === null ? undefined : findSimulator(demo);
 if (simulator) {
   void start(simulator.create(), simulator.modelId, null);
 } else if (!blocker) {
