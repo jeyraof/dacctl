@@ -269,13 +269,17 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성, 페이지 미리 그리
   선택 창이 돌려준 장치가 지원 모델이 아닐 때와, 고른 장치를 열지 못했을 때의 알림도 같습니다.
   - **Protocol log:** 페이지를 연 뒤 첫 시도 앞에 환경 한 줄(`environment: Google Chrome 158.0.7400.50 on Android 16.0.0 (mobile)`. Client Hints가 없으면 `environment: userAgent "…"`),
     그리고 단계마다 한 줄을 영어로 적습니다: 시도(`connect FiiO BTR25`, `connect any supported device`, WebHID를 쓸 수 없으면 그 이유), `getDevices: 1 granted device`,
-    `requestDevice: picker with 3 filters`, 선택 창의 결과(`requestDevice: no device chosen`, `requestDevice: 1 device chosen: "FIIO BTR25" (VID 0x2972, PID 0x0095)`),
-    오류는 `DOMException` 이름과 함께(`getDevices failed: NotSupportedError: …`), 열지 못한 장치(`could not open …`). 이 줄들은 이 브라우저 안에만 있고 어디로도 보내지 않습니다.
-  - **선택 창이 장치 없이 닫힘:** 컴퓨터에서는 사용자가 닫은 것이므로 알림 없이 로그 한 줄만 남깁니다.
-    Android(`Platform.android`)에서는 선택 창이 아예 뜨지 않았을 수도 있으므로, 고른 장치가 없다는 말과 함께 "선택 창이 뜨지 않았다면 이 휴대폰에서는 WebHID가 동작하지 않을 수 있고,
-    Android 17 이상과 Chrome 158 이상이 필요하다"고 알리고, 알 수 있으면 이 휴대폰의 버전("이 휴대폰: Android 16, Chrome 158")을 붙입니다.
-    Android에서 `getDevices`나 `requestDevice`가 거부될 때도 오류 문구 뒤에 같은 안내를 붙입니다. 버전이 조건을 넘어도 문구는 같고, 시도는 늘 그대로 합니다.
-    문구는 [`src/connect-text.ts`](../apps/web/src/connect-text.ts)(`noDeviceNotice`, `connectErrorNotice`, 로그 줄)에 있고 `test/connect-text.test.ts`가 확인합니다.
+    `requestDevice: picker with 3 filters`, 선택 창의 결과와 걸린 시간(`requestDevice: no device chosen (after 1043 ms)`,
+    `requestDevice: 1 device chosen (after 3120 ms): "FIIO BTR25" (VID 0x2972, PID 0x0095)`, 선택 창이 열리지 않았으면 `requestDevice: no device chosen (after 2 ms): no picker opened`),
+    오류는 `DOMException` 이름과 함께(`getDevices failed: NotSupportedError: …`, `requestDevice failed (after 2 ms): …`), 열지 못한 장치(`could not open …`). 이 줄들은 이 브라우저 안에만 있고 어디로도 보내지 않습니다.
+  - **장치 없이 돌아온 선택 창:** `requestDevice()`에 걸린 시간을 재서 둘을 가릅니다. 기준은 `PICKER_MIN_MS`(250 ms) 하나입니다.
+    - **250 ms보다 빨리 빈 목록:** 선택 창이 열리지 않은 것입니다. 사람이 그보다 빨리 창을 열고 닫을 수는 없습니다(Galaxy Z Fold7에서 2~3 ms, 아래 "전송 방식별 플랫폼 지원").
+      어느 플랫폼에서나 브라우저가 장치 선택 창을 열지 않았다고 분명히 알립니다. 컴퓨터에서는 사이트 설정의 "HID 기기"(HID devices)나 브라우저 정책이 막고 있을 수 있다고 덧붙이고,
+      Android(`Platform.android`)에서는 "Android에서 WebHID는 Android 17 이상의 Chrome 158 이상이 필요하고, 아직 모든 휴대폰에서 되지는 않을 수 있다"와 알 수 있으면 이 휴대폰의 버전("이 휴대폰: Android 17, Chrome 158")을 붙입니다.
+    - **250 ms 이상 걸린 빈 목록:** 사용자가 창을 닫은 것이므로 Android를 포함해 어디서나 알림 없이 로그 한 줄만 남깁니다.
+    - Android에서 `getDevices`나 `requestDevice`가 거부될 때(`SecurityError` 말고)는 브라우저의 오류 문구 뒤에 같은 Android 안내를 붙입니다.
+      버전이 조건을 넘어도 문구는 같고, 시도는 늘 그대로 합니다.
+    문구는 [`src/connect-text.ts`](../apps/web/src/connect-text.ts)(`PICKER_MIN_MS`, `noDeviceNotice`, `connectErrorNotice`, 로그 줄)에 있고 `test/connect-text.test.ts`가 확인합니다.
   - **페이지를 열 때 다시 연결:** 이미 허용한 장치가 있을 때만 로그에 남기고(`reconnect: …`), `getDevices`가 거부되면 로그에만 적습니다. 처음 화면에서는 알림을 띄우지 않고, 사용자가 연결을 시도할 때 설명합니다.
 - **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 앱의 링크는 모델 페이지에 붙여 씁니다(`/ibasso/dc-tonfa/?demo=tonfa`). 어느 주소에 붙여도 되고, 예전 링크(`/?demo=tonfa`)와 줄임 이름
   `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`도 됩니다. 시뮬레이터 중에 사이드바에서 다른 모델을 누르면 그 모델의 시뮬레이터 주소로 갑니다.
@@ -336,7 +340,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성, 페이지 미리 그리
 
 | 전송 | Chrome (PC) | Chrome (Android) | 데스크톱 네이티브 | Android 앱 | iOS 앱 |
 | --- | --- | --- | --- | --- | --- |
-| USB HID | ✅ WebHID | ⚠️ WebHID: Chrome 158 이상, Android 17 이상 (미확인, 아래 참고) | ✅ hidapi | ✅ `UsbManager` | ❌ (아래 참고) |
+| USB HID | ✅ WebHID | ⚠️ WebHID: Chrome 158 이상, Android 17 이상. Galaxy Z Fold7(Android 17, Chrome 158)에서는 선택 창이 열리지 않음 (실기기 확인, 아래 참고) | ✅ hidapi | ✅ `UsbManager` | ❌ (아래 참고) |
 | BLE GATT | ✅ Web Bluetooth (OS별 차이 확인 필요) | ✅ Web Bluetooth | ✅ btleplug | ✅ | ✅ CoreBluetooth |
 | USB 벤더 전송 (control/bulk) | ✅ WebUSB | ✅ WebUSB | ✅ rusb | ✅ `UsbManager` | ❌ |
 
@@ -350,7 +354,19 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성, 페이지 미리 그리
   USB와 Bluetooth HID를 모두 다루고, WebView는 지원하지 않는다고 적혀 있습니다.
   그보다 낮은 Android나 Chrome에서 `navigator.hid`가 아예 없는지, 있지만 `getDevices()`·`requestDevice()`가 거부하거나 빈 목록을 돌려주는지는 출처가 없습니다.
   웹앱은 어느 쪽이든 기능 검사대로 시도하고, 실패하면 이 조건을 알립니다(위 "연결 시도가 말없이 끝나지 않게").
-  검증 상태: 미확인. Android에서 장비를 연결해 본 적이 아직 없습니다.
+  - **실기기 확인 (2026-12-07): 이 휴대폰에서는 WebHID가 동작하지 않습니다.** 조건을 맞춘 휴대폰에서도 선택 창이 열리지 않았습니다.
+    - 휴대폰: Samsung Galaxy Z Fold7 (SM-F966N), Android 17.0.0, Chrome 158.0.8127.107. 장비: FiiO BTR25를 USB로 연결.
+    - `chrome://flags`의 "WebHID on Android": Default로 한 번, Enabled로 바꾸고 Chrome을 다시 시작해 한 번. 결과는 같았습니다.
+    - Chrome 사이트 설정: "HID 기기"와 USB 모두 "우선 확인"(막지 않음).
+    - `"hid" in navigator`는 `true`, 권한 정책도 `hid`를 허용합니다. `getDevices()`는 `[]`.
+    - `requestDevice()`는 선택 창 없이 2~3 ms 만에 `[]`를 돌려줍니다. 필터가 `[]`, `[{vendorId: 0x2972}]`, `[{vendorId: 0x2972, productId: 0x0095}]`일 때 모두 같습니다.
+      웹앱의 Protocol log(BTR25 페이지)에도 `getDevices: 0 granted devices`, `requestDevice: picker with 1 filter`, `requestDevice: no device chosen`이 같은 밀리초에 찍혔습니다.
+    - `chrome://device-log`에는 `USBUser: USB device added: vendor=10610 "FIIO", product=149 "FIIO BTR25"` 한 줄뿐이고 HID 항목은 없습니다.
+    - WebUSB 선택 창(`navigator.usb.requestDevice({filters: []})`)은 열리고 "FIIO BTR25"(VID 0x2972, PID 0x0095)가 보입니다.
+      인터페이스 0은 클래스 0x03(HID), 인터페이스 1과 2는 클래스 0x01(오디오, 서브클래스 1과 2, 프로토콜 0x20)입니다. Chrome의 WebUSB는 HID와 오디오 인터페이스를 페이지가 쓰지 못하게 막으므로 이 길로도 쓸 수 없습니다.
+    - 결론: 이 휴대폰에서 Chrome의 USB 층은 BTR25를 보지만 WebHID 층은 장치를 내놓지 않고, 선택 창도 열지 않습니다. 웹앱이 고칠 수 있는 문제가 아닙니다.
+      웹앱은 이 경우(빈 목록이 `PICKER_MIN_MS`보다 빨리 옴)를 알아보고 선택 창이 열리지 않았다고 알립니다.
+  - 검증 상태: 실기기 확인 (위 휴대폰 한 대, 동작하지 않음). Android에서 WebHID로 장비를 연결해 본 적은 아직 없습니다.
 - **WebUSB는 여전히 HID 인터페이스에 접근할 수 없게 막혀 있습니다.** 그래서 Android 17이나 Chrome 158보다 낮은 Android에서 USB HID 장비를 쓰려면 네이티브 앱이 필요합니다.
 - WebHID와 Web Bluetooth는 HTTPS(또는 `localhost`)에서만 동작하고, 장치 선택 창은 사용자 동작(클릭)으로만 열 수 있습니다.
 

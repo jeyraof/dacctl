@@ -14,7 +14,8 @@ import { type Lang, lang, type MessageKey, translate } from "./i18n.ts";
  *   there too, so this is checked first: the browser itself may be fine.
  * - `unsupported`: the browser has no WebHID (Firefox, Safari, the browsers on iPhone and iPad).
  * - `unsupportedAndroid`: the same on Android, where Chrome has WebHID from version 158 on Android 17 and
- *   later (Chrome 158 release notes, 2026-11; not yet tried with a device).
+ *   later (Chrome 158 release notes, 2026-11). On the one phone tried so far, its picker didn't open
+ *   (docs/architecture.md).
  * - `blocked`: a permissions policy disallows `hid`, as for a page embedded in another site's frame
  *   without `allow="hid"`.
  */

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  after,
   chosenLine,
   connectErrorNotice,
   connectFailedNotice,
@@ -9,15 +10,18 @@ import {
   hex4,
   noDeviceNotice,
   openFailedNotice,
+  PICKER_MIN_MS,
+  pickerShown,
 } from "../src/connect-text.ts";
 import type { Platform } from "../src/platform.ts";
 
+/** The phone of the real-device check (2026-12-07): Galaxy Z Fold7, Android 17.0.0, Chrome 158.0.8127.107. */
 const ANDROID: Platform = {
   source: "userAgentData",
   android: true,
-  browser: { name: "Google Chrome", version: "158.0.7400.50" },
+  browser: { name: "Google Chrome", version: "158.0.8127.107" },
   os: "Android",
-  osVersion: "16.0.0",
+  osVersion: "17.0.0",
   mobile: true,
   userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
 };
@@ -48,38 +52,76 @@ describe("log lines", () => {
     expect(errorText("oops")).toBe("oops");
   });
 
+  it("give times in whole milliseconds", () => {
+    expect(after(2.4)).toBe("after 2 ms");
+    expect(after(1043.6)).toBe("after 1044 ms");
+  });
+
   it("describe a device by product string and USB ids", () => {
     expect(deviceText(BTR25)).toBe('"FIIO BTR25" (VID 0x2972, PID 0x0095)');
     expect(deviceText({ productName: "", vendorId: 1, productId: 2 })).toBe("unnamed device (VID 0x0001, PID 0x0002)");
   });
 
-  it("say what the picker returned", () => {
-    expect(chosenLine([])).toBe("requestDevice: no device chosen");
-    expect(chosenLine([BTR25])).toBe('requestDevice: 1 device chosen: "FIIO BTR25" (VID 0x2972, PID 0x0095)');
-    expect(chosenLine([BTR25, BTR25])).toMatch(/^requestDevice: 2 devices chosen: "FIIO BTR25" .*, "FIIO BTR25" /);
+  it("say what the picker returned, how soon, and when it can't have opened", () => {
+    // The Galaxy Z Fold7: no device in 2 to 3 ms, and no picker on screen.
+    expect(chosenLine([], 2)).toBe("requestDevice: no device chosen (after 2 ms): no picker opened");
+    expect(chosenLine([], 1043)).toBe("requestDevice: no device chosen (after 1043 ms)");
+    expect(chosenLine([BTR25], 3120)).toBe('requestDevice: 1 device chosen (after 3120 ms): "FIIO BTR25" (VID 0x2972, PID 0x0095)');
+    expect(chosenLine([BTR25, BTR25], 900)).toMatch(/^requestDevice: 2 devices chosen \(after 900 ms\): "FIIO BTR25" .*, "FIIO BTR25" /);
+  });
+});
+
+describe("pickerShown", () => {
+  it("takes an empty result sooner than PICKER_MIN_MS for a picker that never opened", () => {
+    expect(PICKER_MIN_MS).toBe(250);
+    expect(pickerShown(0, 2)).toBe(false);
+    expect(pickerShown(0, PICKER_MIN_MS - 1)).toBe(false);
+    expect(pickerShown(0, PICKER_MIN_MS)).toBe(true);
+    expect(pickerShown(0, 1043)).toBe(true);
+    // A chosen device means a picker, however quick (as a test fake can be).
+    expect(pickerShown(1, 2)).toBe(true);
   });
 });
 
 describe("noDeviceNotice", () => {
-  it("is nothing off Android: closing the picker is the user's choice", () => {
-    expect(noDeviceNotice(DESKTOP, "en")).toBeNull();
-    expect(noDeviceNotice(DESKTOP, "ko")).toBeNull();
+  it("says nothing when the user closed the picker, on any platform", () => {
+    for (const platform of [DESKTOP, ANDROID, ANDROID_UNKNOWN]) {
+      for (const lang of ["en", "ko"] as const) {
+        expect(noDeviceNotice(PICKER_MIN_MS, platform, lang)).toBeNull();
+        expect(noDeviceNotice(1043, platform, lang)).toBeNull();
+      }
+    }
   });
 
-  it("tells Android what WebHID needs, with the phone's versions", () => {
-    expect(noDeviceNotice(ANDROID, "en")).toBe(
-      "No device was chosen. If no device picker appeared, WebHID may not work on this phone: it needs Android 17 or later and Chrome 158 or later (this phone: Android 16, Chrome 158).",
+  it("says plainly that a computer's browser did not open its picker, and what may block it", () => {
+    expect(noDeviceNotice(2, DESKTOP, "en")).toBe(
+      "The browser did not open its device picker. Access to HID devices may be blocked in this site's settings (HID devices) or by a browser policy.",
     );
-    expect(noDeviceNotice(ANDROID, "ko")).toBe(
-      "고른 장치가 없어요. 장치 선택 창이 뜨지 않았다면 이 휴대폰에서는 WebHID가 동작하지 않을 수 있어요. Android 17 이상과 Chrome 158 이상이 필요해요(이 휴대폰: Android 16, Chrome 158).",
+    expect(noDeviceNotice(2, DESKTOP, "ko")).toBe(
+      "브라우저가 장치 선택 창을 열지 않았어요. 이 사이트의 설정('HID 기기')이나 브라우저 정책이 HID 장치 접근을 막고 있을 수 있어요.",
+    );
+  });
+
+  it("tells Android what WebHID needs there, with the phone's versions", () => {
+    expect(noDeviceNotice(2, ANDROID, "en")).toBe(
+      "The browser on this phone did not open its device picker. On Android, WebHID needs Chrome 158 or later on Android 17 or later, and may not work on every phone yet (this phone: Android 17, Chrome 158).",
+    );
+    expect(noDeviceNotice(2, ANDROID, "ko")).toBe(
+      "이 휴대폰의 브라우저가 장치 선택 창을 열지 않았어요. Android에서 WebHID는 Android 17 이상의 Chrome 158 이상이 필요하고, 아직 모든 휴대폰에서 되지는 않을 수 있어요(이 휴대폰: Android 17, Chrome 158).",
     );
   });
 
   it("leaves the versions out when it doesn't know them", () => {
-    expect(noDeviceNotice(ANDROID_UNKNOWN, "en")).toBe(
-      "No device was chosen. If no device picker appeared, WebHID may not work on this phone: it needs Android 17 or later and Chrome 158 or later.",
+    expect(noDeviceNotice(2, ANDROID_UNKNOWN, "en")).toBe(
+      "The browser on this phone did not open its device picker. On Android, WebHID needs Chrome 158 or later on Android 17 or later, and may not work on every phone yet.",
     );
-    expect(noDeviceNotice(ANDROID_UNKNOWN, "ko")).not.toContain("이 휴대폰:");
+    expect(noDeviceNotice(2, ANDROID_UNKNOWN, "ko")).not.toContain("이 휴대폰:");
+  });
+
+  it("doesn't hedge on whether a picker appeared", () => {
+    for (const platform of [DESKTOP, ANDROID]) {
+      for (const lang of ["en", "ko"] as const) expect(noDeviceNotice(2, platform, lang)).not.toMatch(/If no device picker|뜨지 않았다면/);
+    }
   });
 });
 
@@ -108,12 +150,12 @@ describe("connectErrorNotice", () => {
     expect(connectFailedNotice("Something failed", "ko")).toBe("연결하지 못했어요: Something failed.");
   });
 
-  it("adds what WebHID needs on Android", () => {
+  it("adds what WebHID needs on Android, whether or not a picker was asked for", () => {
     expect(connectErrorNotice("getDevices", "WebHID is not supported.", ANDROID, "en")).toBe(
-      "Could not connect: WebHID is not supported. If no device picker appeared, WebHID may not work on this phone: it needs Android 17 or later and Chrome 158 or later (this phone: Android 16, Chrome 158).",
+      "Could not connect: WebHID is not supported. On Android, WebHID needs Chrome 158 or later on Android 17 or later, and may not work on every phone yet (this phone: Android 17, Chrome 158).",
     );
     expect(connectErrorNotice("requestDevice", "NotSupportedError", ANDROID_UNKNOWN, "ko")).toBe(
-      "연결하지 못했어요: NotSupportedError. 장치 선택 창이 뜨지 않았다면 이 휴대폰에서는 WebHID가 동작하지 않을 수 있어요. Android 17 이상과 Chrome 158 이상이 필요해요.",
+      "연결하지 못했어요: NotSupportedError. Android에서 WebHID는 Android 17 이상의 Chrome 158 이상이 필요하고, 아직 모든 휴대폰에서 되지는 않을 수 있어요.",
     );
   });
 });

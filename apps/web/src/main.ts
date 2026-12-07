@@ -11,6 +11,7 @@ import init, {
 } from "../wasm/dacctl_wasm.js";
 import { modelParams, track, unsupportedParams } from "./analytics.ts";
 import {
+  after,
   chosenLine,
   connectErrorNotice,
   connectFailedNotice,
@@ -454,8 +455,8 @@ async function connectHid(device: HIDDevice, modelId: string, answers = false): 
 
 // Each attempt to connect ends with a device opened, a notice, or at least its lines in the Protocol log,
 // which records every step (in English, like the rest of the log, and never sent anywhere). A browser whose
-// WebHID doesn't work, as on Android before Chrome 158 and Android 17, may fail at any of them, or show no
-// picker at all.
+// WebHID doesn't work may fail at any of them, or return from the picker at once without showing it, as
+// Chrome 158 did on a Galaxy Z Fold7 with Android 17.
 
 let environmentLogged: Promise<void> | undefined;
 
@@ -482,9 +483,12 @@ function attempt(run: () => Promise<void>): void {
   });
 }
 
-/** `step` of an attempt rejected: logged with the error's name, and explained in the notice. */
-async function stepFailed(step: "getDevices" | "requestDevice", error: unknown): Promise<void> {
-  logInfo("error", `${step} failed: ${errorText(error)}`);
+/**
+ * `step` of an attempt rejected (`elapsedMs` after it was called, if timed): logged with the error's name,
+ * and explained in the notice.
+ */
+async function stepFailed(step: "getDevices" | "requestDevice", error: unknown, elapsedMs?: number): Promise<void> {
+  logInfo("error", `${step} failed${elapsedMs === undefined ? "" : ` (${after(elapsedMs)})`}: ${errorText(error)}`);
   // A permissions policy that `hidBlocker` could not see.
   if (isSecurityError(error)) return explainBlocker("blocked");
   answerAttempt(connectErrorNotice(step, uiMessage(error), await details));
@@ -499,16 +503,19 @@ async function requestDevice(model?: ModelInfo): Promise<void> {
     ? [...model.hidIds.map(({ vendorId, productId }) => ({ vendorId, productId })), ...model.nameFilters]
     : hidFilters();
   logInfo("info", `requestDevice: picker with ${count(filters.length, "filter")}`);
+  // Timed: an empty result sooner than a person could close the picker means it never opened.
+  const called = performance.now();
   let devices: HIDDevice[];
   try {
     devices = await navigator.hid.requestDevice({ filters });
   } catch (error) {
-    return stepFailed("requestDevice", error);
+    return stepFailed("requestDevice", error, performance.now() - called);
   }
-  logInfo("info", chosenLine(devices));
+  const elapsed = performance.now() - called;
+  logInfo("info", chosenLine(devices, elapsed));
   if (devices.length === 0) {
-    // Closing the picker is the user's choice; on Android, it may also not have shown at all.
-    const text = noDeviceNotice(await details);
+    // A picker the user closed needs no answer; one that never opened is explained.
+    const text = noDeviceNotice(elapsed, await details);
     if (text) answerAttempt(text);
     return;
   }

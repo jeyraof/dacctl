@@ -6,6 +6,18 @@ import { type Platform, versionsText } from "./platform.ts";
  * log, and the notices for an attempt that opened no device, in the page's language. Pure, for tests.
  */
 
+/**
+ * A device picker that returns no device sooner than this (ms) never opened: nobody can open and close one
+ * that fast. A slower empty result is the user closing it. On a Galaxy Z Fold7 (Android 17, Chrome 158,
+ * 2026-12-07), `requestDevice` returned no device in 2 to 3 ms and no picker appeared.
+ */
+export const PICKER_MIN_MS = 250;
+
+/** Whether the device picker was shown, judging by how many devices it returned and how long it took. */
+export function pickerShown(devices: number, elapsedMs: number): boolean {
+  return devices > 0 || elapsedMs >= PICKER_MIN_MS;
+}
+
 /** A USB id as the log and the notices write it: "0x2972". */
 export function hex4(n: number): string {
   return `0x${n.toString(16).toUpperCase().padStart(4, "0")}`;
@@ -22,6 +34,11 @@ export function errorText(error: unknown): string {
   return error.message ? `${error.name}: ${error.message}` : error.name;
 }
 
+/** How long a call took, as the log says it: "after 2 ms". */
+export function after(elapsedMs: number): string {
+  return `after ${Math.round(elapsedMs)} ms`;
+}
+
 type DeviceIds = Pick<HIDDevice, "productName" | "vendorId" | "productId">;
 
 /** A HID device as the log shows it: its product string and USB ids. */
@@ -30,10 +47,15 @@ export function deviceText(device: DeviceIds): string {
   return `${name} (VID ${hex4(device.vendorId)}, PID ${hex4(device.productId)})`;
 }
 
-/** The log line for what the device picker returned. */
-export function chosenLine(devices: readonly DeviceIds[]): string {
-  if (devices.length === 0) return "requestDevice: no device chosen";
-  return `requestDevice: ${count(devices.length, "device")} chosen: ${devices.map(deviceText).join(", ")}`;
+/**
+ * The log line for what the device picker returned after `elapsedMs`; for no device sooner than
+ * `PICKER_MIN_MS`, also that no picker opened.
+ */
+export function chosenLine(devices: readonly DeviceIds[], elapsedMs: number): string {
+  if (devices.length > 0) {
+    return `requestDevice: ${count(devices.length, "device")} chosen (${after(elapsedMs)}): ${devices.map(deviceText).join(", ")}`;
+  }
+  return `requestDevice: no device chosen (${after(elapsedMs)})${pickerShown(0, elapsedMs) ? "" : ": no picker opened"}`;
 }
 
 /** `text` without a final full stop, to end a sentence of a message that adds its own. */
@@ -54,8 +76,8 @@ export function openFailedNotice(name: string | undefined, error: string, langua
 }
 
 /**
- * On Android, what WebHID needs there, with the phone's versions when known: said after an attempt that
- * opened no device, since a browser whose WebHID doesn't work may show no picker at all.
+ * On Android, what WebHID needs there, and that it may not work on every phone yet, with the phone's
+ * versions when known. Said after an attempt on Android that opened no device.
  */
 function androidHint(platform: Platform, language: Lang): string {
   const versions = versionsText(platform);
@@ -63,11 +85,15 @@ function androidHint(platform: Platform, language: Lang): string {
 }
 
 /**
- * The notice when the device picker returned no device: on Android, that none was chosen and what WebHID
- * needs there; elsewhere `null`, as closing the picker is the user's own choice (the log still says so).
+ * The notice when the device picker returned no device after `elapsedMs`. Sooner than `PICKER_MIN_MS`, it
+ * never opened: the notice says so, and why that may be (the site's settings or a policy on a computer,
+ * WebHID itself on Android). Later, the user closed it: `null`, nothing to say (the log has its line).
  */
-export function noDeviceNotice(platform: Platform, language: Lang = lang): string | null {
-  return platform.android ? `${translate(language, "notice.noDevice")} ${androidHint(platform, language)}` : null;
+export function noDeviceNotice(elapsedMs: number, platform: Platform, language: Lang = lang): string | null {
+  if (pickerShown(0, elapsedMs)) return null;
+  return platform.android
+    ? `${translate(language, "notice.noPickerAndroid")} ${androidHint(platform, language)}`
+    : translate(language, "notice.noPicker");
 }
 
 /**
