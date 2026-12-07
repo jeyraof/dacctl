@@ -134,7 +134,7 @@ pub fn run(d: &mut dyn Driver, requests: Vec<Request>, mut answer: impl FnMut(&[
     let mut queue: VecDeque<Request> = requests.into();
     while let Some(request) = queue.pop_front() {
         let replies = answer(request.packet.data());
-        if request.reply.is_some() {
+        if request.reply.is_some() && !request.reply_optional() {
             assert!(replies.iter().any(|r| request.is_reply(0, r)), "no reply to {:02X?}", request.packet.data());
         }
         for reply in replies {
@@ -253,7 +253,8 @@ impl<D: Device> Wire<D> {
                 return true;
             }
         }
-        false
+        // A reply the device may leave out: the runner goes on.
+        request.reply_optional()
     }
 
     /// Sends `requests` in order, each followed by what [`Driver::take_requests`] returns. Returns how many

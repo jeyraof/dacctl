@@ -2169,6 +2169,7 @@ impl Driver for Dx1IiDriver {
                 ]
             }
             ActionId::SceneSave => vec![echoed(CMD_SCENE_SAVE, scene)],
+            _ => return Err(Error::UnsupportedAction(id)),
         })
     }
 
@@ -2194,7 +2195,7 @@ impl Driver for Dx1IiDriver {
         match id {
             ActionId::SceneSave if self.output.is_some_and(|o| o.fixed) => Some(&SCENE_SAVE_FIXED),
             ActionId::SceneSave => Some(&SCENE_SAVE),
-            ActionId::SceneRecall => None,
+            _ => None,
         }
     }
 

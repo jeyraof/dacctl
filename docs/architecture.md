@@ -41,8 +41,9 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | `Driver::handle_input(report_id, bytes)` | 입력 리포트를 해석해 상태 갱신 목록(`Update`: 설정 값, 펌웨어, EQ, 사용자에게 보일 경고)을 돌려줌. 번호 없는 리포트의 `report_id`는 0 |
 | `Driver::take_requests()` | 방금 알게 된 것 때문에 필요한 요청 (밴드 수를 읽은 뒤의 밴드 읽기 등). 러너가 요청마다 부름 |
 | `DeviceModel.eq`, `Driver::eq()`, `Driver::set_eq(eq)` | 파라메트릭 EQ가 있는 장비의 범위, 현재 값, 적용 요청. 밴드 계산과 응답 곡선은 `eq` 모듈 |
-| `Request` | 보낼 바이트, 응답 판별 규칙(입력 리포트, 또는 보낸 뒤 읽는 기능 리포트), 타임아웃, 재시도 횟수, 다음 요청까지 기다릴 시간(`settle_ms`) |
+| `Request` | 보낼 바이트, 응답 판별 규칙(입력 리포트, 또는 보낸 뒤 읽는 기능 리포트), 타임아웃, 재시도 횟수, 다음 요청까지 기다릴 시간(`settle_ms`). 장치가 빠뜨릴 수 있는 응답(`ReplyMatch::Optional`, 예: TOPPING E50 II 쓰기의 되풀이)은 오지 않아도 실패가 아님 |
 | `Driver::keepalive()` | 연결해 있는 동안 주기적으로 보낼 요청과 주기(`Keepalive`). 공식 앱이 하트비트를 보내는 장비(TOPPING)만. 코어는 타이머가 없으므로 러너가 보냄 |
+| `Driver::close_requests()` | 러너가 장치를 닫기 전에 한 번 보낼 요청 (공식 앱이 연결을 끊을 때 보내는 명령, 예: TOPPING E50 II의 `1111`). 응답을 기다리지 않음. 기본은 없음 |
 | `SettingKind::Mask`, `SettingKind::Status` | 여러 항목을 고르는 설정(값 = 비트 마스크, `min_set`개 이상 남김. 예: TOPPING DX1 II 전환 항목)과 읽기만 하는 값(`Status::SampleRate`, 코드표 `Status::Choices`). 웹앱은 체크 버튼 묶음과 표시 칸으로 그림 |
 | `Driver::actions()`, `Driver::act(id, value)` | 설정이 아닌 한 번짜리 동작(`ActionSpec`: 씬 불러오기·저장 등, 값마다 버튼, 확인 문구 `Confirm`, 뒤에 할 일 `AfterAction`) |
 | `Driver::sections()` | 공식 앱의 화면 묶음과 순서(`Section`: 제목, 안내 문구, 설정·동작). 비어 있으면 한 묶음 |
@@ -62,7 +63,7 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 
 1. 장치를 열고 입력 리포트 수신을 시작한다. **모든 입력**을 리포트 ID와 함께 `handle_input`에 넘긴다.
 2. `Request`를 **하나씩** 보낸다. `reply`가 있으면 `is_reply`를 만족하는 입력을 `timeout_ms`만큼 기다리고,
-   오지 않으면 `retries`만큼 다시 보낸다. 그다음 `settle_ms`만큼 기다리고, `take_requests()`가 돌려준 요청을 남은 요청보다 먼저 보낸다
+   오지 않으면 `retries`만큼 다시 보낸다(`ReplyMatch::Optional`이면 그래도 오지 않을 때 한 줄 남기고 실패 없이 넘어간다). 그다음 `settle_ms`만큼 기다리고, `take_requests()`가 돌려준 요청을 남은 요청보다 먼저 보낸다
    (초기 조회, 설정 변경, EQ 적용 모두). `Packet::HidOutputPadded`는 장치 설명자의 출력 리포트 길이까지 0으로 채워 보낸다.
    응답이 기능 리포트로 오는 요청(`ReplyMatch::Feature`, `Request::feature_report_id`, Fosi Audio)은 보낸 뒤 그 기능 리포트를 읽고(WebHID `receiveFeatureReport`),
    읽은 데이터에서 리포트 ID를 뗀 것(`Request::feature_data`)을 입력 리포트처럼 `handle_input`에 넘긴다. `is_reply`를 만족할 때까지 `timeout_ms` 안에서 다시 읽는다.
@@ -70,6 +71,7 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 4. 초기 조회가 끝나면 `keepalive()`를 묻고, 돌려주면 그 주기(`interval_ms`)로 요청을 보낸다. 보낼 때마다 다시 묻고, 돌려주지 않으면 멈춘다.
    하트비트 요청도 다른 요청처럼 큐에서 차례를 기다리고, 그 뒤 `take_requests()`가 돌려준 요청을 보낸다
    (드라이버가 장치의 보고를 보고 쌓아 둔 요청, 예: TOPPING DX5 II가 대기에서 깨어난 뒤의 다시 읽기는 이때 나감).
+5. 장치를 닫을 때 `close_requests()`를 응답을 기다리지 않고 차례로 보내고, 모두 합쳐 500 ms가 지나면 포기하고 닫는다 (오류는 무시: 장치가 이미 없을 수 있음).
 
 WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있습니다. 위 세 가지에 더해 다음 규칙을 따릅니다.
 
@@ -80,7 +82,10 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
   프레임은 차례가 왔을 때 만들므로, 그룹 쓰기는 그 시점의 최신 상태를 씁니다.
 - **슬라이더는 드래그 중 100ms에 한 번만 쓰고**, 놓을 때 마지막 값을 씁니다 ([`controls.ts`](../apps/web/src/controls.ts)).
 - **하트비트(`keepalive`)는 초기 조회가 끝난 뒤 시작합니다.** 같은 큐로 보내므로 다른 요청과 섞이지 않고, 앞 하트비트가 아직 차례를 기다리면 새로 쌓지 않습니다.
-  Protocol log에도 남습니다. 연결을 닫으면 멈춥니다. 연결을 끊을 때 장치에 보내는 명령은 없습니다 (TOPPING의 `1111`은 보내지 않음, [TOPPING HID](protocols/topping/hid.md#세션-연결-하트비트-연결-끊기)).
+  Protocol log에도 남습니다. 연결을 닫으면 멈춥니다.
+- **닫기(`Session.close`)는 `close_requests()`를 먼저 보냅니다.** 하트비트를 멈추고, 요청마다 `sendReport`를 기다리되 모두 합쳐 500 ms(`CLOSE_MS`)가 지나면 포기하고 오류는 무시한 뒤 입력을 멈추고 장치를 닫습니다.
+  공식 앱이 사용자의 연결 끊기에 장치 명령을 보내는 모델만 돌려줍니다 (TOPPING E50 II의 `1111`, [TOPPING HID](protocols/topping/hid.md#세션-연결-하트비트-연결-끊기)).
+  연결 끊기 버튼, 다른 장치로 바꿀 때, 장치가 사라졌을 때, 예상한 재연결로 장치가 빠졌을 때 모두 같은 닫기를 거치고, 장치가 이미 없으면 보내기가 실패하고 그냥 닫힙니다.
 - **기능 리포트 응답은 20ms마다 다시 읽습니다.** 요청에 `featureReportId`가 있으면 응답 대기를 등록하지 않고, 보낸 뒤 `HidLink.receiveFeatureReport`로 읽어
   `featureData`로 리포트 ID를 뗀 데이터를 `handleInput`과 로그(`01: 77 … (feature report)`)에 넘깁니다. 응답이면 끝, 아니면 `timeoutMs`까지 다시 읽고, 그래도 없으면 `retries`만큼 다시 보냅니다.
   `receiveFeatureReport`는 `HidLink`의 선택 메서드로, `WebHidLink`와 그런 장비의 시뮬레이터만 구현합니다 (없는데 필요하면 오류).
