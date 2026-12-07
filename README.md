@@ -8,7 +8,8 @@
   웹(WASM), 데스크톱, 모바일 앱이 모두 이를 가져다 씁니다.
 
 웹앱: **https://dac.leejaeyoung.org** (PC의 Chrome 또는 Edge에서 장비를 USB로 연결해 쓰세요.
-Firefox, Safari, 모바일 브라우저에는 WebHID가 없어 연결할 수 없고, 시뮬레이터만 써 볼 수 있습니다)
+Firefox, Safari와 iPhone·iPad의 브라우저에는 WebHID가 없어 연결할 수 없고, 시뮬레이터만 써 볼 수 있습니다.
+Android에서는 Android 17 이상의 Chrome 158 이상에 WebHID가 있지만, 시험해 본 휴대폰(Galaxy Z Fold7, Android 17, Chrome 158)에서는 아직 장치 선택 창이 열리지 않습니다)
 
 dac.leejaeyoung.org의 웹앱은 Google Tag Manager로 방문 통계를 수집합니다.
 장비 연결(모델과 펌웨어 버전만), 지원하지 않는 장비를 고른 일, 시뮬레이터 사용도 셉니다. 무엇을 보내고 무엇을 보내지 않는지는 [사용 통계](docs/analytics.md)에 있습니다.

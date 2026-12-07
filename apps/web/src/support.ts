@@ -3,17 +3,23 @@ import { type Lang, lang, type MessageKey, translate } from "./i18n.ts";
 /**
  * Whether this page can reach USB devices over WebHID and, if not, why, with the words the UI uses to
  * say so. Pure: the environment comes in as an argument, so tests can fake each case.
+ *
+ * Support is decided by feature detection only. The platform (platform.ts) only picks the words: an Android
+ * phone is told what WebHID needs there, never kept from trying because of a version number.
  */
 
 /**
  * Why WebHID is unavailable:
  * - `insecure`: the page is not a secure context (not HTTPS or localhost). Chrome hides `navigator.hid`
  *   there too, so this is checked first: the browser itself may be fine.
- * - `unsupported`: the browser has no WebHID (Firefox, Safari, mobile browsers).
+ * - `unsupported`: the browser has no WebHID (Firefox, Safari, the browsers on iPhone and iPad).
+ * - `unsupportedAndroid`: the same on Android, where Chrome has WebHID from version 158 on Android 17 and
+ *   later (Chrome 158 release notes, 2026-11). On the one phone tried so far, its picker didn't open
+ *   (docs/architecture.md).
  * - `blocked`: a permissions policy disallows `hid`, as for a page embedded in another site's frame
  *   without `allow="hid"`.
  */
-export type HidBlocker = "insecure" | "unsupported" | "blocked";
+export type HidBlocker = "insecure" | "unsupported" | "unsupportedAndroid" | "blocked";
 
 /** The parts of `window` the check reads. */
 export interface HidEnvironment {
@@ -22,6 +28,8 @@ export interface HidEnvironment {
   readonly navigator: object;
   /** `document`: read for `permissionsPolicy`, or the older `featurePolicy`, where the browser has one. */
   readonly document: object;
+  /** Whether the system is Android (`Platform.android`): only words the reason for a browser without WebHID. */
+  readonly android: boolean;
 }
 
 interface PolicyApi {
@@ -49,7 +57,7 @@ function policyAllowsHid(document: object): boolean {
 /** Why this page can't use WebHID, or `null` if it can. */
 export function hidBlocker(env: HidEnvironment): HidBlocker | null {
   if (!env.isSecureContext) return "insecure";
-  if (!("hid" in env.navigator)) return "unsupported";
+  if (!("hid" in env.navigator)) return env.android ? "unsupportedAndroid" : "unsupported";
   if (!policyAllowsHid(env.document)) return "blocked";
   return null;
 }
@@ -64,7 +72,7 @@ export interface HidBlockerText {
 }
 
 /** Every reason, for tests. */
-export const HID_BLOCKERS: readonly HidBlocker[] = ["insecure", "unsupported", "blocked"];
+export const HID_BLOCKERS: readonly HidBlocker[] = ["insecure", "unsupported", "unsupportedAndroid", "blocked"];
 
 /** What the UI says about `reason`, in `language` (the page's by default). */
 export function hidBlockerText(reason: HidBlocker, language: Lang = lang): HidBlockerText {
@@ -74,4 +82,17 @@ export function hidBlockerText(reason: HidBlocker, language: Lang = lang): HidBl
     intro: say(`blocker.${reason}.intro`),
     tip: say(`blocker.${reason}.tip`),
   };
+}
+
+/** Why WebHID is unavailable, as the Protocol log says it (in English, like the rest of the log). */
+export function hidBlockerLog(reason: HidBlocker): string {
+  switch (reason) {
+    case "insecure":
+      return "WebHID unavailable: not a secure context (HTTPS or localhost)";
+    case "unsupported":
+    case "unsupportedAndroid":
+      return "WebHID unavailable: the browser has no navigator.hid";
+    case "blocked":
+      return "WebHID unavailable: a permissions policy blocks hid";
+  }
 }
