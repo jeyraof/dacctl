@@ -2,13 +2,18 @@
  * Simulated devices, for UI work without hardware (`?demo=<model id>`) and for tests.
  *
  * Each brand registers its simulators by model id in its own module (`ibasso.ts`, `nicehck.ts`,
- * `fiio.ts`); protocols shared by several brands keep their simulated device in a module of their own
+ * `fiio.ts`, `topping.ts`); protocols shared by several brands keep their simulated device in a module of their own
  * (`walkplay.ts`). Adding a model touches only its brand's module.
  */
 import type { HidLink } from "../link.ts";
 import { SIMULATORS as FIIO } from "./fiio.ts";
+import { SIMULATORS as FOSI } from "./fosi.ts";
 import { SIMULATORS as IBASSO } from "./ibasso.ts";
+import { SIMULATORS as MOONDROP } from "./moondrop.ts";
 import { SIMULATORS as NICEHCK } from "./nicehck.ts";
+import { SIMULATORS as SHANLING } from "./shanling.ts";
+import { SIMULATORS as TANCHJIM } from "./tanchjim.ts";
+import { SIMULATORS as TOPPING } from "./topping.ts";
 
 export interface Simulator {
   /**
@@ -23,7 +28,9 @@ export interface Simulator {
 /** Simulators by model id. */
 export type Simulators = Readonly<Record<string, Simulator>>;
 
-const SIMULATORS = new Map<string, Simulator>(Object.entries({ ...IBASSO, ...NICEHCK, ...FIIO }));
+const SIMULATORS = new Map<string, Simulator>(
+  Object.entries({ ...IBASSO, ...NICEHCK, ...FIIO, ...TOPPING, ...TANCHJIM, ...MOONDROP, ...FOSI, ...SHANLING }),
+);
 
 /** The simulator a `?demo=` value names by model id or alias, with its model id. */
 export function findSimulator(demo: string): (Simulator & { modelId: string }) | undefined {

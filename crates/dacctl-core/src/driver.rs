@@ -64,6 +64,15 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Requests a device needs repeated while it is connected, such as a heartbeat its official app sends so
+/// that the device keeps the PC session. The core owns no timers: the platform runner sends `requests`
+/// every `interval_ms` and asks [`Driver::keepalive`] again each time, stopping when it returns `None`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keepalive {
+    pub interval_ms: u32,
+    pub requests: Vec<Request>,
+}
+
 /// Protocol state machine for one connected device. Performs no I/O.
 pub trait Driver: Send {
     fn model(&self) -> &'static DeviceModel;
@@ -100,5 +109,13 @@ pub trait Driver: Send {
     /// Builds the requests that apply a whole EQ. The new EQ is assumed to apply.
     fn set_eq(&mut self, _eq: &Eq) -> Result<Vec<Request>, Error> {
         Err(Error::NoEq)
+    }
+
+    /// What to send periodically while connected, for devices whose official app keeps a heartbeat.
+    /// Platform runners ask once the init requests are done and again before each send; `None` means
+    /// nothing (yet, or any more). Requests the driver queues meanwhile ([`Driver::take_requests`]) go
+    /// out after a keepalive like after any other request.
+    fn keepalive(&self) -> Option<Keepalive> {
+        None
     }
 }

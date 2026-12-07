@@ -32,8 +32,8 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 
 | API | 역할 |
 | --- | --- |
-| `models()`, `identify(info)` | 지원 장비 목록, 연결된 장비 식별 (VID/PID → product string 순. product string은 같은 VID의 모델이나 `DeviceModel.name_filters`가 받아들이는 장치에서만. 펌웨어 부트로더·복구 장치는 식별하지 않음) |
-| `hid_filters()` | WebHID `requestDevice` 등 장치 선택 창의 필터 (모델의 VID 전체, 그리고 `name_filters`) |
+| `models()`, `identify(info)` | 지원 장비 목록, 연결된 장비 식별 (VID/PID → product string 순. product string은 같은 VID의 모델이나 `DeviceModel.name_filters`가 받아들이는 장치에서만. 문자열 전체가 같은 모델이 없으면 제조사의 규칙(`registry.rs`의 `NAME_RULES`: TOPPING처럼 공식 앱이 정규화한 이름의 일부로 모델을 고르는 경우). 펌웨어 부트로더·복구 장치는 식별하지 않음) |
+| `hid_filters()` | WebHID `requestDevice` 등 장치 선택 창의 필터 (모델의 VID 전체, 그리고 `name_filters`. 여러 브랜드가 같이 쓰는 VID(`SHARED_VENDORS`: Thesycon `0x152A`, `0x152B`)는 VID 전체가 아니라 모델의 PID만) |
 | `unsupported()`, `identify_unsupported(info)` | 지원하지 않는 모델 목록(`UnsupportedModel`: 이름, 영어로 짧게 쓴 이유(한두 문장)와 목록에 쓰는 몇 단어짜리 요약. 드라이버도 USB id도 없고 필터에 들어가지 않음), 식별되지 않은 장치가 그중 하나인지 product string으로 찾기 (UI가 이유를 알려 주는 데만 씀) |
 | `DeviceModel.settings` | 장비가 가진 설정과 값 범위·선택지·기본 라벨·단위 (UI 자동 생성용). 범위 값은 정수이고, 소수가 필요한 설정은 `Unit.decimals`로 표시 배율을 정함 (예: 마이크 게인 0.1 dB 단위) |
 | `Driver::init_requests()` | 연결 직후 보낼 조회 목록 |
@@ -41,7 +41,8 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | `Driver::handle_input(report_id, bytes)` | 입력 리포트를 해석해 상태 갱신 목록(`Update`: 설정 값, 펌웨어, EQ, 사용자에게 보일 경고)을 돌려줌. 번호 없는 리포트의 `report_id`는 0 |
 | `Driver::take_requests()` | 방금 알게 된 것 때문에 필요한 요청 (밴드 수를 읽은 뒤의 밴드 읽기 등). 러너가 요청마다 부름 |
 | `DeviceModel.eq`, `Driver::eq()`, `Driver::set_eq(eq)` | 파라메트릭 EQ가 있는 장비의 범위, 현재 값, 적용 요청. 밴드 계산과 응답 곡선은 `eq` 모듈 |
-| `Request` | 보낼 바이트, 응답 판별 규칙, 타임아웃, 재시도 횟수, 다음 요청까지 기다릴 시간(`settle_ms`) |
+| `Request` | 보낼 바이트, 응답 판별 규칙(입력 리포트, 또는 보낸 뒤 읽는 기능 리포트), 타임아웃, 재시도 횟수, 다음 요청까지 기다릴 시간(`settle_ms`) |
+| `Driver::keepalive()` | 연결해 있는 동안 주기적으로 보낼 요청과 주기(`Keepalive`). 공식 앱이 하트비트를 보내는 장비(TOPPING)만. 코어는 타이머가 없으므로 러너가 보냄 |
 
 설정은 제조사와 상관없이 같은 `SettingId`(예: `volume`, `digital_filter`, `balance`)로 표현합니다.
 그래서 UI 컴포넌트와 프리셋을 장비 사이에서 공유할 수 있습니다.
@@ -54,7 +55,12 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 2. `Request`를 **하나씩** 보낸다. `reply`가 있으면 `is_reply`를 만족하는 입력을 `timeout_ms`만큼 기다리고,
    오지 않으면 `retries`만큼 다시 보낸다. 그다음 `settle_ms`만큼 기다리고, `take_requests()`가 돌려준 요청을 남은 요청보다 먼저 보낸다
    (초기 조회, 설정 변경, EQ 적용 모두). `Packet::HidOutputPadded`는 장치 설명자의 출력 리포트 길이까지 0으로 채워 보낸다.
+   응답이 기능 리포트로 오는 요청(`ReplyMatch::Feature`, `Request::feature_report_id`, Fosi Audio)은 보낸 뒤 그 기능 리포트를 읽고(WebHID `receiveFeatureReport`),
+   읽은 데이터에서 리포트 ID를 뗀 것(`Request::feature_data`)을 입력 리포트처럼 `handle_input`에 넘긴다. `is_reply`를 만족할 때까지 `timeout_ms` 안에서 다시 읽는다.
 3. 돌아온 `Update`를 UI 상태에 반영한다.
+4. 초기 조회가 끝나면 `keepalive()`를 묻고, 돌려주면 그 주기(`interval_ms`)로 요청을 보낸다. 보낼 때마다 다시 묻고, 돌려주지 않으면 멈춘다.
+   하트비트 요청도 다른 요청처럼 큐에서 차례를 기다리고, 그 뒤 `take_requests()`가 돌려준 요청을 보낸다
+   (드라이버가 장치의 보고를 보고 쌓아 둔 요청, 예: TOPPING DX5 II가 대기에서 깨어난 뒤의 다시 읽기는 이때 나감).
 
 WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있습니다. 위 세 가지에 더해 다음 규칙을 따릅니다.
 
@@ -64,6 +70,11 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
 - **쓰기는 초기 조회 뒤에 줄을 섭니다.** 같은 설정의 쓰기가 아직 시작되지 않았으면 마지막 값 하나로 합칩니다.
   프레임은 차례가 왔을 때 만들므로, 그룹 쓰기는 그 시점의 최신 상태를 씁니다.
 - **슬라이더는 드래그 중 100ms에 한 번만 쓰고**, 놓을 때 마지막 값을 씁니다 ([`controls.ts`](../apps/web/src/controls.ts)).
+- **하트비트(`keepalive`)는 초기 조회가 끝난 뒤 시작합니다.** 같은 큐로 보내므로 다른 요청과 섞이지 않고, 앞 하트비트가 아직 차례를 기다리면 새로 쌓지 않습니다.
+  Protocol log에도 남습니다. 연결을 닫으면 멈춥니다. 연결을 끊을 때 장치에 보내는 명령은 없습니다 (TOPPING의 `1111`은 보내지 않음, [TOPPING HID](protocols/topping/hid.md#세션-연결-하트비트-연결-끊기)).
+- **기능 리포트 응답은 20ms마다 다시 읽습니다.** 요청에 `featureReportId`가 있으면 응답 대기를 등록하지 않고, 보낸 뒤 `HidLink.receiveFeatureReport`로 읽어
+  `featureData`로 리포트 ID를 뗀 데이터를 `handleInput`과 로그(`01: 77 … (feature report)`)에 넘깁니다. 응답이면 끝, 아니면 `timeoutMs`까지 다시 읽고, 그래도 없으면 `retries`만큼 다시 보냅니다.
+  `receiveFeatureReport`는 `HidLink`의 선택 메서드로, `WebHidLink`와 그런 장비의 시뮬레이터만 구현합니다 (없는데 필요하면 오류).
 
 ## 크레이트와 앱 구성 (계획)
 
@@ -97,6 +108,31 @@ devices/
            hid.rs      FiiO 전용 프로토콜 (드라이버 `FiioDriver`, 모델별 `Profile`)
            btr25.rs    모델 정의 (FiiO `Profile`)
            testing.rs  모델 테스트용 도우미 (테스트 빌드에만)
+  topping/ mod.rs      MODELS, UNSUPPORTED, VENDOR_ID, PRODUCT_ID, APP_FILTER, identify_by_name (product string 규칙)
+           hid.rs      TOPPING 16바이트 프레임, CRC-16, 여러 프레임 값, 공통 명령 (모델별 명령 표는 모델 파일에)
+           peq.rs      PEQ 설정 형식, 프리앰프 값 표, 업로드 수집, DX5 II 저장 순서
+           dx5_ii.rs   모델 정의와 드라이버
+           testing.rs  모델 테스트용 도우미 (테스트 빌드에만)
+  jcally/  mod.rs      MODELS (비어 있음), UNSUPPORTED (지원하는 모델 없이 지원하지 않는 모델만)
+  tanchjim/ mod.rs     MODELS, UNSUPPORTED, VENDOR_ID (TTGK 장비), VENDOR_ID_KTMICRO (DSP 이어폰)
+           ttgk.rs     TANCHJIM TTGK 프로토콜 (드라이버 `TtgkDriver`, 모델별 `Profile`. WalkPlay 계열이지만 따로 둠)
+           stargate_ii.rs 모델 정의 (TTGK `Profile`)
+           space.rs    모델 정의 (TTGK `Profile`, SPACE II·SPACE PRO·SPACE PRO AT)
+           ttgk_wired.rs 모델 정의 (TTGK `Profile`, OLA II DSP·BUNNY G·DSP M)
+           ktmicro.rs  TANCHJIM KT Micro 레지스터 프로토콜 (드라이버 `KtMicroDriver`, 모델별 `Profile`)
+           dsp_earphones.rs 모델 정의 (KT Micro `Profile`, DSP 이어폰 11개)
+  moondrop/ mod.rs     MODELS, UNSUPPORTED, VENDOR_ID
+            hid.rs     MOONDROP HID 프로토콜 (드라이버 `MoondropDriver`, 모델별 `Profile`)
+            dha15.rs   모델 정의 (MOONDROP `Profile`)
+            ktmicro.rs MOONDROP KTMicro 레지스터 프로토콜 (드라이버 `KtmicroDriver`, 모델별 `Profile`. CHU II DSP, OLD FASHIONED)
+  fosi/    mod.rs      MODELS, UNSUPPORTED, VENDOR_ID, PRODUCT_ID_SHARED (DS3 UAC 2.0과 ZH3가 같이 쓰는 PID)
+           hid.rs      Fosi Audio XMOS HID 프로토콜 (드라이버 `FosiDriver`, 모델별 `Profile`, 응답은 기능 리포트)
+           ds3.rs      모델 정의 (Fosi `Profile`)
+  shanling/ mod.rs     MODELS, UNSUPPORTED, VENDOR_ID (XMOS의 VID라서 hid_ids에 넣지 않고 PID별 name_filters로 찾음)
+           aa55.rs     SHANLING "AA 55" 프로토콜 (드라이버 `Aa55Driver`, 모델별 `Profile`)
+           c7a3.rs     SHANLING "C7 A3" 프로토콜 (드라이버 `C7a3Driver`, 모델별 `Profile`)
+           ua6.rs      모델 정의 (UA6, UA6 II). ua7.rs, ua1_ii.rs, h7.rs (H7, H5, H2), h0.rs, eh3.rs도 같음
+           eh50.rs     모델 정의와 AA 55 드라이버를 감싼 `Eh50Driver`
 ```
 
 모델마다 `DeviceModel.verified`가 있습니다. 실기기 검증(L3)을 마친 모델만 `true`입니다 ([장비 지원 단계](#장비-지원-단계)).
@@ -199,7 +235,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 - **파비콘:** `public/favicon.svg`(파란 타일 위 EQ 슬라이더 셋)와 이것을 헤드리스 Chrome으로 그린 `public/favicon-32.png`(SVG 파비콘을 쓰지 않는 Safari용), `public/apple-touch-icon.png`(180px, 모서리까지 채운 정사각형)입니다. SVG를 바꾸면 PNG도 다시 그립니다.
 - **제품 사진:** `src/assets/devices/<brand>/<model>.webp`가 모델 id `<brand>.<model>`의 사진입니다. `src/devices.ts`가 `import.meta.glob`으로 모두 읽으므로 사진만 넣으면 됩니다.
   원본 주소는 제조사 폴더의 `README.md`에 적습니다.
-- **장치 선택:** "Connect device"의 `requestDevice` 필터는 `hidFilters()`입니다: 모델들의 VID 전체와 `nameFilters`(FiiO는 공식 웹앱의 필터에서 부트로더·복구 장치를 뺀 것). 목록에서 장비를 누르면
+- **장치 선택:** "Connect device"의 `requestDevice` 필터는 `hidFilters()`입니다: 모델들의 VID 전체(여러 브랜드가 같이 쓰는 VID는 모델의 PID만)와 `nameFilters`(FiiO는 공식 웹앱의 필터에서 부트로더·복구 장치를 뺀 것). 목록에서 장비를 누르면
   이미 허용한 그 모델의 장치를 바로 열고, 없으면 그 모델의 VID·PID와 `nameFilters`로 거른 선택 창을 띄웁니다.
   고른 장치들 중 코어가 식별하는 첫 장치를 열되, 출력 리포트가 있는 인터페이스를 우선합니다.
   한 번 허용한 장치는 페이지를 다시 열거나 다시 꽂으면 자동으로 연결합니다.
@@ -220,17 +256,18 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   그 밖의 오류는 전처럼 "Could not open the device picker: …"입니다.
 - **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 예전 줄임 이름
   `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`도 됩니다. 시뮬레이터 중에 사이드바에서 다른 모델을 누르면 그 모델의 시뮬레이터로 바뀝니다.
-  시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`)가 모델 id별로 등록하고
+  시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`, `topping.ts`, `tanchjim.ts`, `moondrop.ts`, `fosi.ts`, `shanling.ts`)가 모델 id별로 등록하고
   (iBasso의 리포트 `0x4B` 모델은 `ibasso-hid64.ts`에 두고 `ibasso.ts`가 합침),
-  여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`). `index.ts`는 모으기만 합니다. 시작 화면은 모든 모델에 시뮬레이터 링크를 둡니다.
+  여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`. TANCHJIM TTGK 장비는 `tanchjim-ttgk.ts`). `index.ts`는 모으기만 합니다. 시작 화면은 모든 모델에 시뮬레이터 링크를 둡니다.
   시뮬레이터는 프로토콜 문서에 적힌 응답(실기기에서 잡은 응답 바이트 포함)대로만 답하므로, 실기기 동작의 근거가 되지 않습니다.
 - **EQ 편집기:** 응답 곡선, 세로 슬라이더(게인과 Q, Q는 로그 눈금) 또는 표 보기, 전체 게인(Global Gain).
   밴드와 전체 게인의 편집은 "Apply to device"를 누를 때만 장치에 씁니다 (EQ 적용은 장치 플래시에 저장되기 때문). EQ 밖의 설정은 바꾸는 즉시 씁니다.
   공식 프리셋은 코어(`EqSpec.presets`)에서 오고, 사용자 프리셋은 브라우저 localStorage(`dacctl.eqPresets.<model id>`)에 저장하며 JSON 파일로 내보내고 가져올 수 있습니다.
   장치에 저장된 프리셋 번호(`Eq.preset`)로 지금 어떤 프리셋인지 판단합니다. 사용자 프리셋은 공식 도구처럼 32부터 번호를 받습니다.
-- **장치가 프리셋을 갖는 EQ (FiiO, iBasso HID64):** `EqSpec.devicePresets`가 있으면 EQ 패널 머리에 EQ 스위치(`eq_enabled`, 그 설정이 있는 모델만)와 장치 프리셋 선택(`eq_preset`)이 오고,
+- **장치가 프리셋을 갖는 EQ (FiiO, iBasso HID64, MOONDROP FREEDSP):** `EqSpec.devicePresets`가 있으면 EQ 패널 머리에 EQ 스위치(`eq_enabled`, 그 설정이 있는 모델만)와 장치 프리셋 선택(`eq_preset`)이 오고,
   브라우저 프리셋 목록은 없습니다. 스위치와 프리셋 선택은 다른 설정처럼 바꾸는 즉시 장치에 씁니다(`setSetting`). 편집은 EQ가 켜져 있고 `devicePresets.editable`의 프리셋(USER1~10 등)일 때만 되고,
   "Apply to device"는 선택된 프리셋에 씁니다 (BTR25는 이것만으로 장치에 남아 별도 저장 버튼이 없고, 저장 명령이 필요한 모델은 드라이버가 Apply의 마지막에 보냄). 밴드마다 필터 종류(`EqSpec.filterTypes`)를 고를 수 있습니다.
+  프리셋을 고른 뒤에는 드라이버의 `eq()`를 다시 보여 줍니다. 고른 뒤 다시 읽지 않는 장비(TOPPING: 연결할 때 받은 설정 목록에서 바로 보여 줌)도 패널이 새 프리셋의 값을 보이게 하려는 것입니다.
   스위치가 없는 모델은 EQ를 켜진 것으로 보고, 드라이버가 `eq_enabled` 0을 보고하면 "The EQ is off on the device."를 보여 주며 편집을 막습니다.
   Apply 뒤 장치에서 다시 읽은 값이 보낸 값(장치 해상도로 반올림)과 다르면 패널이 알립니다. 드라이버의 경고(`Update::Warning`, 예: 밴드 수가 모델과 다름)는 알림과 로그로 보여 줍니다.
   내장 프리셋의 값을 읽을 수 없는 장비(iBasso HID64)는 그 프리셋이 선택됐거나 EQ가 꺼져 있으면 드라이버의 `eq()`가 비어 있고, 바뀔 때마다 `Update::Eq`로 알립니다.

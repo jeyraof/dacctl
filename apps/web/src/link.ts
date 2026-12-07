@@ -14,6 +14,12 @@ export interface HidLink {
    * the descriptor gives none. Requests marked `padToReportSize` are zero-padded to it.
    */
   outputReportLength(reportId: number): number | null;
+  /**
+   * Reads feature report `reportId` (a HID GET_REPORT request), for requests whose reply is a feature
+   * report (`featureReportId`). Returns the data as WebHID's `receiveFeatureReport` does, which for a
+   * numbered report may start with the report id. Links of devices that never reply this way leave it out.
+   */
+  receiveFeatureReport?(reportId: number): Promise<Uint8Array>;
   close(): Promise<void>;
 }
 
@@ -34,6 +40,11 @@ export class WebHidLink implements HidLink {
       listener(e.reportId, new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength));
     this.device.addEventListener("inputreport", handler);
     return () => this.device.removeEventListener("inputreport", handler);
+  }
+
+  async receiveFeatureReport(reportId: number): Promise<Uint8Array> {
+    const view = await this.device.receiveFeatureReport(reportId);
+    return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
   }
 
   /**

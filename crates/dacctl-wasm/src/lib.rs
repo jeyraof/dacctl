@@ -541,6 +541,32 @@ impl JsDriver {
         let requests = self.inner.set_eq(&eq_from_js(eq)?)?;
         Ok(requests.into_iter().map(DeviceRequest::from).collect())
     }
+
+    /// What to send every `intervalMs` while connected (a heartbeat some devices need), or `undefined`.
+    /// Ask once the init requests are done and again at each tick; stop when it returns `undefined`.
+    pub fn keepalive(&self) -> Option<Keepalive> {
+        self.inner.keepalive().map(|k| Keepalive { interval_ms: k.interval_ms, requests: k.requests })
+    }
+}
+
+/// Requests to repeat while connected, and how often.
+#[wasm_bindgen]
+pub struct Keepalive {
+    interval_ms: u32,
+    requests: Vec<core::Request>,
+}
+
+#[wasm_bindgen]
+impl Keepalive {
+    #[wasm_bindgen(getter, js_name = intervalMs)]
+    pub fn interval_ms(&self) -> u32 {
+        self.interval_ms
+    }
+
+    /// The requests to send at each tick, in order.
+    pub fn requests(&self) -> Vec<DeviceRequest> {
+        self.requests.iter().cloned().map(DeviceRequest::from).collect()
+    }
 }
 
 /// One packet to send, and how to recognise its reply.
@@ -603,5 +629,19 @@ impl DeviceRequest {
     #[wasm_bindgen(js_name = isReply)]
     pub fn is_reply(&self, report_id: u8, report: &[u8]) -> bool {
         self.inner.is_reply(report_id, report)
+    }
+
+    /// The feature report to read with `HIDDevice.receiveFeatureReport` after sending, when the reply comes
+    /// as a feature report; `undefined` when it comes as an input report or there is none.
+    #[wasm_bindgen(getter, js_name = featureReportId)]
+    pub fn feature_report_id(&self) -> Option<u8> {
+        self.inner.feature_report_id()
+    }
+
+    /// Feature report data as `receiveFeatureReport` returned it, without the report id that Chrome puts
+    /// first for numbered reports: what to pass to `isReply` and `Driver.handleInput`.
+    #[wasm_bindgen(js_name = featureData)]
+    pub fn feature_data(&self, report_id: u8, data: &[u8]) -> Vec<u8> {
+        self.inner.feature_data(report_id, data).to_vec()
     }
 }

@@ -1,17 +1,41 @@
-use crate::devices::{fiio, ibasso, nicehck};
+use crate::devices::{fiio, fosi, ibasso, jcally, moondrop, nicehck, shanling, tanchjim, topping};
 use crate::model::{DeviceModel, UnsupportedModel};
 use crate::transport::{HidDeviceInfo, HidFilter, HidId};
 
 /// Every brand's model list, in the order the web app shows the brands. Each brand keeps its own list
 /// in `devices/<brand>/mod.rs`, so adding a model does not touch this file; adding a brand does.
-static BRANDS: &[&[&DeviceModel]] = &[ibasso::MODELS, nicehck::MODELS, fiio::MODELS];
+static BRANDS: &[&[&DeviceModel]] = &[
+    ibasso::MODELS,
+    nicehck::MODELS,
+    fiio::MODELS,
+    topping::MODELS,
+    jcally::MODELS,
+    tanchjim::MODELS,
+    moondrop::MODELS,
+    fosi::MODELS,
+    shanling::MODELS,
+];
 
 /// Every brand's list of models it does not support, in the same brand order. Also kept per brand.
-static UNSUPPORTED: &[&[&UnsupportedModel]] = &[ibasso::UNSUPPORTED, nicehck::UNSUPPORTED, fiio::UNSUPPORTED];
+static UNSUPPORTED: &[&[&UnsupportedModel]] = &[
+    ibasso::UNSUPPORTED,
+    nicehck::UNSUPPORTED,
+    fiio::UNSUPPORTED,
+    topping::UNSUPPORTED,
+    jcally::UNSUPPORTED,
+    tanchjim::UNSUPPORTED,
+    moondrop::UNSUPPORTED,
+    fosi::UNSUPPORTED,
+    shanling::UNSUPPORTED,
+];
 
 /// Devices that no driver may open, whatever they are called: firmware bootloaders and repair modes that
 /// official apps also ask the browser for.
 static NEVER_OPEN: &[&[HidId]] = &[fiio::NEVER_OPEN];
+
+/// Brands whose official app tells models apart by a normalised product string rather than a whole one:
+/// each rule returns the model for a device it accepts. Tried after USB ids and whole product strings.
+static NAME_RULES: &[fn(&HidDeviceInfo) -> Option<&'static DeviceModel>] = &[topping::identify_by_name];
 
 /// Every supported device model, brand by brand.
 pub fn models() -> impl Iterator<Item = &'static DeviceModel> + Clone {
@@ -37,8 +61,8 @@ pub fn identify_unsupported(info: &HidDeviceInfo) -> Option<&'static Unsupported
 }
 
 /// Finds the model for a HID device: by (VID, PID) first, then by USB product string among models
-/// from the same vendor or whose `name_filters` accept the device. Never for a device in
-/// [`NEVER_OPEN`].
+/// from the same vendor or whose `name_filters` accept the device, then by a brand's own product string
+/// rule ([`NAME_RULES`]). Never for a device in [`NEVER_OPEN`].
 pub fn identify(info: &HidDeviceInfo) -> Option<&'static DeviceModel> {
     identify_among(models(), info)
 }
@@ -55,24 +79,37 @@ fn identify_among<'a>(
         return Some(model);
     }
     let name = info.product_name.trim();
-    models.into_iter().find(|m| {
+    let whole = models.into_iter().find(|m| {
         let by_name = m.hid_ids.iter().any(|h| h.vendor_id == info.vendor_id)
             || m.name_filters.iter().any(|f| f.matches(info.vendor_id, info.product_id));
         by_name && m.product_names.iter().any(|n| n.eq_ignore_ascii_case(name))
-    })
+    });
+    whole.or_else(|| NAME_RULES.iter().find_map(|rule| rule(info)))
 }
 
+/// USB vendor ids that many brands' devices use (`0x152A` is Thesycon's, whose USB audio stack many
+/// XMOS-based DACs ship with; Fosi Audio also uses `0x152B`). The picker asks for the models' own products
+/// there, never for the whole vendor, so that it does not list every other brand's DAC.
+static SHARED_VENDORS: &[u16] = &[0x152A, 0x152B];
+
 /// Filters for the platform's HID picker (for example WebHID `requestDevice`): every vendor in the
-/// models' `hid_ids`, and the models' `name_filters`. Sorted, without duplicates or filters that a
-/// vendor-wide one already covers.
+/// models' `hid_ids` (only the listed products for a [`SHARED_VENDORS`] vendor), and the models'
+/// `name_filters`. Sorted, without duplicates or filters that a vendor-wide one already covers.
 pub fn hid_filters() -> Vec<HidFilter> {
     filters_among(models())
 }
 
+fn picker_filter(id: &HidId) -> HidFilter {
+    if SHARED_VENDORS.contains(&id.vendor_id) {
+        HidFilter::product(id.vendor_id, id.product_id)
+    } else {
+        HidFilter::vendor(id.vendor_id)
+    }
+}
+
 fn filters_among<'a>(models: impl Iterator<Item = &'a DeviceModel>) -> Vec<HidFilter> {
-    let mut filters: Vec<HidFilter> = models
-        .flat_map(|m| m.hid_ids.iter().map(|h| HidFilter::vendor(h.vendor_id)).chain(m.name_filters.iter().copied()))
-        .collect();
+    let mut filters: Vec<HidFilter> =
+        models.flat_map(|m| m.hid_ids.iter().map(picker_filter).chain(m.name_filters.iter().copied())).collect();
     filters.sort_unstable();
     filters.dedup();
     let vendors: Vec<u16> = filters.iter().filter(|f| f.product_id.is_none()).map(|f| f.vendor_id).collect();
@@ -95,6 +132,7 @@ mod tests {
         assert_eq!(identify(&info(0x2FC6, 0xF0B5, "")).unwrap().id, "ibasso.dc-elite");
         assert_eq!(identify(&info(0x3302, 0x39C3, "")).unwrap().id, "nicehck.octave");
         assert_eq!(identify(&info(0x2972, 0x0095, "")).unwrap().id, "fiio.btr25");
+        assert_eq!(identify(&info(0x35D8, 0x011D, "")).unwrap().id, "moondrop.dawn-pro-2");
     }
 
     /// Also: no two models claim the same USB ids.
@@ -122,6 +160,18 @@ mod tests {
         assert!(identify(&info(0x1234, 0x1234, "iBasso DC-Elite")).is_none());
         assert!(identify(&info(0x2FC6, 0x1234, "Something else")).is_none());
         assert_eq!(identify(&info(0x2972, 0x1234, "FIIO BTR25")).unwrap().id, "fiio.btr25");
+    }
+
+    /// TOPPING models share a PID and go by the official app's product string rule; other devices on
+    /// Thesycon's VID are not taken.
+    #[test]
+    fn identifies_topping_models_by_their_name_rule() {
+        assert_eq!(identify(&info(0x152A, 0x8750, "TOPPING DX5Ⅱ")).unwrap().id, "topping.dx5-ii");
+        assert_eq!(identify(&info(0x152A, 0x8750, "DX5 II")).unwrap().id, "topping.dx5-ii");
+        assert!(identify(&info(0x152A, 0x8750, "Some other DAC")).is_none());
+        assert!(identify(&info(0x152A, 0x8751, "DX5 II")).is_none());
+        assert!(hid_filters().contains(&HidFilter::product(0x152A, 0x8750)));
+        assert!(!hid_filters().contains(&HidFilter::vendor(0x152A)));
     }
 
     fn unopenable() -> Box<dyn Driver> {
@@ -198,16 +248,19 @@ mod tests {
         }
     }
 
-    /// Unsupported models get ids like supported ones, under the same brands and vendor names.
+    /// Unsupported models get ids like supported ones, under the same brands and vendor names. A brand
+    /// with no supported model (JCally) still names its vendor one way.
     #[test]
     fn unsupported_ids_are_brand_dot_model() {
         let part = |s: &str| !s.is_empty() && s.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'));
         for entry in unsupported() {
             let (brand, name) = entry.id.split_once('.').unwrap_or_default();
             assert!(part(brand) && part(name), "bad id `{}`", entry.id);
-            let vendors: Vec<_> =
-                models().filter(|m| m.id.starts_with(&format!("{brand}."))).map(|m| m.vendor).collect();
-            assert!(!vendors.is_empty(), "{}: no supported model of brand `{brand}`", entry.id);
+            let prefix = format!("{brand}.");
+            let mut vendors: Vec<_> = models().filter(|m| m.id.starts_with(&prefix)).map(|m| m.vendor).collect();
+            if vendors.is_empty() {
+                vendors = unsupported().filter(|m| m.id.starts_with(&prefix)).map(|m| m.vendor).collect();
+            }
             assert!(vendors.iter().all(|&v| v == entry.vendor), "{}: vendor `{}`", entry.id, entry.vendor);
         }
     }
@@ -293,23 +346,71 @@ mod tests {
                 assert!(covered, "{}", model.id);
             }
         }
-        for vendor_id in [0x0661, 0x2972, 0x2FC6, 0x3302] {
+        for vendor_id in [0x0661, 0x2972, 0x2FC6, 0x3302, 0x35D8] {
             assert!(filters.contains(&HidFilter::vendor(vendor_id)));
+        }
+        // Vendor ids many brands share are asked for product by product.
+        for &vendor_id in SHARED_VENDORS {
+            assert!(!filters.contains(&HidFilter::vendor(vendor_id)));
         }
     }
 
     #[test]
     fn picker_filters_drop_products_a_vendor_filter_covers() {
         // The WalkPlay PIDs of the FiiO app's list are covered by NiceHCK's vendor id; the CSR one is not.
+        // Thesycon's vendor id (0x152A), and 0x152B, are never asked for as a whole.
         assert_eq!(
             filters_among(with_by_name()),
             [
                 HidFilter::vendor(0x0661),
                 HidFilter::product(0x0A12, 0x4007),
+                HidFilter::product(0x152A, 0x26C1),
+                HidFilter::product(0x152A, 0x27C1),
+                HidFilter::product(0x152A, 0x80D5),
+                HidFilter::product(0x152A, 0x8750),
+                HidFilter::product(0x152A, 0x889B),
+                HidFilter::product(0x152A, 0x8988),
+                HidFilter::product(0x152A, 0x8989),
+                HidFilter::product(0x152B, 0x26C1),
+                HidFilter::product(0x152B, 0x27C1),
+                // SHANLING models are found by the PIDs their official app opens, not by XMOS's vendor id.
+                HidFilter::product(0x20B1, 0x301F),
+                HidFilter::product(0x20B1, 0x3021),
+                HidFilter::product(0x20B1, 0x3033),
+                HidFilter::product(0x20B1, 0x3039),
+                HidFilter::product(0x20B1, 0x303A),
                 HidFilter::vendor(0x2972),
                 HidFilter::vendor(0x2FC6),
-                HidFilter::vendor(0x3302)
+                HidFilter::product(0x31B2, 0x0111),
+                HidFilter::product(0x31B2, 0x0113),
+                HidFilter::product(0x31B2, 0x1112),
+                HidFilter::product(0x31B2, 0x1119),
+                HidFilter::vendor(0x3302),
+                HidFilter::vendor(0x35D8)
             ]
         );
+    }
+    /// SHANLING's H7, H5, H2, H0 and EH3 share PID `0x301F` with the UA1s, which their official app drives
+    /// with USB vendor requests. Only the product string tells them apart.
+    #[test]
+    fn the_ua1s_is_not_an_h_series_model() {
+        let ua1s = info(0x20B1, 0x301F, "Shanling UA1s");
+        assert_eq!(identify(&ua1s).map(|m| m.id), None);
+        assert_eq!(identify_unsupported(&ua1s).map(|m| m.id), Some("shanling.ua1s"));
+        for (name, id) in [
+            ("Shanling H7", "shanling.h7"),
+            ("Shanling H5", "shanling.h5"),
+            ("Shanling H2", "shanling.h2"),
+            ("Shanling H0", "shanling.h0"),
+            ("Shanling EH3", "shanling.eh3"),
+        ] {
+            let device = info(0x20B1, 0x301F, name);
+            assert_eq!(identify(&device).map(|m| m.id), Some(id));
+            assert_eq!(identify_unsupported(&device).map(|m| m.id), None);
+            // Another PID of the same vendor is not one of them.
+            assert_eq!(identify(&info(0x20B1, 0x3039, name)).map(|m| m.id), None);
+        }
+        // The ONIX models of the same screen are another brand's.
+        assert_eq!(identify(&info(0x20B1, 0x301F, "ONIX XP10")).map(|m| m.id), None);
     }
 }

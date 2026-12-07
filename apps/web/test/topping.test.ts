@@ -1,0 +1,529 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { Driver, hidFilters, identify, type Update } from "../wasm/dacctl_wasm.js";
+import { findSimulator } from "../src/mocks/index.ts";
+import { MockD900Link, MockDx1IiLink, MockDx5IiLink, MockDx9DiscreteLink, MockE50IiLink, parseToppingFrame, SIMULATORS } from "../src/mocks/topping.ts";
+import { hex, Session } from "../src/session.ts";
+import { initWasm } from "./wasm.ts";
+
+beforeAll(initWasm);
+
+// The official app's waits (700 ms before the version read, 1.2 s for configs the device sends by itself,
+// the 5 s heartbeat) run on fake timers.
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+/** Runs a session call while time advances. */
+async function settle<T>(work: Promise<T>): Promise<T> {
+  await vi.advanceTimersByTimeAsync(5000);
+  return work;
+}
+
+const HEARTBEAT = 0x7134;
+
+function connectDx5Ii(setup: (link: MockDx5IiLink) => void = () => undefined) {
+  const link = new MockDx5IiLink();
+  setup(link);
+  const updates: Update[] = [];
+  const session = new Session(link, new Driver("topping.dx5-ii"), { onUpdates: (u) => updates.push(...u) });
+  const commands = () => link.sent.map((data) => parseToppingFrame(data)?.cmd);
+  /** What was sent, without the heartbeats that go out while time advances. */
+  const sent = () => link.sent.filter((data) => parseToppingFrame(data)?.cmd !== HEARTBEAT);
+  return { link, session, updates, commands, sent };
+}
+
+describe("Session with a TOPPING DX5 II", () => {
+  it("connects in the official order and reads the settings and the PEQ configs", async () => {
+    const { link, session, commands } = connectDx5Ii();
+    expect(await settle(session.init())).toBe(0);
+    expect(commands()).toEqual([0x1101, 0x1202, 0x710c, 0x710f, 0x7137, 0x1120]);
+    expect(hex(link.sent[0])).toBe("22 33 20 01 01 11 01 00 00 00 02 00 00 66 77 00");
+    const d = session.driver;
+    expect(d.firmware).toBe("2.40");
+    for (const spec of d.model.settings) expect(d.value(spec.key), spec.key).toBeDefined();
+    expect([d.value("digital_filter"), d.value("gain"), d.value("balance"), d.value("screen_timeout")]).toEqual([0, 0, 0, 60]);
+    expect([d.value("eq_enabled"), d.value("eq_preset")]).toEqual([1, 1]);
+    const eq = d.eq()!;
+    expect(eq.preset).toBe(1);
+    expect(eq.preampDb).toBe(-4);
+    expect(eq.bands).toHaveLength(11);
+    expect(eq.bands[0]).toEqual({ freqHz: 105, q: 0.707, gainDb: 4, filter: "low_shelf" });
+  });
+
+  it("does not ask for PEQ configs the device sends by itself", async () => {
+    const { session, commands } = connectDx5Ii((link) => (link.passiveUpload = true));
+    await settle(session.init());
+    expect(commands()).not.toContain(0x1120);
+    expect(session.driver.eq()?.preset).toBe(1);
+  });
+
+  it("keeps a heartbeat every 5 s once connected, and stops it on close", async () => {
+    const { link, session } = connectDx5Ii();
+    await settle(session.init());
+    const before = link.heartbeats;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(link.heartbeats - before).toBe(3);
+    expect(hex(link.sent.at(-1)!)).toBe("22 33 20 01 01 71 34 00 00 00 01 00 00 66 77 00");
+    await session.close();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(link.heartbeats - before).toBe(3);
+  });
+
+  it("writes a setting with its own command, as the official app does", async () => {
+    const { link, session, sent } = connectDx5Ii();
+    await settle(session.init());
+    await settle(session.set("digital_filter", 5));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 01 71 0D 00 00 00 05 00 00 66 77 00");
+    expect(link.words[18]).toBe(5);
+    await settle(session.set("balance", -25));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 01 71 16 FF FF FF E7 00 00 66 77 00");
+    expect(link.words[17] | 0).toBe(-25);
+  });
+
+  it("applies an EQ to the selected config the way the official app saves one", async () => {
+    const { link, session, sent } = connectDx5Ii();
+    await settle(session.init());
+    const eq = session.driver.eq()!;
+    eq.bands[2] = { freqHz: 800, q: 2, gainDb: -3.5 };
+    eq.preampDb = -6;
+    const sentBefore = sent().length;
+    await settle(session.setEq(eq));
+    const frames = sent().slice(sentBefore).map((data) => parseToppingFrame(data)!);
+    expect(frames).toHaveLength(1 + 4 + 110);
+    expect([frames[0].cmd, frames[0].data]).toEqual([0x110e, 1]);
+    const stored = link.configs[1];
+    expect(stored.bandsL[2]).toEqual({ enabled: true, type: 1, gain: -35, freq: 800, q: 20000 });
+    expect(stored.bandsR[2]).toEqual(stored.bandsL[2]);
+    // The low shelf read from the device is written back as it was.
+    expect(stored.bandsL[0]).toEqual({ enabled: true, type: 4, gain: 40, freq: 105, q: 7070 });
+    expect(stored.preampL).toBe(0x1009b95);
+    expect(stored.name).toBe("Bass Boost");
+  });
+
+  it("refuses to set a filter type other than peaking", async () => {
+    const { session } = connectDx5Ii();
+    await settle(session.init());
+    const eq = session.driver.eq()!;
+    eq.bands[3] = { ...eq.bands[3], filter: "high_shelf" };
+    await expect(settle(session.setEq(eq))).rejects.toThrow("peaking");
+  });
+
+  it("switches the PEQ config and shows its EQ", async () => {
+    const { link, session } = connectDx5Ii();
+    await settle(session.init());
+    await settle(session.set("eq_preset", 2));
+    expect(link.current).toBe(2);
+    expect(session.driver.eq()).toMatchObject({ preset: 2, preampDb: -2.5 });
+    await expect(settle(session.set("eq_preset", 5))).rejects.toThrow("no PEQ config");
+  });
+});
+
+const E50II_HEARTBEAT = 0x7136;
+
+function connectE50Ii(setup: (link: MockE50IiLink) => void = () => undefined) {
+  const link = new MockE50IiLink();
+  setup(link);
+  const updates: Update[] = [];
+  const session = new Session(link, new Driver("topping.e50-ii"), { onUpdates: (u) => updates.push(...u) });
+  const commands = () => link.sent.map((data) => parseToppingFrame(data)?.cmd).filter((cmd) => cmd !== E50II_HEARTBEAT);
+  /** What was sent, without the heartbeats that go out while time advances. */
+  const sent = () => link.sent.filter((data) => parseToppingFrame(data)?.cmd !== E50II_HEARTBEAT);
+  return { link, session, updates, commands, sent };
+}
+
+describe("Session with a TOPPING E50 II", () => {
+  it("connects in the official order and reads the settings and the PEQ configs", async () => {
+    const { link, session, commands } = connectE50Ii();
+    expect(await settle(session.init())).toBe(0);
+    expect(commands()).toEqual([0x1101, 0x1120, 0x1204, 0x710c, 0x1106]);
+    expect(hex(link.sent[0])).toBe("22 33 20 01 01 11 01 00 00 00 01 00 00 66 77 00");
+    expect(hex(link.sent[3])).toBe("22 33 10 01 01 71 0C 00 00 00 00 00 00 66 77 00");
+    const d = session.driver;
+    expect(d.firmware).toBe("1.56");
+    for (const spec of d.model.settings) expect(d.value(spec.key), spec.key).toBeDefined();
+    expect([d.value("input"), d.value("gain"), d.value("screen_timeout"), d.value("auto_standby")]).toEqual([0, 0, 10, 10]);
+    expect([d.value("eq_enabled"), d.value("eq_preset")]).toEqual([1, 1]);
+    const eq = d.eq()!;
+    expect(eq.preset).toBe(1);
+    expect(eq.preampDb).toBe(-4);
+    expect(eq.bands).toHaveLength(10);
+    expect(eq.bands[0]).toEqual({ freqHz: 60, q: 0.707, gainDb: 4, filter: "peaking" });
+  });
+
+  it("keeps a heartbeat every second once connected, and stops it on close", async () => {
+    const { link, session } = connectE50Ii();
+    await settle(session.init());
+    const before = link.heartbeats;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(link.heartbeats - before).toBe(5);
+    expect(hex(link.sent.at(-1)!)).toBe("22 33 20 01 01 71 36 00 00 00 01 00 00 66 77 00");
+    await session.close();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(link.heartbeats - before).toBe(5);
+  });
+
+  it("writes a setting with its own command, as the official app does", async () => {
+    const { link, session, sent } = connectE50Ii();
+    await settle(session.init());
+    await settle(session.set("digital_filter", 4));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 01 71 0D 00 00 00 04 00 00 66 77 00");
+    expect(link.words[23]).toBe(4);
+    await settle(session.set("balance", -35));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 01 71 18 FF FF FF DD 00 00 66 77 00");
+    expect(link.words[33] | 0).toBe(-35);
+    expect(session.driver.value("balance")).toBe(-35);
+  });
+
+  it("turns the PEQ off with config −1 and on with the config in use", async () => {
+    const { link, session, sent } = connectE50Ii();
+    await settle(session.init());
+    await settle(session.set("eq_enabled", 0));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 01 11 0E FF FF FF FF 00 00 66 77 00");
+    expect([link.words[28], session.driver.value("eq_preset")]).toEqual([0, 1]);
+    await expect(settle(session.set("eq_preset", 2))).rejects.toThrow("PEQ is off");
+    await settle(session.set("eq_enabled", 1));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 01 11 0E 00 00 00 01 00 00 66 77 00");
+    await settle(session.set("eq_preset", 2));
+    expect(link.current).toBe(2);
+    expect(session.driver.eq()).toMatchObject({ preset: 2, preampDb: -2.5 });
+  });
+
+  it("applies an EQ to the config in use the way the official app saves one", async () => {
+    const { link, session, sent } = connectE50Ii();
+    await settle(session.init());
+    const eq = session.driver.eq()!;
+    eq.bands[2] = { freqHz: 800, q: 2, gainDb: -3.5 };
+    eq.preampDb = -6;
+    const sentBefore = sent().length;
+    await settle(session.setEq(eq));
+    const frames = sent().slice(sentBefore).map((data) => parseToppingFrame(data)!);
+    expect(frames).toHaveLength(1 + 4 + 110);
+    expect([frames[0].cmd, frames[0].data]).toEqual([0x110e, 1]);
+    const stored = link.configs[1];
+    expect(stored.bandsL[2]).toEqual({ enabled: true, type: 1, gain: -35, freq: 800, q: 20000 });
+    expect(stored.bandsR[2]).toEqual(stored.bandsL[2]);
+    expect(stored.bandsL[0]).toEqual({ enabled: true, type: 1, gain: 40, freq: 60, q: 7070 });
+    // The 11th band, which the E50 II does not show, is written back as read.
+    expect(stored.bandsL[10]).toEqual({ enabled: false, type: 1, gain: 0, freq: 16000, q: 7070 });
+    expect(stored.preampL).toBe(0x1009b95);
+    expect(stored.name).toBe("Speakers");
+  });
+
+  it("writes nothing while the device's own menu is open", async () => {
+    const { link, session } = connectE50Ii();
+    await settle(session.init());
+    (link as unknown as { reply(cmd: number, data: number): void }).reply(0x7134, 1);
+    await expect(settle(session.set("mute", 1))).rejects.toThrow("menu");
+    (link as unknown as { reply(cmd: number, data: number): void }).reply(0x7134, 0);
+    await settle(session.set("mute", 1));
+    expect(link.words[10]).toBe(1);
+  });
+});
+
+function connectD900(setup: (link: MockD900Link) => void = () => undefined) {
+  const link = new MockD900Link();
+  setup(link);
+  const updates: Update[] = [];
+  const session = new Session(link, new Driver("topping.d900"), { onUpdates: (u) => updates.push(...u) });
+  const frames = () => link.sent.map((data) => parseToppingFrame(data)!);
+  /** What was sent, without the heartbeats that go out while time advances. */
+  const sent = () => link.sent.filter((data) => parseToppingFrame(data)?.cmd !== HEARTBEAT);
+  return { link, session, updates, frames, sent };
+}
+
+describe("Session with a TOPPING D900", () => {
+  it("connects in the official controller's order and reads the settings and the PEQ configs", async () => {
+    const { link, session, frames } = connectD900((l) => (l.busyConnects = 1));
+    expect(await settle(session.init())).toBe(0);
+    expect(frames().map((f) => f.cmd)).toEqual([0x7144, 0x1101, 0x1101, 0x1120, 0x710c, 0x1106]);
+    // The controller's frames are frame 0 of 1; the PEQ read keeps the shared path's 01 01.
+    expect(hex(link.sent[0])).toBe("22 33 20 01 00 71 44 00 00 00 00 00 00 66 77 00");
+    expect(hex(link.sent[1])).toBe("22 33 20 01 00 11 01 00 00 00 02 00 00 66 77 00");
+    expect(hex(link.sent[5])).toBe("22 33 20 01 01 11 06 00 00 00 00 00 00 66 77 00");
+    const d = session.driver;
+    expect(d.firmware).toBe("1.52");
+    for (const spec of d.model.settings) expect(d.value(spec.key), spec.key).toBeDefined();
+    expect([d.value("input"), d.value("gain"), d.value("balance"), d.value("eq_preset")]).toEqual([0, 1, 0, 1]);
+    const eq = d.eq()!;
+    expect(eq.bands).toHaveLength(10);
+    expect([eq.preset, eq.preampDb]).toEqual([1, -3]);
+    expect(eq.bands[0]).toEqual({ freqHz: 105, q: 0.707, gainDb: 3, filter: "low_shelf" });
+  });
+
+  it("keeps a heartbeat every 5 s as frame 0 of 1", async () => {
+    const { link, session } = connectD900();
+    await settle(session.init());
+    const before = link.heartbeats;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(link.heartbeats - before).toBe(2);
+    expect(hex(link.sent.at(-1)!)).toBe("22 33 20 01 00 71 34 00 00 00 01 00 00 66 77 00");
+    await session.close();
+  });
+
+  it("writes a setting and takes the device's result frame", async () => {
+    const { link, session, sent } = connectD900();
+    await settle(session.init());
+    await settle(session.set("balance", -25));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 00 71 16 FF FF FF E7 00 00 66 77 00");
+    expect(link.words[17] | 0).toBe(-25);
+    expect(session.driver.value("balance")).toBe(-25);
+  });
+
+  it("keeps the device's value when it refuses a write", async () => {
+    const { link, session, updates } = connectD900((l) => (l.resultStatus = 1));
+    await settle(session.init());
+    await settle(session.set("home_screen", 2));
+    expect(link.words[14]).toBe(0);
+    expect(session.driver.value("home_screen")).toBe(0);
+    expect(updates.some((u) => u.type === "warning" && u.text.includes("refused"))).toBe(true);
+  });
+
+  it("does not change the input while the device switches inputs by itself", async () => {
+    const { link, session } = connectD900((l) => (l.words[27] = 0));
+    await settle(session.init());
+    await expect(settle(session.set("input", 3))).rejects.toThrow("auto");
+    expect(link.words[11]).toBe(0);
+  });
+
+  it("saves an EQ into the selected config the way the official app does", async () => {
+    const { link, session, sent } = connectD900();
+    await settle(session.init());
+    const eq = session.driver.eq()!;
+    eq.bands[2] = { freqHz: 21_000, q: 12, gainDb: -3.5 };
+    eq.preampDb = 3;
+    const sentBefore = sent().length;
+    await settle(session.setEq(eq));
+    const frames = sent().slice(sentBefore).map((data) => parseToppingFrame(data)!);
+    expect(frames).toHaveLength(114);
+    expect(frames.every((f) => f.total === 1 && f.cur === 0)).toBe(true);
+    expect([frames[0].cmd, frames[0].data]).toEqual([0x9c01, Math.round(10 ** (3 / 20) * 0x2000000)]);
+    const stored = link.configs[1];
+    expect(stored.bandsL[2]).toEqual({ enabled: true, type: 1, gain: -35, freq: 21_000, q: 120_000 });
+    expect(stored.bandsR[2]).toEqual(stored.bandsL[2]);
+    // The low shelf and the hidden 11th band are written back as they were.
+    expect(stored.bandsL[0]).toEqual({ enabled: true, type: 4, gain: 30, freq: 105, q: 7070 });
+    expect(stored.bandsL[10]).toEqual({ enabled: false, type: 1, gain: 0, freq: 632, q: 7070 });
+    expect(stored.name).toBe("Warm");
+  });
+
+  it("switches the PEQ config and shows its EQ", async () => {
+    const { link, session, sent } = connectD900();
+    await settle(session.init());
+    await settle(session.set("eq_preset", 0));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 00 11 0E 00 00 00 00 00 00 66 77 00");
+    expect(link.words[48]).toBe(0);
+    expect(session.driver.eq()).toMatchObject({ preset: 0, preampDb: 0 });
+    await expect(settle(session.set("eq_preset", 2))).rejects.toThrow("no PEQ config");
+  });
+
+  it("controls nothing when the capability block is not the official one", async () => {
+    const { session, frames, updates } = connectD900((l) => (l.capabilities[0] = 1));
+    await settle(session.init());
+    expect(frames().map((f) => f.cmd)).toEqual([0x7144]);
+    expect(updates.some((u) => u.type === "warning" && u.text.includes("V1.52"))).toBe(true);
+    await expect(settle(session.set("mute", 1))).rejects.toThrow("firmware");
+  });
+});
+
+function connectDx9Discrete() {
+  const link = new MockDx9DiscreteLink();
+  const updates: Update[] = [];
+  const session = new Session(link, new Driver("topping.dx9-discrete"), { onUpdates: (u) => updates.push(...u) });
+  const commands = () => link.sent.map((data) => parseToppingFrame(data)?.cmd);
+  const sent = () => link.sent.filter((data) => parseToppingFrame(data)?.cmd !== HEARTBEAT);
+  return { link, session, updates, commands, sent };
+}
+
+describe("Session with a TOPPING DX9 Discrete", () => {
+  it("connects in the official order and reads the settings block and the PEQ configs", async () => {
+    const { link, session, commands, updates } = connectDx9Discrete();
+    expect(await settle(session.init())).toBe(0);
+    expect(commands().filter((c) => c !== HEARTBEAT)).toEqual([0x1101, 0x1120, 0x710c, 0x710f]);
+    expect(hex(link.sent[1])).toBe("22 33 20 01 01 11 20 00 00 00 01 00 00 66 77 00");
+    expect(hex(link.sent[2])).toBe("22 33 10 01 01 71 0C 00 00 00 00 00 00 66 77 00");
+    const d = session.driver;
+    expect(d.firmware).toBe("0.46");
+    for (const spec of d.model.settings) expect(d.value(spec.key), spec.key).toBeDefined();
+    expect([d.value("input"), d.value("crossfeed"), d.value("ambient_light")]).toEqual([0, 0, 1]);
+    expect([d.value("eq_enabled"), d.value("eq_preset")]).toEqual([1, 1]);
+    expect(d.eq()).toMatchObject({ preset: 1, preampDb: -4 });
+    expect(updates.some((u) => u.type === "warning")).toBe(false);
+  });
+
+  it("keeps a heartbeat every 5 s", async () => {
+    const { link, session } = connectDx9Discrete();
+    await settle(session.init());
+    const before = link.heartbeats;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(link.heartbeats - before).toBe(2);
+    await session.close();
+  });
+
+  it("writes settings and the crossfeed as the official app does", async () => {
+    const { link, session, sent } = connectDx9Discrete();
+    await settle(session.init());
+    await settle(session.set("ambient_light", 3));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 01 71 27 00 00 00 03 00 00 66 77 00");
+    expect(link.words[51]).toBe(3);
+    await settle(session.set("crossfeed", 5));
+    expect(sent().slice(-2).map(hex)).toEqual(["22 33 20 01 01 71 2B 00 00 00 01 00 00 66 77 00", "22 33 20 01 01 71 2D 00 00 00 02 00 00 66 77 00"]);
+    expect([link.words[42], link.words[44]]).toEqual([1, 2]);
+    await settle(session.set("input", 6));
+    expect(link.words[11]).toBe(6);
+  });
+
+  it("applies an EQ to the selected config with the official writer's frames", async () => {
+    const { link, session, sent } = connectDx9Discrete();
+    await settle(session.init());
+    const eq = session.driver.eq()!;
+    eq.bands[2] = { freqHz: 800, q: 2, gainDb: -3.5 };
+    eq.preampDb = -6;
+    const sentBefore = sent().length;
+    await settle(session.setEq(eq));
+    const frames = sent().slice(sentBefore).map((data) => parseToppingFrame(data)!);
+    // No config switch first: the selected config is written.
+    expect(frames).toHaveLength(4 + 110);
+    expect([frames[0].cmd, frames[0].data]).toEqual([0x9c01, 0x1009b95]);
+    const stored = link.configs[1];
+    expect(stored.bandsL[2]).toEqual({ enabled: true, type: 1, gain: -35, freq: 800, q: 20000 });
+    expect(stored.bandsR[2]).toEqual(stored.bandsL[2]);
+    expect(stored.bandsL[0]).toEqual({ enabled: true, type: 4, gain: 40, freq: 105, q: 7070 });
+  });
+
+  it("switches the PEQ config and reads it back as the official app does", async () => {
+    const { link, session, sent } = connectDx9Discrete();
+    await settle(session.init());
+    await settle(session.set("eq_preset", 2));
+    expect(sent().slice(-3).map((data) => parseToppingFrame(data)!.cmd)).toEqual([0x110e, 0x1206, 0x1204]);
+    expect(link.current).toBe(2);
+    expect(session.driver.eq()).toMatchObject({ preset: 2, preampDb: -2.5 });
+  });
+});
+
+describe("TOPPING identification", () => {
+  it("identifies the DX5 II by product name on 152A:8750 only", () => {
+    expect(identify(0x152a, 0x8750, "TOPPING DX5Ⅱ")).toBe("topping.dx5-ii");
+    expect(identify(0x152a, 0x8750, "DX5 II")).toBe("topping.dx5-ii");
+    expect(identify(0x152a, 0x8752, "DX5 II")).toBeUndefined();
+    expect(identify(0x152a, 0x8750, "TOPPING D10 III")).toBeUndefined();
+    expect(identify(0x152a, 0x8750, "TOPPING E50Ⅱ")).toBe("topping.e50-ii");
+    expect(identify(0x152a, 0x8750, "E50 II")).toBe("topping.e50-ii");
+    expect(identify(0x152a, 0x8750, "E50 II Pro")).toBeUndefined();
+    expect(identify(0x152a, 0x8750, "TOPPING D900")).toBe("topping.d900");
+    expect(identify(0x152a, 0x8750, "D900")).toBe("topping.d900");
+    expect(identify(0x152a, 0x8750, "D900 Pro")).toBeUndefined();
+    expect(identify(0x152a, 0x8750, "TOPPING DX9 Discrete")).toBe("topping.dx9-discrete");
+    expect(hidFilters()).toContainEqual({ vendorId: 0x152a, productId: 0x8750 });
+    expect(hidFilters()).not.toContainEqual({ vendorId: 0x152a });
+  });
+
+  it("identifies the DX1 II by the official model code rule", () => {
+    for (const name of ["DX1 II", "TOPPING DX1Ⅱ", "dx1-ii", "DX12"]) expect(identify(0x152a, 0x8750, name), name).toBe("topping.dx1-ii");
+    expect(identify(0x152a, 0x8750, "DX1")).toBeUndefined();
+  });
+
+  it("has a simulator for every TOPPING model", () => {
+    for (const id of Object.keys(SIMULATORS)) expect(findSimulator(id)?.modelId).toBe(id);
+  });
+});
+
+const DX1_HEARTBEAT = 0x111a;
+
+function connectDx1Ii(setup: (link: MockDx1IiLink) => void = () => undefined) {
+  const link = new MockDx1IiLink();
+  setup(link);
+  const updates: Update[] = [];
+  const session = new Session(link, new Driver("topping.dx1-ii"), { onUpdates: (u) => updates.push(...u) });
+  /** What was sent, without the heartbeats that go out while time advances. */
+  const sent = () => link.sent.filter((data) => parseToppingFrame(data)?.cmd !== DX1_HEARTBEAT);
+  const commands = () => sent().map((data) => parseToppingFrame(data)?.cmd);
+  return { link, session, updates, commands, sent };
+}
+
+describe("Session with a TOPPING DX1 II", () => {
+  it("connects in the official order and reads the Next settings and the PEQ configs", async () => {
+    const { link, session, commands } = connectDx1Ii();
+    expect(await settle(session.init())).toBe(0);
+    expect(commands()).toEqual([
+      0x1101, 0x1120, 0x1204, 0x1106, 0x1201, 0x1202, 0x7100, 0x8105, 0x8107, 0x8103, 0x8104, 0x8400, 0x1203, 0x1204, 0x810a, 0x810d,
+      0x7100, 0x810e, 0x810f, 0x8200, 0x8300, 0x1204, 0x1206,
+    ]);
+    expect(hex(link.sent[0])).toBe("22 33 20 01 01 11 01 00 00 00 01 00 00 66 77 00");
+    const d = session.driver;
+    expect(d.firmware).toBe("16.19.23.19");
+    for (const spec of d.model.settings) expect(d.value(spec.key), spec.key).toBeDefined();
+    expect([d.value("digital_filter"), d.value("screen_timeout"), d.value("auto_standby"), d.value("remote_control")]).toEqual([4, 10, 1, 1]);
+    const eq = d.eq()!;
+    expect(eq.preset).toBe(0);
+    expect(eq.preampDb).toBe(-4);
+    expect(eq.bands).toHaveLength(10);
+    expect(eq.bands[0]).toEqual({ freqHz: 105, q: 0.707, gainDb: 4, filter: "low_shelf" });
+  });
+
+  it("keeps a heartbeat every second once connected, and stops it on close", async () => {
+    const { link, session } = connectDx1Ii();
+    await settle(session.init());
+    const before = link.heartbeats;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(link.heartbeats - before).toBe(3);
+    expect(hex(link.sent.at(-1)!)).toBe("22 33 20 01 01 11 1A 00 00 00 01 00 00 66 77 00");
+    await session.close();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(link.heartbeats - before).toBe(3);
+  });
+
+  it("writes Next settings with their own commands", async () => {
+    const { link, session, sent } = connectDx1Ii();
+    await settle(session.init());
+    await settle(session.set("screen_timeout", 30));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 01 7D 00 00 00 00 02 00 00 66 77 00");
+    expect(link.settings.get(0x7d00)).toBe(2);
+    await settle(session.set("balance", -25));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 01 81 0B 00 00 00 05 00 00 66 77 00");
+    await settle(session.set("mute", 1));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 0C 07 81 0A 00 00 00 01 00 00 66 77 00");
+    expect(link.output[6]).toBe(1);
+    expect(session.driver.value("mute")).toBe(1);
+  });
+
+  it("applies an EQ to the selected slot the way the official app saves one", async () => {
+    const { link, session, sent } = connectDx1Ii();
+    await settle(session.init());
+    const eq = session.driver.eq()!;
+    eq.bands[1] = { freqHz: 800, q: 2, gainDb: -3.5 };
+    eq.preampDb = -6;
+    const sentBefore = sent().length;
+    await settle(session.setEq(eq));
+    const frames = sent()
+      .slice(sentBefore)
+      .map((data) => parseToppingFrame(data)!);
+    expect(frames).toHaveLength(1 + 4 + 110);
+    expect([frames[0].cmd, frames[0].data]).toEqual([0x110e, 0]);
+    const stored = link.configs[0];
+    expect(stored.bandsL[1]).toEqual({ enabled: true, type: 1, gain: -35, freq: 800, q: 20000 });
+    expect(stored.bandsR[1]).toEqual(stored.bandsL[1]);
+    // The low shelf read from the device is written back as it was, and so is the 11th band.
+    expect(stored.bandsL[0]).toEqual({ enabled: true, type: 4, gain: 40, freq: 105, q: 7070 });
+    expect(stored.bandsL[10]).toEqual({ enabled: false, type: 1, gain: 0, freq: 16000, q: 7070 });
+    expect(stored.preampL).toBe(0x1009b95);
+  });
+
+  it("switches the PEQ slot with the Next selector and turns the PEQ off", async () => {
+    const { link, session, sent } = connectDx1Ii();
+    await settle(session.init());
+    await settle(session.set("eq_preset", 1));
+    expect(link.current).toBe(1);
+    expect(session.driver.eq()).toMatchObject({ preset: 1, preampDb: -2.5 });
+    await settle(session.set("eq_enabled", 0));
+    expect(sent().map((data) => hex(data))).toContain("22 33 20 01 01 11 0E FF FF FF FF 00 00 66 77 00");
+    expect(link.peqOn).toBe(false);
+    await expect(settle(session.setEq(session.driver.eq()!))).rejects.toThrow("turn the PEQ on first");
+  });
+
+  it("changes only the shared settings when the device does not report the Next set", async () => {
+    const { session } = connectDx1Ii((link) => (link.flag = null));
+    expect(await settle(session.init())).toBe(1);
+    await expect(settle(session.set("screen_brightness", 2))).rejects.toThrow("older command set");
+    await settle(session.set("digital_filter", 2));
+    expect(session.driver.value("digital_filter")).toBe(2);
+  });
+});

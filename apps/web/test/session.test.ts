@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { type DeviceRequest, Driver, type Update } from "../wasm/dacctl_wasm.js";
 import type { HidLink } from "../src/link.ts";
 import { MockHid8Link } from "../src/mocks/ibasso.ts";
@@ -130,6 +130,25 @@ function stubRequest(data: number[], padToReportSize = false): DeviceRequest {
   } as unknown as DeviceRequest;
 }
 
+/**
+ * A request whose reply is feature report `reportId` starting with `first`, as a driver builds it: it drops
+ * the report id WebHID puts first, as the core's `featureData` does.
+ */
+function featureRequest(data: number[], reportId: number, first: number, { timeoutMs = 100, retries = 0 } = {}): DeviceRequest {
+  return {
+    reportId: 7,
+    data: Uint8Array.from(data),
+    padToReportSize: false,
+    expectsReply: true,
+    timeoutMs,
+    retries,
+    settleMs: 0,
+    featureReportId: reportId,
+    featureData: (id: number, raw: Uint8Array) => (raw[0] === id ? raw.slice(1) : raw),
+    isReply: (id: number, report: Uint8Array) => id === reportId && report[0] === first,
+  } as unknown as DeviceRequest;
+}
+
 /** A link that records what it sends and declares a 16-byte output report 7. */
 function stubLink() {
   const sent: number[][] = [];
@@ -148,11 +167,60 @@ describe("Session rules", () => {
     const driver = {
       initRequests: () => [stubRequest([1, 2, 3], true), stubRequest([4, 5])],
       takeRequests: () => [],
+      keepalive: () => undefined,
     } as unknown as Driver;
     const log: LogEntry[] = [];
     await new Session(link, driver, { onLog: (e) => log.push(e) }).init();
     expect(sent).toEqual([[1, 2, 3, ...Array<number>(13).fill(0)], [4, 5]]);
     expect(log.filter((e) => e.kind === "tx").map((e) => e.text)).toEqual([`07: 01 02 03${" 00".repeat(13)}`, "07: 04 05"]);
+  });
+
+  it("reads a feature report for the reply, without its report id, and gives every read to the driver and the log", async () => {
+    // The reply to frame [0x0a] is a feature report 5 starting with 0xaa; the device has it on the second read.
+    const reads = [Uint8Array.of(5, 0x00, 0x00), Uint8Array.of(5, 0xaa, 0x01)];
+    const { link, sent } = stubLink();
+    const featureReads: number[] = [];
+    link.receiveFeatureReport = async (reportId) => {
+      featureReads.push(reportId);
+      return reads.shift() ?? Uint8Array.of(5, 0x00);
+    };
+    const inputs: string[] = [];
+    const driver = {
+      initRequests: () => [featureRequest([0x0a], 5, 0xaa)],
+      takeRequests: () => [],
+      handleInput: (reportId: number, data: Uint8Array) => (inputs.push(`${reportId}: ${hex(data)}`), []),
+      keepalive: () => undefined,
+    } as unknown as Driver;
+    const log: LogEntry[] = [];
+    expect(await new Session(link, driver, { onLog: (e) => log.push(e) }).init()).toBe(0);
+    expect(sent).toEqual([[0x0a]]);
+    expect(featureReads).toEqual([5, 5]);
+    expect(inputs).toEqual(["5: 00 00", "5: AA 01"]);
+    expect(log.filter((e) => e.kind === "rx").map((e) => e.text)).toEqual(["05: 00 00 (feature report)", "05: AA 01 (feature report)"]);
+  });
+
+  it("resends a request whose feature report never becomes the reply, then gives up", async () => {
+    const { link, sent } = stubLink();
+    link.receiveFeatureReport = async () => Uint8Array.of(5, 0x00);
+    const driver = {
+      initRequests: () => [featureRequest([0x0a], 5, 0xaa, { timeoutMs: 30, retries: 1 })],
+      takeRequests: () => [],
+      handleInput: () => [],
+      keepalive: () => undefined,
+    } as unknown as Driver;
+    expect(await new Session(link, driver).init()).toBe(1);
+    expect(sent).toEqual([[0x0a], [0x0a]]);
+  });
+
+  it("fails a feature reply on a link that cannot read feature reports", async () => {
+    const { link } = stubLink();
+    const driver = {
+      initRequests: () => [featureRequest([0x0a], 5, 0xaa)],
+      takeRequests: () => [],
+      handleInput: () => [],
+      keepalive: () => undefined,
+    } as unknown as Driver;
+    await expect(new Session(link, driver).init()).rejects.toThrow(/cannot read feature reports/);
   });
 
   it("sends what the driver asks for after each request of a change, before the rest", async () => {
@@ -164,5 +232,74 @@ describe("Session rules", () => {
     } as unknown as Driver;
     await new Session(link, driver).set("eq_enabled", 1);
     expect(sent).toEqual([[0xa], [0xc], [0xb]]);
+  });
+
+  describe("keepalive", () => {
+    afterEach(() => void vi.useRealTimers());
+
+    /** A keepalive as the wasm driver returns it. */
+    const keepalive = (data: number[]) => ({ intervalMs: 1000, requests: () => [stubRequest(data)], free: () => undefined });
+
+    it("sends the driver's keepalive at its interval once init is done, asking again each time", async () => {
+      vi.useFakeTimers();
+      const { link, sent } = stubLink();
+      let ticks = 2;
+      const driver = {
+        initRequests: () => [stubRequest([1])],
+        takeRequests: () => [],
+        // Asked once after init, then at each tick; nothing after the second ask.
+        keepalive: () => (ticks-- > 0 ? keepalive([9]) : undefined),
+      } as unknown as Driver;
+      await new Session(link, driver).init();
+      expect(sent).toEqual([[1]]);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(sent).toEqual([[1]]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent).toEqual([[1], [9]]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sent).toEqual([[1], [9]]);
+    });
+
+    it("sends what the driver queued after a keepalive, and stops when closed", async () => {
+      vi.useFakeTimers();
+      const { link, sent } = stubLink();
+      const queued = [[stubRequest([7])]];
+      const driver = {
+        initRequests: () => [],
+        takeRequests: () => queued.shift() ?? [],
+        keepalive: () => keepalive([9]),
+      } as unknown as Driver;
+      const session = new Session(link, driver);
+      await session.init();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(sent).toEqual([[9], [7], [9]]);
+      await session.close();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sent).toHaveLength(3);
+    });
+
+    it("reads a keepalive's feature-report reply in the queue, before a change queued behind it", async () => {
+      vi.useFakeTimers();
+      const { link, sent } = stubLink();
+      const featureReads: number[] = [];
+      link.receiveFeatureReport = async (reportId) => {
+        featureReads.push(reportId);
+        return Uint8Array.of(5, 0xaa);
+      };
+      const driver = {
+        initRequests: () => [],
+        takeRequests: () => [],
+        handleInput: () => [],
+        set: () => [stubRequest([0xb])],
+        keepalive: () => ({ intervalMs: 1000, requests: () => [featureRequest([0x0a], 5, 0xaa)], free: () => undefined }),
+      } as unknown as Driver;
+      const session = new Session(link, driver);
+      await session.init();
+      await vi.advanceTimersByTimeAsync(1000);
+      await session.set("volume", 1);
+      expect(sent).toEqual([[0x0a], [0x0b]]);
+      expect(featureReads).toEqual([5]);
+      await session.close();
+    });
   });
 });

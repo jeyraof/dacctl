@@ -39,6 +39,9 @@ function frame(reportId: number, bytes: Uint8Array): string {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** How often a feature report is read again while it is not yet the reply (`readFeatureReply`). */
+const FEATURE_POLL_MS = 20;
+
 interface ReplyWait {
   request: DeviceRequest;
   resolve(received: boolean): void;
@@ -58,6 +61,10 @@ interface WaitingSet {
  * - After each request the session waits `settleMs`, then sends whatever `driver.takeRequests()`
  *   returns before the remaining requests.
  * - A request marked `padToReportSize` is zero-padded to the device's output report length.
+ * - A request with a `featureReportId` gets its reply by reading that feature report after sending, again
+ *   until it is the reply or `timeoutMs` has passed. Each read goes to `driver.handleInput` and the log.
+ * - Once the init queries are done, whatever `driver.keepalive()` returns (a heartbeat some devices need)
+ *   is sent every `intervalMs` in the same queue, for as long as it returns something.
  */
 export class Session {
   private queue: Promise<unknown> = Promise.resolve();
@@ -65,6 +72,8 @@ export class Session {
   private waitingSets = new Map<string, WaitingSet>();
   private stopInput: () => void;
   private closed = false;
+  private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
+  private keepaliveQueued = false;
 
   constructor(
     private readonly link: HidLink,
@@ -85,6 +94,7 @@ export class Session {
       await this.runAll(this.driver.initRequests(), async (request) => {
         if (!(await this.run(request))) unanswered++;
       });
+      this.startKeepalive();
       return unanswered;
     });
   }
@@ -123,9 +133,49 @@ export class Session {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.stopKeepalive();
     this.stopInput();
     this.reply?.resolve(false);
     await this.link.close();
+  }
+
+  /** Starts the driver's keepalive timer, if it wants one and none runs yet. */
+  private startKeepalive(): void {
+    if (this.closed || this.keepaliveTimer !== null) return;
+    const keepalive = this.driver.keepalive();
+    if (!keepalive) return;
+    const interval = keepalive.intervalMs;
+    keepalive.free();
+    this.keepaliveTimer = setInterval(() => this.sendKeepalive(), interval);
+  }
+
+  private stopKeepalive(): void {
+    if (this.keepaliveTimer !== null) clearInterval(this.keepaliveTimer);
+    this.keepaliveTimer = null;
+  }
+
+  /**
+   * Queues one keepalive behind whatever is running, asking the driver again when its turn comes. A tick
+   * while the last one still waits adds nothing.
+   */
+  private sendKeepalive(): void {
+    if (this.closed || this.keepaliveQueued) return;
+    this.keepaliveQueued = true;
+    void this.enqueue(async () => {
+      this.keepaliveQueued = false;
+      const keepalive = this.driver.keepalive();
+      if (!keepalive) {
+        this.stopKeepalive();
+        return;
+      }
+      const requests = keepalive.requests();
+      keepalive.free();
+      await this.runAll(requests, async (request) => {
+        await this.run(request);
+      });
+    }).catch(() => {
+      this.keepaliveQueued = false;
+    });
   }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -166,9 +216,10 @@ export class Session {
   /** Sends one request. Resolves to false when it expected a reply and none arrived. */
   private async run(request: DeviceRequest): Promise<boolean> {
     const data = this.payload(request);
+    const featureId = request.featureReportId;
     for (let attempt = 0; attempt <= request.retries; attempt++) {
       if (this.closed) throw new SessionError("disconnected");
-      const reply = request.expectsReply ? this.waitForReply(request) : null;
+      const reply = request.expectsReply && featureId === undefined ? this.waitForReply(request) : null;
       this.log("tx", frame(request.reportId, data));
       try {
         await this.link.sendReport(request.reportId, data);
@@ -176,13 +227,33 @@ export class Session {
         this.reply?.resolve(false);
         throw error;
       }
-      if (!reply || (await reply)) {
+      const answered = featureId === undefined ? !reply || (await reply) : await this.readFeatureReply(request, featureId);
+      if (answered) {
         if (request.settleMs > 0) await sleep(request.settleMs);
         return true;
       }
       this.log("warn", `no reply within ${request.timeoutMs} ms`);
     }
     return false;
+  }
+
+  /**
+   * Reads the feature report that answers `request`, again every `FEATURE_POLL_MS` until one is the reply
+   * or `timeoutMs` has passed. Every read goes to the driver and the log like an input report, without the
+   * report id that Chrome puts first.
+   */
+  private async readFeatureReply(request: DeviceRequest, reportId: number): Promise<boolean> {
+    if (!this.link.receiveFeatureReport) throw new Error("this device link cannot read feature reports");
+    const deadline = Date.now() + request.timeoutMs;
+    for (;;) {
+      if (this.closed) throw new SessionError("disconnected");
+      const data = request.featureData(reportId, await this.link.receiveFeatureReport(reportId));
+      this.deliver(reportId, data, " (feature report)");
+      if (request.isReply(reportId, data)) return true;
+      const left = deadline - Date.now();
+      if (left <= 0) return false;
+      await sleep(Math.min(FEATURE_POLL_MS, left));
+    }
   }
 
   /** Registers the wait before sending, so a fast reply cannot be missed. */
@@ -202,10 +273,15 @@ export class Session {
   }
 
   private receive(reportId: number, data: Uint8Array): void {
-    this.log("rx", frame(reportId, data));
+    this.deliver(reportId, data);
+    if (this.reply?.request.isReply(reportId, data)) this.reply.resolve(true);
+  }
+
+  /** Logs a report from the device and passes it to the driver. */
+  private deliver(reportId: number, data: Uint8Array, note = ""): void {
+    this.log("rx", frame(reportId, data) + note);
     const updates = this.driver.handleInput(reportId, data);
     if (updates.length > 0) this.events.onUpdates?.(updates);
-    if (this.reply?.request.isReply(reportId, data)) this.reply.resolve(true);
   }
 
   private log(kind: LogKind, text: string): void {
