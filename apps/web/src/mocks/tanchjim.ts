@@ -1,4 +1,5 @@
 import type { Simulators } from "./index.ts";
+import { BUNNY_SIM, FISSION_SIM, inventedSim, MockKtMicroLink, ONE_DSP_SIM } from "./tanchjim-ktmicro.ts";
 import { bandFromReply, MockTtgkLink, type TtgkSimOptions } from "./tanchjim-ttgk.ts";
 
 /**
@@ -36,7 +37,18 @@ export const SIMULATORS: Simulators = {
   "tanchjim.ola-ii-dsp": { create: () => new MockTtgkLink(OLA_II_DSP_SIM) },
   "tanchjim.bunny-g": { create: () => new MockTtgkLink(TTGK_EARPHONE_SIM) },
   "tanchjim.dsp-m": { create: () => new MockTtgkLink(DSP_M_SIM) },
-  // KTMicro: DSP earphones
+  // KTMicro: DSP earphones (tanchjim-ktmicro.ts). ONE DSP, BUNNY and FISSION start as real devices did.
+  "tanchjim.one-dsp": { create: () => new MockKtMicroLink(ONE_DSP_SIM) },
+  "tanchjim.zero-dsp": { create: () => new MockKtMicroLink(inventedSim({ halfFrequency: true, microphone: true })) },
+  "tanchjim.tanya-dsp": { create: () => new MockKtMicroLink(inventedSim({ halfFrequency: true, microphone: true })) },
+  "tanchjim.zero-ultima": { create: () => new MockKtMicroLink(inventedSim({ halfFrequency: false, microphone: true })) },
+  "tanchjim.bunny": { create: () => new MockKtMicroLink(BUNNY_SIM) },
+  "tanchjim.fission": { create: () => new MockKtMicroLink(FISSION_SIM) },
+  "tanchjim.fission-rational": { create: () => new MockKtMicroLink(inventedSim({ halfFrequency: false, microphone: false })) },
+  "tanchjim.ea-force": { create: () => new MockKtMicroLink(inventedSim({ halfFrequency: false, microphone: false })) },
+  "tanchjim.fola": { create: () => new MockKtMicroLink(inventedSim({ halfFrequency: false, microphone: false })) },
+  "tanchjim.origin-lost-manor": { create: () => new MockKtMicroLink(inventedSim({ halfFrequency: false, microphone: false })) },
+  "tanchjim.dsp-s": { create: () => new MockKtMicroLink(inventedSim({ halfFrequency: false, microphone: false })) },
 };
 
 // TTGK: wired earphones and DSP M (used above only when a simulator is created)

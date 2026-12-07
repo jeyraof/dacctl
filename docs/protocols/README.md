@@ -114,6 +114,24 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 
 <!-- TTGK 표의 줄 순서: STARGATE II, SPACE 계열, 유선 이어폰과 DSP M. KT Micro 프로토콜(DSP 이어폰)은 이 아래에 표를 따로 둠 -->
 
+프로토콜: [TANCHJIM KT Micro](tanchjim/ktmicro.md) (`ktmicro.rs`, 리포트 `0x4B`, 10바이트 레지스터 프레임). 모델: `dsp_earphones.rs`, 문서 하나에 모델 표.
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| ONE DSP | USB HID | [tanchjim/dsp-earphones.md](tanchjim/dsp-earphones.md) | L2 구현 (공식 Android 앱 2.5.8 기준: 5밴드 PEQ와 필터 종류, 마이크 게인. 주파수 절반 저장) | Unverified |
+| ZERO DSP | USB HID | [tanchjim/dsp-earphones.md](tanchjim/dsp-earphones.md) | L2 구현 (같음. PID 모름) | Unverified |
+| TANYA DSP | USB HID | [tanchjim/dsp-earphones.md](tanchjim/dsp-earphones.md) | L2 구현 (같음. PID 모름) | Unverified |
+| ZERO ULTIMA | USB HID | [tanchjim/dsp-earphones.md](tanchjim/dsp-earphones.md) | L2 구현 (5밴드 PEQ와 필터 종류, 마이크 게인. PID 모름) | Unverified |
+| BUNNY | USB HID | [tanchjim/dsp-earphones.md](tanchjim/dsp-earphones.md) | L2 구현 (5밴드 PEQ와 필터 종류, 마이크 게인) | Unverified |
+| FISSION | USB HID | [tanchjim/dsp-earphones.md](tanchjim/dsp-earphones.md) | L2 구현 (5밴드 PEQ와 필터 종류) | Unverified |
+| FISSION Rational HiFi Edition | USB HID | [tanchjim/dsp-earphones.md](tanchjim/dsp-earphones.md) | L2 구현 (5밴드 PEQ와 필터 종류. PID 모름) | Unverified |
+| EA FORCE | USB HID | [tanchjim/dsp-earphones.md](tanchjim/dsp-earphones.md) | L2 구현 (같음. PID 모름) | Unverified |
+| FOLA | USB HID | [tanchjim/dsp-earphones.md](tanchjim/dsp-earphones.md) | L2 구현 (같음. PID 모름. 가상 채널 프리셋 없음) | Unverified |
+| ORIGIN Lost Manor | USB HID | [tanchjim/dsp-earphones.md](tanchjim/dsp-earphones.md) | L2 구현 (5밴드 PEQ와 필터 종류. PID 모름) | Unverified |
+| DSP S | USB HID | [tanchjim/dsp-earphones.md](tanchjim/dsp-earphones.md) | L2 구현 (같음. PID 모름) | Unverified |
+
+PID를 모르는 모델은 product string으로 찾지만, 장치 선택 창의 필터가 실기기에서 본 KT Micro PID 세 개(`0x0111`, `0x1112`, `0x1119`)뿐이라 다른 PID의 장치는 선택 창에 나오지 않습니다 ([KT Micro 식별](tanchjim/ktmicro.md#식별)).
+
 지원하지 않는 모델 (product string은 공식 앱의 것. 이 문자열의 장치를 고르면 웹앱이 아래 이유를 알려 줌):
 
 | 모델 | 이유 | 출처 |
@@ -129,6 +147,7 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 - [WalkPlay HID](walkplay/hid.md): NiceHCK Octave 등 여러 브랜드의 DSP 동글이 쓰는 리포트 `0x4B` 프로토콜
 - [FiiO HID](fiio/hid.md): FiiO BTR25 등 FiiO·JadeAudio·SNOWSKY 장비가 쓰는 프로토콜 (`AA 0A` / `BB 0B` 프레임, CRC-8, 리포트 `0x07` 등). 장치는 product string으로 식별
 - [TANCHJIM TTGK](tanchjim/ttgk.md): TANCHJIM STARGATE II 등 공식 TANCHJIM 앱의 TTGK 장비가 쓰는 리포트 `0x4B` 프로토콜 (WalkPlay 계열, 63바이트 프레임, 400 ms 간격)
+- [TANCHJIM KT Micro](tanchjim/ktmicro.md): TANCHJIM ONE DSP 등 공식 TANCHJIM 앱의 DSP 이어폰(KT Micro 칩, VID `0x31B2`)이 쓰는 리포트 `0x4B` 레지스터 프로토콜 (10바이트 프레임, EQ 레지스터 `0x26`–`0x2F`, 마이크 게인 `0x65`, 커밋 `53`)
 
 ## 작성 규칙
 
