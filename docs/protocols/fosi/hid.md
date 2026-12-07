@@ -56,12 +56,27 @@ ZH1의 설정은 `77` 프레임이 아닌 `55 AA` 프레임으로 갑니다 ([�
   DS3는 usage page 필터(또는 ZH3와 같은 PID)로 선택 창에 나옵니다. 장치 컬렉션 중 출력 리포트 `0x01`과 기능(또는 입력) 리포트 `0x01`이 함께 있는 것을 고릅니다.
 
 dacctl의 식별: DS3는 `hid_ids` = `152A:80D5`, PID `0x889B`는 `name_filters`와 `product_names`("Fosi Audio DS3", "Fosi DS3", "DS3")로만 찾습니다.
-C1은 `hid_ids` = `152A:26C1`, `152A:27C1`, `152B:26C1`, `152B:27C1` (다른 모델과 겹치지 않음. 장치 선택 창에 VID `0x152B` 필터가 더해짐).
+C1은 `hid_ids` = `152A:26C1`, `152A:27C1`, `152B:26C1`, `152B:27C1` (다른 모델과 겹치지 않음).
 ZH3는 `hid_ids`가 없고, PID `0x889B`에서 product string("Fosi Audio ZH3", "Fosi ZH3", "ZH3")으로만 찾습니다. 이름이 없거나 모르는 이름의 `0x889B`는 공식 앱과 달리 어느 모델로도 열지 않습니다.
 ZH1은 `hid_ids` = `152A:8988`, `152A:8989` (다른 모델과 겹치지 않음).
 C3는 지원하지 않는 모델이라 PID로 열지 않고, product string("Fosi Audio C3", "Fosi C3", "C3")으로 고르면 이유를 보여 줍니다. C3의 PID `0x20C1`, `0x21C1`은 이름과 달리 C1이 아닙니다.
 dacctl은 PID를 먼저 보므로 `0x889B`를 어느 모델의 `hid_ids`에도 넣지 않습니다 (ZH3를 DS3로 열지 않기 위해).
-VID `0x152A`는 TOPPING도 쓰므로 정확한 PID와 이름만 차지합니다.
+
+**dacctl의 장치 선택 창 필터 (2026-12-07):** 공식 웹앱은 위처럼 벤더 정의 usage page `0xFF82`·`0xFF83`을 쓰는 장치를 VID와 상관없이 모두 묻습니다.
+VID `0x152A`는 Thesycon의 것이라(USB 오디오 드라이버, [usb.ids](http://www.linux-usb.org/usb.ids)) TOPPING 등 XMOS 기반 DAC 여러 브랜드가 같이 씁니다.
+그래서 dacctl은 `0x152A` 전체나 usage page로 묻지 않습니다. Fosi 모델이 이름을 대는 제품만 묻습니다.
+`0x152B`도 C1·C3 말고 다른 제조사가 쓸 수 있으니(usb.ids에는 MIR Srl) 같게 다룹니다.
+
+| VID | dacctl이 묻는 PID | 모델 |
+| --- | --- | --- |
+| `0x152A` | `0x80D5` | DS3 (UAC 1.0) |
+| `0x152A` | `0x889B` | DS3 (UAC 2.0)·ZH3. product string으로만 고름 |
+| `0x152A` | `0x8988`, `0x8989` | ZH1 |
+| `0x152A`, `0x152B` | `0x26C1`, `0x27C1` | C1 |
+
+- 코어: `registry.rs`의 `SHARED_VENDORS`(`0x152A`, `0x152B`). 이 VID의 `hid_ids`는 VID 전체가 아니라 그 제품만 필터로 만듭니다.
+- 식별 규칙은 그대로입니다. PID가 맞으면 그 모델로 열고, `0x889B`는 product string으로만 열며, 모르는 이름은 열지 않습니다.
+- 이 표에 없는 Fosi 장치(공식 앱이 usage page로 찾는 다른 PID 등)는 dacctl의 선택 창에 나오지 않습니다.
 
 ## 전송 계층
 

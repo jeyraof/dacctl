@@ -10,7 +10,9 @@ pub mod zh3;
 
 use crate::model::{DeviceModel, UnsupportedModel};
 
-/// Fosi Audio's USB vendor id for the DS3. TOPPING uses it too, so models claim exact PIDs and names only.
+/// Fosi Audio's USB vendor id for most models. It is Thesycon's (the USB audio stack of many XMOS-based
+/// DACs, TOPPING's among them), so models claim exact PIDs and names only, and the device picker asks for
+/// those products only (`registry.rs` `SHARED_VENDORS`, `docs/protocols/fosi/hid.md`).
 pub const VENDOR_ID: u16 = 0x152A;
 
 /// The PID of the DS3 in UAC 2.0 mode, which the ZH3 also uses. The official app decides by product
@@ -96,7 +98,30 @@ mod tests {
         }
         let c3 = HidDeviceInfo { vendor_id: c1::VENDOR_ID_ALT, product_id: 0x26C3, product_name: "Fosi Audio C3" };
         assert_eq!(crate::registry::identify_unsupported(&c3).map(|m| m.id), Some("fosi.c3"));
-        assert!(hid_filters().contains(&HidFilter::vendor(c1::VENDOR_ID_ALT)));
+        for product_id in c1::PRODUCT_IDS {
+            assert!(hid_filters().contains(&HidFilter::product(c1::VENDOR_ID_ALT, product_id)));
+        }
+    }
+
+    /// The official app asks the browser for every device with its two vendor usage pages, whatever the
+    /// vendor. dacctl asks only for the products its models name: `0x152A` is Thesycon's and other brands'
+    /// DACs use it too (`docs/protocols/fosi/hid.md`).
+    #[test]
+    fn the_picker_asks_for_fosi_products_only() {
+        let filters = hid_filters();
+        for vendor_id in [VENDOR_ID, c1::VENDOR_ID_ALT] {
+            assert!(!filters.contains(&HidFilter::vendor(vendor_id)));
+        }
+        for model in MODELS {
+            for &HidId { vendor_id, product_id } in model.hid_ids {
+                assert!(filters.contains(&HidFilter::product(vendor_id, product_id)), "{}", model.id);
+            }
+            for f in model.name_filters {
+                assert!(f.product_id.is_some() && filters.contains(f), "{}", model.id);
+            }
+        }
+        // Other products of these vendors are not offered.
+        assert!(!filters.iter().any(|f| f.matches(VENDOR_ID, 0x7777) || f.matches(c1::VENDOR_ID_ALT, 0x7777)));
     }
 
     /// The ZH3 by its product string on the shared PID; a DS3 name stays a DS3, and no name is neither (the
