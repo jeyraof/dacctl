@@ -112,6 +112,10 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | FREEDSP PRO | USB HID | [moondrop/freedsp-pro.md](moondrop/freedsp-pro.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 5개, 8밴드 PEQ와 필터 종류, 전체 게인, 펌웨어 0.6부터 자동 프리게인, 장치에 저장) | Unverified |
 | FreeDSP Mini | USB HID | [moondrop/freedsp-mini.md](moondrop/freedsp-mini.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 5개, 8밴드 PEQ와 필터 종류, 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
 | DHA15 | USB HID | [moondrop/dha15.md](moondrop/dha15.md) | L2 구현 (공식 웹앱 1.11.2 기준: 8밴드 PEQ와 필터 종류, 전체 게인, 자동 프리게인(쓰기만), 장치에 저장) | Unverified |
+| RAYS | USB HID | [moondrop/rays.md](moondrop/rays.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 5개, 8밴드 PEQ(셸프 없음), 전체 게인, 펌웨어 0.2부터 자동 프리게인, 장치에 저장) | Unverified |
+| Marigold | USB HID | [moondrop/marigold.md](moondrop/marigold.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 3개, 8밴드 PEQ(셸프 없음), 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| POSITION | USB HID | [moondrop/position.md](moondrop/position.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 1개, 8밴드 PEQ(셸프 없음), 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| E.S. combo | USB HID | [moondrop/es-combo.md](moondrop/es-combo.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 4개, PEQ 칸 4, 8밴드 PEQ(셸프 없음), 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
 | CHU II DSP | USB HID | [moondrop/chu-ii-dsp.md](moondrop/chu-ii-dsp.md) | L2 구현 (공식 웹앱 1.11.2 기준, KTMicro 레지스터: 5밴드 PEQ 피킹만, 장치에 저장. KTMicro 공용 id `0x31B2:0x0113`이면서 product string "Chu2 DSP"인 장치만) | Unverified |
 | OLD FASHIONED | USB HID | [moondrop/old-fashioned.md](moondrop/old-fashioned.md) | L2 구현 (공식 웹앱 1.11.2 기준, KTMicro 레지스터: 5밴드 PEQ 피킹만, 장치에 저장) | Unverified |
 
