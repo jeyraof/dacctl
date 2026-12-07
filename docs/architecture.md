@@ -75,6 +75,8 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
 - **기능 리포트 응답은 20ms마다 다시 읽습니다.** 요청에 `featureReportId`가 있으면 응답 대기를 등록하지 않고, 보낸 뒤 `HidLink.receiveFeatureReport`로 읽어
   `featureData`로 리포트 ID를 뗀 데이터를 `handleInput`과 로그(`01: 77 … (feature report)`)에 넘깁니다. 응답이면 끝, 아니면 `timeoutMs`까지 다시 읽고, 그래도 없으면 `retries`만큼 다시 보냅니다.
   `receiveFeatureReport`는 `HidLink`의 선택 메서드로, `WebHidLink`와 그런 장비의 시뮬레이터만 구현합니다 (없는데 필요하면 오류).
+- **같은 0 리포트가 이어지면 로그에는 첫 줄만 적습니다.** 모든 바이트가 0인 입력 리포트가 같은 리포트 ID·길이로 연달아 오면 첫 것만 적고, 나머지는 다른 줄이 적힐 때(또는 연결을 닫을 때, 10초마다)
+  `(N more of the same all-zero report)` 한 줄로 셉니다. 드라이버에는 모두 넘깁니다. TOPPING DX1 II는 보낼 것이 없을 때 16 ms마다 0 리포트를 보내서, 그대로 적으면 로그(1000줄)가 몇 초 만에 밀려납니다.
 
 ## 크레이트와 앱 구성 (계획)
 

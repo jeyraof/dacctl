@@ -199,6 +199,68 @@ pub fn query(frame: Frame, layout: Layout, reply_cmd: u16, timeout_ms: u32, retr
     Request { packet: frame.packet(layout), reply: Some(reply_to(reply_cmd)), timeout_ms, retries, settle_ms }
 }
 
+/// Requests a driver hands out one at a time from [`Driver::take_requests`](crate::Driver::take_requests), and a
+/// coarse clock for decisions the official app makes on a timer.
+///
+/// For devices that send everything by themselves on connect and answer reads only afterwards, in order (the
+/// DX1 II, docs/protocols/topping/dx1-ii.md): every read goes out [`send`]-only in its turn, as the official app
+/// sends it, and the driver takes each value from whatever frame brings it. Waiting for replies would block
+/// the queue for seconds and count reads as unanswered.
+///
+/// The clock: platform runners call `take_requests` after every request they send. A call that does not follow
+/// a request handed out here ([`Sequence::note_call`]) follows one the driver returned elsewhere: once the
+/// sequence is done and the settings are not writable yet, that is the [keepalive](crate::Driver::keepalive),
+/// so [`Sequence::ticks`] counts its intervals (a second for TOPPING's heartbeats).
+#[derive(Debug, Default)]
+pub struct Sequence {
+    queue: std::collections::VecDeque<Request>,
+    /// Whether the last call handed out a request.
+    handed_out: bool,
+    ticks: u32,
+}
+
+impl Sequence {
+    /// Starts over with `requests` (a new connect, whose first request went out from
+    /// [`Driver::init_requests`](crate::Driver::init_requests)): drops what was still queued and restarts the
+    /// clock. The next call is not a tick: it follows that first request.
+    pub fn restart(&mut self, requests: impl IntoIterator<Item = Request>) {
+        self.queue = requests.into_iter().collect();
+        self.handed_out = true;
+        self.ticks = 0;
+    }
+
+    /// Queues requests after the ones still waiting.
+    pub fn extend(&mut self, requests: impl IntoIterator<Item = Request>) {
+        self.queue.extend(requests);
+    }
+
+    /// Notes one `take_requests` call before [`Sequence::hand_out`]. Returns whether it is a tick: the call does
+    /// not follow a request handed out here.
+    pub fn note_call(&mut self) -> bool {
+        let tick = !std::mem::take(&mut self.handed_out);
+        if tick {
+            self.ticks = self.ticks.saturating_add(1);
+        }
+        tick
+    }
+
+    /// Ticks since the last [`Sequence::restart`].
+    pub fn ticks(&self) -> u32 {
+        self.ticks
+    }
+
+    /// The next request, alone, or nothing when none is queued.
+    pub fn hand_out(&mut self) -> Vec<Request> {
+        let next = self.queue.pop_front();
+        self.handed_out = next.is_some();
+        next.into_iter().collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+}
+
 /// Where a multi-frame value's numbering starts, per command and model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Start {
@@ -389,6 +451,27 @@ mod tests {
         assert_eq!(crc16(b"123456789"), 0x4B37);
     }
 
+    /// A real DX1 II puts the CRC on every frame it sends, whatever the protocol type (the user's DX1 II,
+    /// firmware 16.19.23.19, Protocol log of 2026-12-07: the echo of the connect frame, a read answer of type
+    /// 0x10, one of type 0x21).
+    #[test]
+    fn device_frames_carry_the_crc() {
+        for (frame, log) in [
+            (Frame::write(0x1101, 1), "22 33 20 01 01 11 01 00 00 00 01 7C BD 66 77 00"),
+            (
+                Frame { protocol_type: READ_NACK, ..Frame::write(0x8107, 0xC0) },
+                "22 33 10 01 01 81 07 00 00 00 C0 BD BD 66 77 00",
+            ),
+            (
+                Frame { protocol_type: WRITE_ACK, ..Frame::write(0x8105, 0x2319_1619) },
+                "22 33 21 01 01 81 05 23 19 16 19 55 88 66 77 00",
+            ),
+        ] {
+            assert_eq!(frame.report(Layout::Shifted, true).to_vec(), hex(log));
+            assert_eq!(parse(&hex(log)), Some(frame));
+        }
+    }
+
     #[test]
     fn parses_both_input_layouts() {
         let frame = Frame { protocol_type: READ_ACK, total: 52, cur: 3, cmd: 0x710C, data: 0x0102_0304 };
@@ -411,6 +494,31 @@ mod tests {
         assert!(m.matches(0, &reply.report(Layout::Shifted, false)));
         assert!(!m.matches(0, &Frame { cmd: 0x1201, ..reply }.report(Layout::Shifted, false)));
         assert!(!m.matches(1, &reply.report(Layout::Shifted, false)));
+    }
+
+    #[test]
+    fn a_sequence_hands_out_one_request_at_a_time_and_counts_other_calls_as_ticks() {
+        let request = |cmd| send(Frame::read(cmd), Layout::Shifted, 0);
+        let mut s = Sequence::default();
+        s.restart([request(0x1201), request(0x1202)]);
+        // The runner's calls after the first request (sent from init_requests) and after each handed-out one.
+        assert!(!s.note_call());
+        assert_eq!(s.hand_out(), [request(0x1201)]);
+        assert!(!s.note_call());
+        assert_eq!(s.hand_out(), [request(0x1202)]);
+        assert!(!s.note_call());
+        assert_eq!(s.hand_out(), []);
+        assert!(s.is_empty());
+        // Calls after requests sent from elsewhere (heartbeats) are ticks.
+        assert!(s.note_call());
+        s.extend([request(0x810A)]);
+        assert_eq!(s.hand_out(), [request(0x810A)]);
+        assert!(!s.note_call());
+        assert_eq!(s.hand_out(), []);
+        assert!(s.note_call());
+        assert_eq!(s.ticks(), 2);
+        s.restart([]);
+        assert_eq!(s.ticks(), 0);
     }
 
     #[test]

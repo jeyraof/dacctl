@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { type DeviceRequest, Driver, type Update } from "../wasm/dacctl_wasm.js";
-import type { HidLink } from "../src/link.ts";
+import type { HidLink, InputListener } from "../src/link.ts";
 import { MockHid8Link } from "../src/mocks/ibasso.ts";
 import { hex, type LogEntry, Session, SessionError } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
@@ -221,6 +221,58 @@ describe("Session rules", () => {
       keepalive: () => undefined,
     } as unknown as Driver;
     await expect(new Session(link, driver).init()).rejects.toThrow(/cannot read feature reports/);
+  });
+
+  describe("all-zero input reports", () => {
+    afterEach(() => void vi.useRealTimers());
+
+    /** A session whose input is fed by hand, logging and recording what the driver gets. */
+    function fed() {
+      let input: InputListener = () => undefined;
+      const link: HidLink = { ...stubLink().link, onInput: (listener) => ((input = listener), () => undefined) };
+      const inputs: string[] = [];
+      const driver = { handleInput: (reportId: number, data: Uint8Array) => (inputs.push(`${reportId}: ${hex(data)}`), []) } as unknown as Driver;
+      const log: LogEntry[] = [];
+      const session = new Session(link, driver, { onLog: (e) => log.push(e) });
+      return { session, inputs, log, feed: (reportId: number, ...bytes: number[]) => input(reportId, Uint8Array.from(bytes)) };
+    }
+
+    it("logs the first of identical ones in a row and counts the rest, and gives every one to the driver", async () => {
+      const { session, inputs, log, feed } = fed();
+      for (let i = 0; i < 5; i++) feed(0, 0, 0, 0, 0);
+      feed(0, 1, 2);
+      feed(0, 0, 0, 0, 0);
+      feed(0, 0, 0, 0, 0);
+      // Another report id, or another length: another run.
+      feed(1, 0, 0, 0, 0);
+      feed(0, 0, 0, 0);
+      feed(0, 0, 0, 0);
+      await session.close();
+      expect(log.map((e) => `${e.kind} ${e.text}`)).toEqual([
+        "rx 00 00 00 00",
+        "rx (4 more of the same all-zero report)",
+        "rx 01 02",
+        "rx 00 00 00 00",
+        "rx (1 more of the same all-zero report)",
+        "rx 01: 00 00 00 00",
+        "rx 00 00 00",
+        "rx (1 more of the same all-zero report)",
+      ]);
+      expect(inputs).toHaveLength(11);
+    });
+
+    it("counts a run that goes on every 10 s", async () => {
+      vi.useFakeTimers();
+      const { session, log, feed } = fed();
+      feed(0, 0, 0);
+      feed(0, 0, 0);
+      await vi.advanceTimersByTimeAsync(10_000);
+      feed(0, 0, 0);
+      feed(0, 0, 0);
+      expect(log.map((e) => e.text)).toEqual(["00 00", "(2 more of the same all-zero report)"]);
+      await session.close();
+      expect(log.map((e) => e.text).at(-1)).toBe("(1 more of the same all-zero report)");
+    });
   });
 
   it("sends what the driver asks for after each request of a change, before the rest", async () => {

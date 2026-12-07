@@ -42,6 +42,19 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /** How often a feature report is read again while it is not yet the reply (`readFeatureReply`). */
 const FEATURE_POLL_MS = 20;
 
+/** How long a run of identical all-zero input reports goes on before the log counts it anyway (`logInput`). */
+const ZERO_RUN_LOG_MS = 10_000;
+
+/** Identical all-zero input reports in a row: the first is logged, the rest are counted. */
+interface ZeroRun {
+  reportId: number;
+  length: number;
+  /** Reports not in the log yet. */
+  count: number;
+  /** When the log last said something about this run. */
+  since: number;
+}
+
 interface ReplyWait {
   request: DeviceRequest;
   resolve(received: boolean): void;
@@ -65,6 +78,8 @@ interface WaitingSet {
  *   until it is the reply or `timeoutMs` has passed. Each read goes to `driver.handleInput` and the log.
  * - Once the init queries are done, whatever `driver.keepalive()` returns (a heartbeat some devices need)
  *   is sent every `intervalMs` in the same queue, for as long as it returns something.
+ * - The log keeps the first of identical all-zero input reports in a row and counts the rest in one line
+ *   (`logInput`). The driver still gets every report.
  */
 export class Session {
   private queue: Promise<unknown> = Promise.resolve();
@@ -74,6 +89,7 @@ export class Session {
   private closed = false;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private keepaliveQueued = false;
+  private zeroRun: ZeroRun | null = null;
 
   constructor(
     private readonly link: HidLink,
@@ -135,6 +151,7 @@ export class Session {
     this.closed = true;
     this.stopKeepalive();
     this.stopInput();
+    this.endZeroRun();
     this.reply?.resolve(false);
     await this.link.close();
   }
@@ -279,12 +296,46 @@ export class Session {
 
   /** Logs a report from the device and passes it to the driver. */
   private deliver(reportId: number, data: Uint8Array, note = ""): void {
-    this.log("rx", frame(reportId, data) + note);
+    this.logInput(reportId, data, note);
     const updates = this.driver.handleInput(reportId, data);
     if (updates.length > 0) this.events.onUpdates?.(updates);
   }
 
+  /**
+   * Logs an input report. Some devices fill the time between frames with all-zero reports (a TOPPING DX1 II
+   * sends one every 16 ms when it has nothing else to send), which would push everything else out of the log.
+   * Of identical all-zero reports in a row only the first is logged; the rest are counted in one line when
+   * something else is logged, when the session closes, or every `ZERO_RUN_LOG_MS` while the run goes on.
+   */
+  private logInput(reportId: number, data: Uint8Array, note: string): void {
+    const zero = note === "" && data.length > 0 && data.every((b) => b === 0);
+    const run = this.zeroRun;
+    if (zero && run && run.reportId === reportId && run.length === data.length) {
+      run.count++;
+      if (Date.now() - run.since >= ZERO_RUN_LOG_MS) this.countZeroRun();
+      return;
+    }
+    this.log("rx", frame(reportId, data) + note);
+    if (zero) this.zeroRun = { reportId, length: data.length, count: 0, since: Date.now() };
+  }
+
+  /** Logs how many reports of the current run are not in the log yet. */
+  private countZeroRun(): void {
+    const run = this.zeroRun;
+    if (!run || run.count === 0) return;
+    const text = `(${run.count} more of the same all-zero report)`;
+    this.events.onLog?.({ time: Date.now(), kind: "rx", text });
+    run.count = 0;
+    run.since = Date.now();
+  }
+
+  private endZeroRun(): void {
+    this.countZeroRun();
+    this.zeroRun = null;
+  }
+
   private log(kind: LogKind, text: string): void {
+    this.endZeroRun();
     this.events.onLog?.({ time: Date.now(), kind, text });
   }
 }
