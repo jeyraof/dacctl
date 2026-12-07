@@ -33,5 +33,47 @@ export const SIMULATORS: Simulators = {
   "tanchjim.stargate-ii": { create: () => new MockTtgkLink(STARGATE_II_SIM) },
   // TTGK: SPACE series
   // TTGK: wired earphones and DSP M
+  "tanchjim.ola-ii-dsp": { create: () => new MockTtgkLink(OLA_II_DSP_SIM) },
+  "tanchjim.bunny-g": { create: () => new MockTtgkLink(TTGK_EARPHONE_SIM) },
+  "tanchjim.dsp-m": { create: () => new MockTtgkLink(DSP_M_SIM) },
   // KTMicro: DSP earphones
 };
+
+// TTGK: wired earphones and DSP M (used above only when a simulator is created)
+
+/** A peaking band from frequency, Q and gain, with zero coefficients (invented: dacctl does not read them). */
+function band(freq: number, q: number, gainDb: number) {
+  return { freq, q: Math.round(q * 256), gain: Math.round(gainDb * 256), type: 2, coefficients: Array<number>(20).fill(0) };
+}
+
+/**
+ * OLA II DSP with its default EQ as a review read it from a filter editor (pragmaticaudio.com, 2026-08):
+ * eight peaking bands and global gain -2 dB. Not device bytes: the coefficients, firmware, preset
+ * number and microphone gain are invented.
+ */
+export const OLA_II_DSP_SIM: TtgkSimOptions = {
+  bands: 8,
+  initialBands: [
+    band(50, 0.5, 2),
+    band(551, 2.3, 2),
+    band(738, 3.6, 1.2),
+    band(1433, 1.1, -2.5),
+    band(2943, 3.7, 3),
+    band(3461, 0.7, -2),
+    band(5749, 4, 1.9),
+    band(12400, 3, -5),
+  ],
+  firmware: "1.0",
+  preamp: -2,
+  preset: 20,
+  micGain: 0,
+};
+
+/** Flat bands at dacctl's flat frequencies (Q 0.75, 0 dB). Invented: no capture of these models exists. */
+const FLAT = [31, 62, 125, 250, 500, 1000, 4000, 16000].map((freq) => band(freq, 0.75, 0));
+
+/** BUNNY G: 8 bands and a microphone, in an invented flat state. */
+export const TTGK_EARPHONE_SIM: TtgkSimOptions = { bands: 8, initialBands: FLAT, micGain: 0 };
+
+/** DSP M: 8 bands and no microphone command (the official app hides that screen). Invented flat state. */
+export const DSP_M_SIM: TtgkSimOptions = { bands: 8, initialBands: FLAT, micGain: null };

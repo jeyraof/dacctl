@@ -13,6 +13,7 @@
 
 pub mod stargate_ii;
 pub mod ttgk;
+pub mod ttgk_wired;
 
 use crate::model::{DeviceModel, UnsupportedModel};
 
@@ -28,6 +29,9 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &stargate_ii::STARGATE_II,
     // TTGK: SPACE series
     // TTGK: wired earphones and DSP M
+    &ttgk_wired::OLA_II_DSP,
+    &ttgk_wired::BUNNY_G,
+    &ttgk_wired::DSP_M,
     // KTMicro: DSP earphones
 ];
 

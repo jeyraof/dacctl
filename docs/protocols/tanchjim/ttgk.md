@@ -6,9 +6,11 @@
 모델별 범위와 기능은 모델 문서에 따로 정리합니다.
 
 - [STARGATE II](stargate-ii.md)
+- [USB DSP 이어폰과 DSP M](ttgk-wired.md): OLA II DSP, BUNNY G(앱의 BUNNY FOR GAMING), DSP M. 프레임은 STARGATE II와 같음
 
-공식 앱이 TTGK로 묶는 다른 장비: SPACE II, SPACE PRO, SPACE PRO AT, DSP M, OLA II DSP, RITA DSP(USB DSP 모드), PINTO DSP, BUNNY FOR GAMING, RITA AT DSP.
-이 장비들은 아직 dacctl에 없습니다. SPACE 계열은 이 문서의 명령에 DAC 설정 명령이 더 있습니다 (공식 앱 `Space2Command`, 미정리).
+공식 앱이 TTGK로 묶는 다른 장비: SPACE II, SPACE PRO, SPACE PRO AT, PINTO DSP(공개된 제품 정보가 없어 넣지 않음),
+RITA DSP·RITA AT DSP(블루투스 헤드폰 RITA·RITA AT의 USB 항목. USB HID로 나타난다는 근거가 없어 넣지 않음, [유선 이어폰 문서](ttgk-wired.md#넣지-않은-모델)).
+SPACE 계열은 아직 dacctl에 없습니다. 이 문서의 명령에 DAC 설정 명령이 더 있습니다 (공식 앱 `Space2Command`, 미정리).
 
 ## 출처와 검증 상태
 
