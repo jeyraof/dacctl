@@ -5,6 +5,8 @@ import type { Simulators } from "./index.ts";
 export const SIMULATORS: Simulators = {
   "fosi.ds3": { create: () => new MockFosiLink() },
   "fosi.c1": { create: () => new MockFosiC1Link() },
+  "fosi.zh3": { create: () => new MockFosiZhLink({ model: "zh3" }) },
+  "fosi.zh1": { create: () => new MockFosiZhLink({ model: "zh1" }) },
 };
 
 const REPORT_ID = 0x01;
@@ -384,4 +386,216 @@ export class MockFosiC1Link implements HidLink {
         throw new Error(`command 0x${c.toString(16)} is not one dacctl may send to a C1`);
     }
   }
+}
+
+/** `77` commands each official ZH page sends, and so the only ones the ZH simulators answer. */
+const ZH_COMMANDS = {
+  zh3: [0x8f, 0xa6, 0x91, 0x9e, 0x8b, 0x8e, 0x94, 0x9f, 0xa3, 0x9d, 0x8a, 0x8c, 0x8d, 0x92],
+  zh1: [0x8f, 0xa6, 0x91, 0x9e, 0x8b, 0x8e, 0x9f, 0x8c, 0x8d],
+} as const;
+
+/** The ZH1's PARAMETER addresses dacctl may use (RCA gain, output, brightness, timeout, volume, filter, PEQ mode). */
+const ZH1_PARAMS = [0, 1, 2, 3, 4, 5, 8];
+const PEQ_MODE = 8;
+const PARAM_HEAD = [0x55, 0xaa, 0x00, 0xee, 0x39];
+const PARAMETER = 0x10;
+
+/** Byte sum, as the official app checks the `55 AA` frames (bytes 0 to 61, in byte 62). */
+function sum(bytes: number[]): number {
+  return bytes.reduce((s, b) => (s + b) & 0xff, 0);
+}
+
+/** How a simulated ZH3 or ZH1 behaves. */
+export interface FosiZhSimOptions {
+  model: "zh3" | "zh1";
+  /** EQ on at the start (default true). */
+  eqOn?: boolean;
+  /** Ignores EQ mode changes, to test the read-back checks. */
+  stuckMode?: boolean;
+}
+
+/**
+ * Simulated Fosi Audio ZH3 or ZH1, for UI work without hardware and for tests.
+ *
+ * It takes 63-byte output reports on report 1. `77` frames are answered in feature report 1 as the official
+ * pages parse them (docs/protocols/fosi/zh3.md, zh1.md), with the report id first as WebHID returns it; the ZH1
+ * also takes PARAMETER frames (`55 AA 00 EE 39 10 …`) and answers GETs with an input report. It answers only
+ * what dacctl may send and throws on anything else, including a bad checksum. Everything about its state is
+ * invented (no ZH3 or ZH1 reply has been captured): firmware, mode names, gains, bands and settings. It is not a
+ * reference for any real device's behaviour.
+ */
+export class MockFosiZhLink implements HidLink {
+  /** Every output report sent, in order. */
+  readonly sent: Uint8Array[] = [];
+  featureReads = 0;
+  readonly model: "zh3" | "zh1";
+  eqOn: number;
+  /** The selected mode (the ZH1's PEQ mode parameter is this + 1 while the EQ is on). */
+  mode: number;
+  readonly modes: [number, number];
+  gains: number[];
+  names: string[];
+  bands: Band[][];
+  /** ZH1 PARAMETER values by address (invented): RCA gain L, output PO, 75 %, 30 s, volume 30, Min Phase. */
+  params = [0, 0, 2, 2, 30, 0, 0, 0, 0];
+  /** Modes saved with `SET_AND_SAVE_EQ_MODE`, in order. */
+  readonly saved: number[] = [];
+  stuckMode: boolean;
+  private feature: number[] = [];
+  private listeners = new Set<InputListener>();
+
+  constructor(options: FosiZhSimOptions) {
+    this.model = options.model;
+    this.eqOn = options.eqOn === false ? 0 : 1;
+    this.stuckMode = options.stuckMode ?? false;
+    const zh3 = this.model === "zh3";
+    this.modes = zh3 ? [7, 6] : [9, 6];
+    this.mode = 6;
+    // Invented names, gains and bands; the custom modes start as the official reset.
+    this.names = zh3
+      ? ["ROCK", "VOCAL", "BASS", "TREBLE", "CLEAR", "SOFT", "Custom1"]
+      : ["Rock", "Pop", "Jazz", "Classic", "Game", "Movie", "Custom1", "Custom2", "Custom3"];
+    this.gains = zh3 ? [-2, -1, -3, -2, -1, 0, 0] : [-2, -1, -1, -2, -3, -2, 0, 0, 0];
+    const freqs = zh3 ? [32, 64, 125, 250, 500, 1000, 4000, 16000] : [32, 125, 500, 1000, 2000, 4000, 8000, 16000];
+    const q = zh3 ? 0.7 : 0.71;
+    const builtIn = BUILT_IN_GAINS.slice(0, 6).map((gains) => gains.map((gain, i) => ({ type: 2, freq: freqs[i], q, bandwidth: 1, gain })));
+    const custom = () => freqs.map((freq) => ({ type: 2, freq, q, bandwidth: 1, gain: 0 }));
+    this.bands = [...builtIn, ...Array.from({ length: this.modes[0] - 6 }, custom)];
+  }
+
+  async sendReport(reportId: number, data: Uint8Array<ArrayBuffer>): Promise<void> {
+    if (reportId !== REPORT_ID || data.length !== FRAME_LEN) throw new Error(`the ${this.model.toUpperCase()} takes 63-byte reports 1`);
+    this.sent.push(data.slice());
+    const frame = Array.from(data);
+    if (frame[0] === PARAM_HEAD[0]) {
+      const reply = this.parameter(frame);
+      if (reply) queueMicrotask(() => this.emit(reply));
+      return;
+    }
+    if (frame[0] !== SYNC) throw new Error("frames start with 0x77 or 0x55");
+    this.feature = this.handle(frame);
+  }
+
+  async receiveFeatureReport(reportId: number): Promise<Uint8Array> {
+    if (reportId !== REPORT_ID) throw new Error("feature report 1 only");
+    this.featureReads++;
+    const frame = Array<number>(FRAME_LEN).fill(0);
+    frame.splice(0, this.feature.length, ...this.feature);
+    return Uint8Array.from([REPORT_ID, ...frame]);
+  }
+
+  onInput(listener: InputListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  outputReportLength(reportId: number): number | null {
+    return reportId === REPORT_ID ? FRAME_LEN : null;
+  }
+
+  async close(): Promise<void> {
+    this.listeners.clear();
+  }
+
+  /** ZH1: the device reports a PARAMETER value by itself (the knob, say), as the official app parses it. */
+  report(address: number, value: number): void {
+    this.params[address] = value;
+    this.emit(paramFrame(0, address, value));
+  }
+
+  private emit(report: number[]): void {
+    for (const listener of this.listeners) listener(REPORT_ID, Uint8Array.from(report));
+  }
+
+  /** The input report after a PARAMETER frame: GETs are answered, SETs are not. */
+  private parameter(frame: number[]): number[] | null {
+    if (this.model !== "zh1") throw new Error("the ZH3 takes no 55 AA frames");
+    if (PARAM_HEAD.some((b, i) => frame[i] !== b) || frame[5] !== PARAMETER) throw new Error("only PARAMETER frames may be sent");
+    if (frame[62] !== sum(frame.slice(0, 62))) throw new Error("bad checksum");
+    const [sub, address, length, value] = frame.slice(6, 10);
+    if (!ZH1_PARAMS.includes(address) || length !== 1 || (sub !== 0 && sub !== 1)) throw new Error(`PARAMETER ${address} is not one dacctl may use`);
+    if (address === PEQ_MODE) {
+      if (sub === 1 && !this.stuckMode) {
+        this.eqOn = value > 0 ? 1 : 0;
+        if (value > 0) this.mode = value - 1;
+      }
+      return sub === 0 ? paramFrame(0, address, this.eqOn ? this.mode + 1 : 0) : null;
+    }
+    if (sub === 1) this.params[address] = value;
+    return sub === 0 ? paramFrame(0, address, this.params[address]) : null;
+  }
+
+  /** The feature report after a `77` frame. */
+  private handle(frame: number[]): number[] {
+    const [, c, ...p] = frame;
+    if (!(ZH_COMMANDS[this.model] as readonly number[]).includes(c)) {
+      throw new Error(`command 0x${c.toString(16)} is not one dacctl may send to a ${this.model.toUpperCase()}`);
+    }
+    const reply = (...bytes: number[]) => [SYNC, c, ...bytes];
+    switch (c) {
+      case 0x8f:
+        // PID, VID, product, vendor and serial (16 bytes each).
+        return reply(...le16(this.model === "zh3" ? 0x889b : 0x8989), ...le16(0x152a), ...ascii(`Fosi Audio ${this.model.toUpperCase()}`, 16), ...ascii("Fosi Audio", 16), ...ascii("0000", 16));
+      case 0xa6:
+        return reply(...(this.model === "zh3" ? [0x01, 0x00, 0x05] : [0x01, 0x01, 0x00]));
+      case 0x91:
+        return reply(...this.modes);
+      case 0x9e:
+        return reply(this.eqOn, this.mode);
+      case 0x9d:
+        this.eqOn = p[0];
+        return reply(0, this.eqOn);
+      case 0x8b:
+        return this.modeInfo(c, p[0] === 0xff ? this.mode : p[0]);
+      case 0x8a:
+        if (!this.stuckMode) this.mode = p[0];
+        return reply(p[0]);
+      case 0x92:
+        this.saved.push(p[0]);
+        this.mode = p[0];
+        return reply(0);
+      case 0x8c:
+        this.gains[p[0]] = int32(p.slice(1, 5));
+        this.names[p[0]] = text(p.slice(5, 21));
+        return this.modeInfo(c, p[0]);
+      case 0x8e:
+        return reply(p[0], p[1], ...bandBytes(this.bands[p[0]][p[1]]));
+      case 0x8d: {
+        const view = new DataView(Uint8Array.from(p.slice(3, 19)).buffer);
+        const f = (at: number) => view.getFloat32(at, true);
+        this.bands[p[0]][p[1]] = { type: p[2], freq: f(0), q: f(4), bandwidth: f(8), gain: f(12) };
+        return reply(...p.slice(0, 19));
+      }
+      case 0x94:
+        return reply(this.params[4]);
+      case 0x9f:
+        // 48 kHz PCM (invented).
+        return reply(0x80, 0xbb, 0x00, 0x00, 0);
+      case 0xa3:
+        return reply(this.params[5]);
+      default:
+        throw new Error(`command 0x${c.toString(16)} is not simulated`);
+    }
+  }
+
+  /** `[0x77, command, mode, gain (int32 LE), name (16 bytes)]`. */
+  private modeInfo(command: number, mode: number): number[] {
+    return [SYNC, command, mode, ...le32(this.gains[mode] ?? 0), ...ascii(this.names[mode] ?? "", 16)];
+  }
+}
+
+/** A PARAMETER frame of one value, with its checksum. */
+function paramFrame(sub: number, address: number, value: number): number[] {
+  const frame = Array<number>(FRAME_LEN).fill(0);
+  frame.splice(0, 10, ...PARAM_HEAD, PARAMETER, sub, address, 1, value);
+  frame[62] = sum(frame.slice(0, 62));
+  return frame;
+}
+
+function le16(value: number): number[] {
+  return [value & 0xff, value >> 8];
+}
+
+function text(bytes: number[]): string {
+  return String.fromCharCode(...bytes.filter((b) => b !== 0));
 }

@@ -4,6 +4,9 @@
 pub mod c1;
 pub mod ds3;
 pub mod hid;
+pub mod zh;
+pub mod zh1;
+pub mod zh3;
 
 use crate::model::{DeviceModel, UnsupportedModel};
 
@@ -20,6 +23,8 @@ pub const PRODUCT_ID_SHARED: u16 = 0x889B;
 pub(crate) static MODELS: &[&DeviceModel] = &[
     &ds3::DS3,
     &c1::C1,
+    &zh3::ZH3,
+    &zh1::ZH1,
 ];
 
 /// Why the models below are not supported (official web app, see `docs/protocols/README.md`), and the same
@@ -68,7 +73,7 @@ mod tests {
         assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, " fosi ds3 "), Some("fosi.ds3"));
         assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, "DS3"), Some("fosi.ds3"));
         // The shared PID with another name or none is not a DS3 (the official app takes it as a ZH3).
-        assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, "Fosi Audio ZH3"), None);
+        assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, "Fosi Audio ZH3"), Some("fosi.zh3"));
         assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, ""), None);
         assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, "Fosi Audio DS3 Pro"), None);
         assert_eq!(found(0x152B, ds3::PRODUCT_ID_UAC1, ""), None);
@@ -92,6 +97,28 @@ mod tests {
         let c3 = HidDeviceInfo { vendor_id: c1::VENDOR_ID_ALT, product_id: 0x26C3, product_name: "Fosi Audio C3" };
         assert_eq!(crate::registry::identify_unsupported(&c3).map(|m| m.id), Some("fosi.c3"));
         assert!(hid_filters().contains(&HidFilter::vendor(c1::VENDOR_ID_ALT)));
+    }
+
+    /// The ZH3 by its product string on the shared PID; a DS3 name stays a DS3, and no name is neither (the
+    /// official app would take it as a ZH3).
+    #[test]
+    fn the_zh3_is_identified_by_name_on_the_shared_pid() {
+        assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, "Fosi Audio ZH3"), Some("fosi.zh3"));
+        assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, " fosi zh3 "), Some("fosi.zh3"));
+        assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, "ZH3"), Some("fosi.zh3"));
+        assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, "Fosi Audio DS3"), Some("fosi.ds3"));
+        assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, ""), None);
+        assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, "Fosi Audio ZH3 Pro"), None);
+        assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, "USB Audio"), None);
+        assert!(zh3::ZH3.name_filters.contains(&HidFilter::product(VENDOR_ID, PRODUCT_ID_SHARED)));
+    }
+
+    #[test]
+    fn the_zh1_is_identified_by_its_pids() {
+        assert_eq!(found(VENDOR_ID, zh1::PRODUCT_ID_UAC1, ""), Some("fosi.zh1"));
+        assert_eq!(found(VENDOR_ID, zh1::PRODUCT_ID_UAC2, "Fosi Audio ZH1"), Some("fosi.zh1"));
+        assert_eq!(found(0x152B, zh1::PRODUCT_ID_UAC2, ""), None);
+        assert!(hid_filters().iter().any(|f| f.matches(VENDOR_ID, zh1::PRODUCT_ID_UAC1)));
     }
 
     #[test]

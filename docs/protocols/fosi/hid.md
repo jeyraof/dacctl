@@ -4,8 +4,10 @@ Fosi Audio의 공식 웹앱 Fosi Audio Control Center가 DS3, ZH3, ZH1, C1, C3�
 프레임은 모두 `0x77`로 시작하는 63바이트 출력 리포트 `0x01`이고, 장치는 같은 모양의 **기능(feature) 리포트 `0x01`** 로 답합니다.
 dacctl은 지금 DS3만 구현했습니다 ([DS3 문서](ds3.md)). 다른 모델은 같은 프레임을 쓰므로 나중에 코어의 `Profile`과 작은 모델 파일로 추가합니다.
 C1도 구현했고 ([C1 문서](c1.md)), C3는 지원하지 않습니다 ([아래](#c3-지원하지-않음)).
+ZH3와 ZH1도 구현했습니다 ([ZH3 문서](zh3.md), [ZH1 문서](zh1.md)). 공식 ZH 화면은 연결 순서, 응답을 읽는 명령, 다시 읽은 값의 확인이 DS3·C1 화면과 달라 두 모델은 따로 만든 드라이버(`zh.rs`의 `ZhDriver`)를 씁니다.
+ZH1의 설정은 `77` 프레임이 아닌 `55 AA` 프레임으로 갑니다 ([아래](#55-aa-프레임-zh1-parameter)).
 
-코어: [`crates/dacctl-core/src/devices/fosi/hid.rs`](../../../crates/dacctl-core/src/devices/fosi/hid.rs) (`FosiDriver`, 모델별 `Profile`).
+코어: [`crates/dacctl-core/src/devices/fosi/hid.rs`](../../../crates/dacctl-core/src/devices/fosi/hid.rs) (`FosiDriver`, 모델별 `Profile`), [`zh.rs`](../../../crates/dacctl-core/src/devices/fosi/zh.rs) (ZH3·ZH1의 `ZhDriver`).
 
 ## 요약
 
@@ -18,6 +20,8 @@ C1도 구현했고 ([C1 문서](c1.md)), C3는 지원하지 않습니다 ([아�
 | 식별 | 공식 웹앱은 product string을 먼저 보고, 맞는 이름이 없을 때만 PID로 모델을 정함 (DS3 UAC 2.0과 ZH3가 PID `0x889B`를 같이 씀) |
 | 단계 | DS3 **L2 (Unverified)**. 나머지 모델은 L0 (이 문서에 명령 표만 정리) |
 | 단계 (C1, C3) | C1 **L2 (Unverified)**: 볼륨, 게인, 마이크 스위치·볼륨·모니터·소음 감소. C3 **지원하지 않음** |
+| 단계 (ZH3, ZH1) | ZH3 **L2 (Unverified)**: EQ 켬/끔, 프리셋, 커스텀 슬롯의 8밴드 PEQ·전체 게인. ZH1 **L2 (Unverified)**: 볼륨, RCA 게인, 출력, 디지털 필터, 화면 밝기·꺼짐 시간, EQ 켬/끔, 프리셋, 사용자 모드의 8밴드 PEQ·전체 게인 |
+| 전송 (ZH1) | 설정과 EQ 모드는 `55 AA` PARAMETER 프레임, 응답은 입력 리포트 `0x01` ([아래](#55-aa-프레임-zh1-parameter)) |
 
 ## 출처와 검증 상태
 
@@ -53,6 +57,8 @@ C1도 구현했고 ([C1 문서](c1.md)), C3는 지원하지 않습니다 ([아�
 
 dacctl의 식별: DS3는 `hid_ids` = `152A:80D5`, PID `0x889B`는 `name_filters`와 `product_names`("Fosi Audio DS3", "Fosi DS3", "DS3")로만 찾습니다.
 C1은 `hid_ids` = `152A:26C1`, `152A:27C1`, `152B:26C1`, `152B:27C1` (다른 모델과 겹치지 않음. 장치 선택 창에 VID `0x152B` 필터가 더해짐).
+ZH3는 `hid_ids`가 없고, PID `0x889B`에서 product string("Fosi Audio ZH3", "Fosi ZH3", "ZH3")으로만 찾습니다. 이름이 없거나 모르는 이름의 `0x889B`는 공식 앱과 달리 어느 모델로도 열지 않습니다.
+ZH1은 `hid_ids` = `152A:8988`, `152A:8989` (다른 모델과 겹치지 않음).
 C3는 지원하지 않는 모델이라 PID로 열지 않고, product string("Fosi Audio C3", "Fosi C3", "C3")으로 고르면 이유를 보여 줍니다. C3의 PID `0x20C1`, `0x21C1`은 이름과 달리 C1이 아닙니다.
 dacctl은 PID를 먼저 보므로 `0x889B`를 어느 모델의 `hid_ids`에도 넣지 않습니다 (ZH3를 DS3로 열지 않기 위해).
 VID `0x152A`는 TOPPING도 쓰므로 정확한 PID와 이름만 차지합니다.
@@ -99,8 +105,8 @@ dacctl의 다른 장비는 응답이 입력 리포트로 오지만 Fosi 장비�
 
 | 명령 | 이름 | DS3 | ZH3 | ZH1 | C1 | C3 | 데이터 → 응답 (공식 웹앱의 해석) | dacctl (DS3) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `0F` | BOOT_STATUS | | ○ | ○ | | | 미확인 | — |
-| `10` | PARAMETER | | | ○ | | | 미확인 | — |
+| `0F` | BOOT_STATUS | | ○ | ○ | | | 응답으로만 옴: 응답의 명령 바이트가 `0F`이면 장치가 부트(펌웨어 업데이트) 상태 | ZH3·ZH1: 받으면 한 번 경고 (보내지 않음) |
+| `10` | PARAMETER | | | ○ | | | `[sub, 주소, 길이, 값…]` (`00` GET, `01` SET). 공식 ZH1 화면은 `77 10`이 아니라 [`55 AA` 프레임](#55-aa-프레임-zh1-parameter) 안에서 씀 | ZH1: `55 AA` 프레임으로만 |
 | `11`, `12` | GET/SET_LED_MODE_PARAMETERS | | | ○ | | | 미확인 | — |
 | `80` | SET_UPSAMPLE | ○ | | | | | `[on]` → `[on]` | 업샘플링 쓰기 |
 | `81` | GET_UPSAMPLE | ○ | | | | | → `[on]` | 업샘플링 읽기 |
@@ -109,7 +115,7 @@ dacctl의 다른 장비는 응답이 입력 리포트로 오지만 Fosi 장비�
 | `8C` | SET_MODE_GAIN_AND_NAME | ○ | ○ | ○ | ○ | ○ | `[mode, gain int32, name 16바이트]` → 같은 배치 (응답이 23바이트보다 짧으면 `[status]`) | 커스텀 모드의 전체 게인 |
 | `8D` | SET_EQ_PARAMS | ○ | ○ | ○ | ○ | ○ | `[mode, band, type, freq, Q, bandwidth, gain]` (float32 넷) → 같은 배치 | 밴드 쓰기 |
 | `8E` | GET_EQ_PARAMS | ○ | ○ | ○ | ○ | ○ | `[mode, band]` → `[mode, band, type, freq, Q, bandwidth, gain]` | 밴드 읽기 |
-| `8F` | GET_DEVICE_INFO | | ○ | ○ | | | 미확인 | — |
+| `8F` | GET_DEVICE_INFO | | ○ | ○ | | | → `[pid u16, vid u16, product 16바이트, vendor 16바이트, serial 16바이트]` | ZH3·ZH1: 연결할 때 읽기만 (값은 쓰지 않음) |
 | `90` | RESET_EQ_PARAMS | ○ | ○ | ○ | ○ | ○ | `[mode]` → `[status]` | **보내지 않음** (공식 DS3 화면의 "리셋"은 이 명령이 아니라 `8D` 32번으로 기본값을 씀) |
 | `91` | GET_EQ_MODE_COUNT | ○ | ○ | ○ | ○ | ○ | → `[total, predefined]` | 읽기 |
 | `92` | SET_AND_SAVE_EQ_MODE | ○ | ○ | ○ | ○ | ○ | `[mode]` → `[status]` | 모드를 고를 때 (공식 앱처럼) |
@@ -198,10 +204,28 @@ DS3 화면은 밴드의 주파수를 이웃 밴드 사이(앞 밴드 +1 Hz ~ 뒤
 - 밴드 수: 내장 모드는 늘 8. 사용자 모드는 펌웨어 1.4.15 이상이면 32, 아니면 8 (펌웨어를 모르면 8). 장치가 밴드 수를 알려 주지는 않습니다.
 - 공식 화면은 `freq`·`type`·`gain`이 모두 0인 밴드를 숨깁니다.
 
+## `55 AA` 프레임 (ZH1 PARAMETER)
+
+공식 웹앱은 ZH1의 설정(볼륨, RCA 게인, 출력, 필터, 화면 밝기·꺼짐 시간)과 EQ 켬/끔·모드 선택을 `77` 프레임이 아니라 **`55 AA`로 시작하는 두 번째 프레임** 안의 PARAMETER 명령으로 보냅니다.
+이 프레임은 공식 웹앱의 ZH1 펌웨어 업데이트 스토어(`zh1OtaStore`)가 만들고, 같은 프레임으로 MCU 펌웨어 업데이트도 합니다. 스토어에는 `77 10`(직접 PARAMETER)도 있지만 어느 화면도 부르지 않습니다.
+ZH1만 씁니다. 자세한 값은 [ZH1 문서](zh1.md#55-aa-parameter-프레임)에 있습니다.
+
+| 바이트 | 값 |
+| --- | --- |
+| 0..4 | `55 AA <대상> EE 39`. 대상 `00` = XMOS(XU316), `03` = MCU |
+| 5 | 페이로드 명령: `00` VERSION, `01` UPDATE, `02` UPDATE_PACKET, `03` UPDATE_TAIL_PACKET, `10` PARAMETER (LED 모드 명령 `11`~`13`도 이 자리에 옴) |
+| 6..8 | PARAMETER: `00` GET / `01` SET, 주소, 길이 |
+| 9.. | 값 (SET) |
+| 62 | 체크섬: 바이트 0~61의 합의 하위 8비트 |
+
+- 출력 리포트 `0x01`(63바이트)로 보내고, 응답은 같은 모양의 **입력 리포트 `0x01`** 로 옵니다 (기능 리포트가 아님). 공식 앱은 GET 응답을 명령 `10`·GET·주소로 짝짓고 5초 기다리며, SET에는 응답을 기다리지 않고 다시 읽습니다.
+- dacctl은 이 프레임 중 **PARAMETER(`10`)의 GET과 SET, 대상 `00`, 주소 `00`~`05`와 `08`, 길이 1**만 만듭니다 (`zh.rs`의 `param_frame`, 이 밖의 프레임은 만들 수 없음).
+  VERSION·UPDATE 명령(`00`~`03`), 대상 `03`(MCU), LED 주소와 LED 모드 명령은 보내지 않습니다.
+
 ## 연결 절차 (공식 웹앱, DS3)
 
 [DS3 문서](ds3.md#연결-절차)에 있습니다. 다른 모델의 순서는 그 모델을 추가할 때 정리합니다.
-C1은 [C1 문서](c1.md#연결-절차)에 있습니다.
+C1은 [C1 문서](c1.md#연결-절차)에, ZH3와 ZH1은 [ZH3 문서](zh3.md#연결-절차)와 [ZH1 문서](zh1.md#연결-절차)에 있습니다.
 
 ## 쓰기 규칙
 
@@ -212,17 +236,21 @@ C1은 [C1 문서](c1.md#연결-절차)에 있습니다.
 - 공식 앱은 아무것도 다시 보내지 않습니다. dacctl은 읽기만 1회 다시 보내고 쓰기는 다시 보내지 않습니다 (`92`는 플래시에 저장).
 - **C1:** 공식 C1 화면은 쓰기의 응답을 읽지 않고, 쓰기 바로 뒤에 그 설정의 읽기 명령을 보내 값을 확인합니다 (마이크 볼륨은 같은 값이 올 때까지 다시 읽음).
   dacctl은 그런 설정의 쓰기를 응답 없이 보내고 다시 읽습니다 (`ByteSetting::after_set`의 `Step::ReadBack`, `Step::ReadBackUntil`). [C1 문서](c1.md#쓰기-규칙).
+- **ZH3·ZH1:** 공식 ZH 화면은 `8A`, `8C`, `8D`의 응답을 읽지 않고 뒤따르는 읽기(`8B FF`, `8B <mode>`, `8E`)로 확인하며, 다시 읽은 값이 쓴 값과 다르면 거기서 멈춥니다 (ZH3는 그때 `92` 저장도 하지 않음).
+  `8C`의 이름은 `Custom<n>`이 아니라 장치가 그 모드에 대해 보낸 이름을 그대로 다시 씁니다. 커스텀 모드를 쓸 때는 8밴드와 게인을 모두 씁니다. dacctl도 같습니다 ([ZH3 문서](zh3.md#eq), [ZH1 문서](zh1.md#eq)).
 
 ## 안전 수칙
 
 다음은 보내지 않습니다.
 
-- **펌웨어 업데이트:** 공식 웹앱에는 OTA·업그레이드 스토어가 여럿 있습니다 (번들의 `da`, `wo`, `rd`, `Wv` 등, ZH1의 `55 AA` 프레임, DA30의 DFU 장치). 이 프로토콜 밖이고 dacctl은 다루지 않습니다.
+- **펌웨어 업데이트:** 공식 웹앱에는 OTA·업그레이드 스토어가 여럿 있습니다 (번들의 `da`, `wo`, `rd`, `Wv` 등, ZH1의 `55 AA` 프레임 중 VERSION·UPDATE 명령과 `77 A7`~`AC`, DA30의 DFU 장치). 이 프로토콜 밖이고 dacctl은 다루지 않습니다.
+  ZH1의 `55 AA` 프레임은 PARAMETER(`10`)만, 그것도 [위](#55-aa-프레임-zh1-parameter)의 주소와 범위로만 보냅니다.
 - **`9B` SET_UAC_MODE:** USB 오디오 모드를 바꾸면 장치가 다시 연결됩니다.
 - **`A4` SET_GAME_MODE (DS3):** FPS·7.1 모드는 공식 앱이 다시 연결해야 한다고 확인받습니다.
 - **`90` RESET_EQ_PARAMS:** 공식 앱의 DS3 화면도 쓰지 않습니다.
 - **`B0` SET_INPUT_SOURCE**, 게이밍·마이크·소음 제거 명령(`B5`~`C9`), 용도를 모르는 명령(`0F`, `10`, `11`, `12`, `8F`, `99`).
   예외: C1에는 마이크 스위치·모니터(`B1`~`B4`)와 마이크 소음 감소(`C1`/`C2`)를 C1 표의 뜻으로만 보냅니다 ([C1 문서](c1.md#설정-필드)).
+  ZH3·ZH1에는 연결할 때 `8F`를 읽고, ZH1에는 `10`을 `55 AA` 프레임으로만 보냅니다. `0F`는 장치의 응답으로만 옵니다.
 - 다른 모델의 표에만 있거나 번호의 뜻이 모델마다 다른 명령 (`9A`, `9B` 등)을 그 모델이 아닌 장치에 보내지 않습니다.
 - 제조사 서버 API(펌웨어 서버, 커뮤니티, AI 에이전트, 통계)는 쓰지 않습니다.
 

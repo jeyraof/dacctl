@@ -61,10 +61,10 @@ pub mod cmd {
 /// `GET_EQ_MODE` index that asks for the selected mode.
 const CURRENT_MODE: u8 = 0xFF;
 /// The feature report is read right away; the device has this long to put the reply there.
-const REPLY_TIMEOUT_MS: u32 = 100;
+pub(super) const REPLY_TIMEOUT_MS: u32 = 100;
 /// Reads are sent once more without a reply. Writes are not: the official app sends nothing twice, and
 /// choosing a mode writes the device's flash.
-const READ_RETRIES: u8 = 1;
+pub(super) const READ_RETRIES: u8 = 1;
 /// The official app's pause between the steps of a change (`runSequence`). Its connect reads have none.
 const STEP_GAP_MS: u32 = 20;
 
@@ -167,7 +167,7 @@ pub struct RawBand {
 
 /// Filter type codes of the official app's list that dacctl can show. `0` is bypass (the band is off),
 /// `6` band stop, `7` notch and `8` constant Q have no [`FilterType`].
-const FILTER_CODES: [(u8, FilterType); 7] = [
+pub(super) const FILTER_CODES: [(u8, FilterType); 7] = [
     (1, FilterType::AllPass),
     (2, FilterType::Peaking),
     (3, FilterType::LowPass),
@@ -176,7 +176,7 @@ const FILTER_CODES: [(u8, FilterType); 7] = [
     (9, FilterType::LowShelf),
     (10, FilterType::HighShelf),
 ];
-const BYPASS: u8 = 0;
+pub(super) const BYPASS: u8 = 0;
 const PEAKING: u8 = 2;
 /// Peaking, constant Q and the shelves do nothing at 0 dB.
 const GAIN_TYPES: [u8; 4] = [2, 8, 9, 10];
@@ -185,7 +185,7 @@ const GAIN_TYPES: [u8; 4] = [2, 8, 9, 10];
 const DEFAULT_Q: f64 = 0.71;
 
 impl RawBand {
-    fn parse(b: &[u8]) -> Option<RawBand> {
+    pub(super) fn parse(b: &[u8]) -> Option<RawBand> {
         let f = |at: usize| Some(f32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
         Some(RawBand { filter_type: *b.get(4)?, freq_hz: f(5)?, q: f(9)?, bandwidth: f(13)?, gain_db: f(17)? })
     }
@@ -197,7 +197,7 @@ impl RawBand {
 }
 
 /// JavaScript's `Math.round`: halves round up, also below zero.
-fn js_round(x: f64) -> f64 {
+pub(super) fn js_round(x: f64) -> f64 {
     let floor = x.floor();
     if x - floor >= 0.5 { floor + 1.0 } else { floor }
 }
@@ -209,7 +209,7 @@ fn wire(value: f64) -> f32 {
 
 /// Firmware bytes as the official app reads them: a byte whose two nibbles are digits is a two-digit
 /// decimal number (`0x15` is 15), any other byte its value.
-fn bcd(byte: u8) -> u8 {
+pub(super) fn bcd(byte: u8) -> u8 {
     let (hi, lo) = (byte >> 4, byte & 0x0F);
     if hi <= 9 && lo <= 9 { hi * 10 + lo } else { byte }
 }

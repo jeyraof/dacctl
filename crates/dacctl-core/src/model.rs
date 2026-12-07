@@ -62,10 +62,14 @@ pub enum SettingId {
     MicMonitor,
     /// `1` turns on the device's noise reduction for the microphone.
     MicNoiseReduction,
+    /// Brightness of the device's screen. Choices are per model.
+    ScreenBrightness,
+    /// Selected audio output. Choices are per model.
+    Output,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 29] = [
+    pub const ALL: [SettingId; 31] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -95,6 +99,8 @@ impl SettingId {
         SettingId::MicVolume,
         SettingId::MicMonitor,
         SettingId::MicNoiseReduction,
+        SettingId::ScreenBrightness,
+        SettingId::Output,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -129,6 +135,8 @@ impl SettingId {
             SettingId::MicVolume => "mic_volume",
             SettingId::MicMonitor => "mic_monitor",
             SettingId::MicNoiseReduction => "mic_noise_reduction",
+            SettingId::ScreenBrightness => "screen_brightness",
+            SettingId::Output => "output",
         }
     }
 
