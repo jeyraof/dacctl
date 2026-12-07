@@ -122,9 +122,9 @@ describe("device list section preferences", () => {
 });
 
 /**
- * The first inline script in index.html's <head> applies the stored choices before the first paint. It is
- * run here against stand-ins for `document`, `localStorage` and `navigator`. (The other one is the Google
- * tag, test/gtm.test.ts.)
+ * The first inline script in index.html's <head> applies the stored choices before the first paint and sets
+ * the page's language from its address. It is run here against stand-ins for `document`, `localStorage`,
+ * `navigator` and `location`. (The other one is the Google tag, test/gtm.test.ts.)
  */
 describe("index.html head script", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
@@ -133,8 +133,12 @@ describe("index.html head script", () => {
   const code = scripts.filter((s) => s.includes("localStorage"));
 
   type Navigator = { languages?: readonly string[]; language: string };
+  const ENGLISH: Navigator = { languages: ["en-US"], language: "en-US" };
 
-  function execute(stored: Record<string, string> | "throws", navigator: Navigator = { languages: ["en-US"], language: "en-US" }) {
+  function execute(
+    stored: Record<string, string> | "throws",
+    { navigator = ENGLISH, path = "/", search = "", hash = "" }: { navigator?: Navigator; path?: string; search?: string; hash?: string } = {},
+  ) {
     const dataset: Record<string, string> = {};
     const meta = { content: "light dark" };
     const root = { dataset, lang: "en" };
@@ -147,8 +151,10 @@ describe("index.html head script", () => {
             },
           }
         : memoryStore(stored);
-    new Function("document", "localStorage", "navigator", code[0])(document, localStorage, navigator);
-    return { dataset, colorScheme: meta.content, lang: root.lang };
+    const replaced: string[] = [];
+    const location = { pathname: path, search, hash, replace: (to: string) => void replaced.push(to) };
+    new Function("document", "localStorage", "navigator", "location", code[0])(document, localStorage, navigator, location);
+    return { dataset, colorScheme: meta.content, lang: root.lang, replaced };
   }
 
   function run(stored: Record<string, string> | "throws") {
@@ -156,26 +162,48 @@ describe("index.html head script", () => {
     return { dataset, colorScheme };
   }
 
-  /** The `<html lang>` the script sets, with the browser's languages as given. */
-  const langOf = (stored: Record<string, string> | "throws", languages: readonly string[] | undefined, language = "en-US") =>
-    execute(stored, { languages, language }).lang;
+  /** Where the home page sends a visitor (`null`: nowhere), with the browser's languages as given. */
+  const redirectOf = (stored: Record<string, string> | "throws", languages: readonly string[] | undefined, language = "en-US") =>
+    execute(stored, { navigator: { languages, language } }).replaced[0] ?? null;
 
-  it("sets <html lang> to the stored language", () => {
-    expect(langOf({ [LANG_KEY]: "ko" }, ["en-US"])).toBe("ko");
-    expect(langOf({ [LANG_KEY]: "en" }, ["ko-KR"])).toBe("en");
+  it("sets <html lang> from the address, whatever is stored", () => {
+    const choices: Record<string, string>[] = [{}, { [LANG_KEY]: "ko" }, { [LANG_KEY]: "en" }];
+    for (const stored of choices) {
+      expect(execute(stored, { path: "/ko/" }).lang).toBe("ko");
+      expect(execute(stored, { path: "/ko" }).lang).toBe("ko");
+      expect(execute(stored, { path: "/ko/fiio/btr25/" }).lang).toBe("ko");
+      expect(execute(stored, { path: "/fiio/btr25/" }).lang).toBe("en");
+      expect(execute(stored, { path: "/korea/" }).lang).toBe("en");
+      expect(execute(stored, { path: "/" }).lang).toBe("en");
+    }
   });
 
-  it("else to the browser's language, as preferredLang picks it", () => {
+  it("sends the home page to /ko/ for the stored language, keeping the query and fragment", () => {
+    expect(execute({ [LANG_KEY]: "ko" }, { search: "?demo=tonfa", hash: "#x" }).replaced).toEqual(["/ko/?demo=tonfa#x"]);
+    expect(redirectOf({ [LANG_KEY]: "ko" }, ["en-US"])).toBe("/ko/");
+    expect(redirectOf({ [LANG_KEY]: "en" }, ["ko-KR"])).toBeNull();
+  });
+
+  it("else for the browser's language, as preferredLang picks it", () => {
     const cases: (readonly string[])[] = [["ko-KR", "en-US"], ["en-US", "ko"], ["ja-JP", "ko"], ["ja-JP", "zh-CN"], ["KO"], []];
     for (const languages of cases) {
-      expect(langOf({}, languages, languages[0] ?? "en-US")).toBe(preferredLang(languages));
-      expect(langOf({ [LANG_KEY]: "fr" }, languages, languages[0] ?? "en-US")).toBe(preferredLang(languages));
-      expect(langOf("throws", languages, languages[0] ?? "en-US")).toBe(preferredLang(languages));
+      const expected = preferredLang(languages) === "ko" ? "/ko/" : null;
+      expect(redirectOf({}, languages, languages[0] ?? "en-US")).toBe(expected);
+      expect(redirectOf({ [LANG_KEY]: "fr" }, languages, languages[0] ?? "en-US")).toBe(expected);
+      expect(redirectOf("throws", languages, languages[0] ?? "en-US")).toBe(expected);
     }
     // Without `navigator.languages`, or with it empty, `navigator.language` decides.
-    expect(langOf({}, undefined, "ko-KR")).toBe("ko");
-    expect(langOf({}, [], "ko")).toBe("ko");
-    expect(langOf({}, undefined, "de-DE")).toBe("en");
+    expect(redirectOf({}, undefined, "ko-KR")).toBe("/ko/");
+    expect(redirectOf({}, [], "ko")).toBe("/ko/");
+    expect(redirectOf({}, undefined, "de-DE")).toBeNull();
+  });
+
+  it("never sends any other page anywhere, nor an English visitor with nothing stored (a search engine)", () => {
+    const korean = { navigator: { languages: ["ko-KR"], language: "ko-KR" } };
+    for (const path of ["/ko/", "/fiio/", "/fiio/btr25/", "/index.html", "/404.html", "/nowhere"]) {
+      expect(execute({ [LANG_KEY]: "ko" }, { ...korean, path }).replaced, path).toEqual([]);
+    }
+    expect(execute({}).replaced).toEqual([]);
   });
 
   it("is the first inline script there, and the only one that reads storage", () => {
