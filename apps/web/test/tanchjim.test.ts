@@ -4,6 +4,8 @@ import { STARGATE_II_SIM } from "../src/mocks/tanchjim.ts";
 import { MockTtgkLink, type TtgkSimOptions } from "../src/mocks/tanchjim-ttgk.ts";
 import { hex, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
+import { identify } from "../wasm/dacctl_wasm.js";
+import { DSP_M_SIM, OLA_II_DSP_SIM, TTGK_EARPHONE_SIM } from "../src/mocks/tanchjim.ts";
 
 beforeAll(initWasm);
 
@@ -137,5 +139,114 @@ describe("TTGK: STARGATE II", () => {
     updates.length = 0;
     link.pressVolumeUp();
     expect(updates).toEqual([]);
+  });
+});
+
+// TTGK: wired earphones and DSP M
+
+describe("TTGK: wired earphones and DSP M", () => {
+  /** The official app's connect queries: version, 8 bands, global gain. */
+  const EQ_QUERIES = [
+    "80 0C /63",
+    // Band 0's query ends in its zero band number, which the padding hides.
+    "80 09 1F /63",
+    ...Array.from({ length: 7 }, (_, i) => `80 09 1F 00 0${i + 1} /63`),
+    "80 03 02 /63",
+  ];
+  const EARPHONES = [
+    ["tanchjim.ola-ii-dsp", OLA_II_DSP_SIM],
+    ["tanchjim.bunny-g", TTGK_EARPHONE_SIM],
+  ] as const;
+
+  it("finds each model by the official app's product strings, under WalkPlay's VID", () => {
+    const names: [string, string][] = [
+      ["TANCHJIM-OLA II DSP", "tanchjim.ola-ii-dsp"],
+      ["BUNNY FOR GAMING", "tanchjim.bunny-g"],
+      ["TANCHJIM-DSP M", "tanchjim.dsp-m"],
+    ];
+    for (const [name, id] of names) {
+      expect(identify(0x3302, 0x7777, name)).toBe(id);
+      expect(identify(0x1234, 0x7777, name)).toBeUndefined();
+      // The firmware update and recovery device is never opened.
+      expect(identify(0x0666, 0x0888, name)).toBeUndefined();
+    }
+    expect(identify(0x3302, 0x129d, "")).toBe("tanchjim.dsp-m");
+    // The official app's USB entries for the RITA headphones are left out.
+    for (const name of ["TANCHJIM-RITA", "TANCHJIM-RITA DSP", "TANCHJIM-RITA AT", "TANCHJIM-RITA AT DSP"]) {
+      expect(identify(0x3302, 0x7777, name)).toBeUndefined();
+    }
+  });
+
+  it.each(EARPHONES)("%s: reads the version, the EQ and the microphone gain in 63-byte frames", async (id, sim) => {
+    const { session, sent, onlyKnownCommands } = connect(id, sim);
+    expect(await session.init()).toBe(0);
+    expect(sent()).toEqual([...EQ_QUERIES, "80 02 /63"]);
+    expect(session.driver.eq()!.bands).toHaveLength(8);
+    expect(session.driver.value("mic_gain")).toBe(0);
+    expect(onlyKnownCommands()).toBe(true);
+  });
+
+  it("DSP M: reads no microphone gain and has no microphone setting", async () => {
+    const { session, sent } = connect("tanchjim.dsp-m", DSP_M_SIM);
+    expect(await session.init()).toBe(0);
+    expect(sent()).toEqual(EQ_QUERIES);
+    expect(session.driver.eq()!.bands.map((b) => b.freqHz)).toEqual([31, 62, 125, 250, 500, 1000, 4000, 16000]);
+    expect(models().find((m) => m.id === "tanchjim.dsp-m")!.settings).toEqual([]);
+    await expect(session.set("mic_gain", 0)).rejects.toThrow(/no `mic_gain` setting/);
+  });
+
+  it("OLA II DSP: reads the simulated default EQ as the official app rounds it", async () => {
+    const { session } = connect("tanchjim.ola-ii-dsp", OLA_II_DSP_SIM);
+    await session.init();
+    const eq = session.driver.eq()!;
+    expect(eq.bands.map((b) => b.freqHz)).toEqual([50, 551, 738, 1433, 2943, 3461, 5749, 12400]);
+    expect(eq.bands.map((b) => b.q)).toEqual([0.5, 2.3, 3.6, 1.1, 3.7, 0.7, 4, 3]);
+    expect(eq.bands.map((b) => b.gainDb)).toEqual([2, 2, 1.2, -2.5, 3, -2, 1.9, -5]);
+    expect(eq.preampDb).toBe(-2);
+  });
+
+  it(
+    "OLA II DSP: applies an EQ with the STARGATE II's frames, 400 ms apart, and reads it back",
+    async () => {
+      const { link, session, sent, onlyKnownCommands } = connect("tanchjim.ola-ii-dsp", OLA_II_DSP_SIM);
+      await session.init();
+      const before = link.sent.length;
+      const eq = session.driver.eq()!;
+      eq.bands[0].gainDb = 4.5;
+      eq.preampDb = -4;
+      eq.preset = undefined;
+      const started = Date.now();
+      await session.setEq(eq);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(10 * 400);
+      const frames = sent().slice(before);
+      expect(frames).toHaveLength(11);
+      // Band 0: 50 Hz, Q 0.5, +4.5 dB, peaking, the custom EQ's preset number 20.
+      expect(frames[0]).toMatch(/^01 09 18 00 .* 32 00 80 00 80 04 02 00 14 \/63$/);
+      expect(frames.slice(8)).toEqual(["01 03 02 00 FC /34", "01 0A 04 00 00 FF FF /63", "01 01 /63"]);
+      expect(link.commits).toHaveLength(2);
+      expect(onlyKnownCommands()).toBe(true);
+      await session.init();
+      expect(session.driver.eq()!.bands[0].gainDb).toBe(4.5);
+      expect(session.driver.eq()!.preampDb).toBe(-4);
+    },
+    20_000,
+  );
+
+  it("BUNNY G: writes the microphone gain with the save sequence and reads it back", async () => {
+    const { link, session, sent } = connect("tanchjim.bunny-g", TTGK_EARPHONE_SIM);
+    await session.init();
+    await session.set("mic_gain", 7);
+    expect(sent().slice(-3)).toEqual(["01 02 02 00 07 /63", "01 0A 04 00 00 FF FF /63", "01 01 /63"]);
+    expect(link.micGain).toBe(7);
+    await session.init();
+    expect(session.driver.value("mic_gain")).toBe(7);
+  });
+
+  it("BUNNY G: writes nothing before the device has been read", async () => {
+    const { session, sent } = connect("tanchjim.bunny-g", TTGK_EARPHONE_SIM);
+    await expect(session.set("mic_gain", 3)).rejects.toThrow(/not known yet/);
+    const spec = models().find((m) => m.id === "tanchjim.bunny-g")!.eq!;
+    await expect(session.setEq({ preampDb: 0, bands: spec.defaultBands })).rejects.toThrow(/not known yet/);
+    expect(sent()).toEqual([]);
   });
 });

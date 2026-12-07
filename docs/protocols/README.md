@@ -108,6 +108,9 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | 모델 | 전송 | 문서 | 단계 | 검증 |
 | --- | --- | --- | --- | --- |
 | STARGATE II | USB HID | [tanchjim/stargate-ii.md](tanchjim/stargate-ii.md) | L2 구현 (공식 Android 앱 2.5.8 기준: 8밴드 PEQ, 전체 게인, 마이크 게인) | Unverified |
+| OLA II DSP | USB HID | [tanchjim/ttgk-wired.md](tanchjim/ttgk-wired.md) | L2 구현 (공식 Android 앱 2.5.8 기준: 8밴드 PEQ, 전체 게인, 마이크 게인. product string으로 식별, VID 추정) | Unverified |
+| BUNNY G (앱의 BUNNY FOR GAMING) | USB HID | [tanchjim/ttgk-wired.md](tanchjim/ttgk-wired.md) | L2 구현 (OLA II DSP와 같음) | Unverified |
+| DSP M | USB HID | [tanchjim/ttgk-wired.md](tanchjim/ttgk-wired.md) | L2 구현 (공식 Android 앱 2.5.8 기준: 8밴드 PEQ, 전체 게인. 마이크 없음) | Unverified |
 
 <!-- TTGK 표의 줄 순서: STARGATE II, SPACE 계열, 유선 이어폰과 DSP M. KT Micro 프로토콜(DSP 이어폰)은 이 아래에 표를 따로 둠 -->
 
