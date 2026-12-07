@@ -161,6 +161,13 @@ pub trait Driver: Send {
         Err(Error::NoEq)
     }
 
+    /// An input report as a log compares it with earlier ones to leave out routine traffic: with what changes on
+    /// its own zeroed, such as a sequence number and the checksum over it, so that only a real change shows.
+    /// `None`: the report as it is (most devices).
+    fn log_key(&self, _report_id: u8, _report: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
     /// One-shot commands the device offers, such as recalling a scene. Empty for most devices.
     fn actions(&self) -> &'static [ActionSpec] {
         &[]

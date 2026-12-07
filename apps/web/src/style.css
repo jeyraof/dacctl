@@ -2414,7 +2414,12 @@ select {
   cursor: not-allowed;
 }
 
-/* A set of items (a bit mask): check buttons. */
+/* A set of items (a bit mask): check buttons, right under the label even in a card a taller neighbour stretches. */
+.setting:has(> .mask) {
+  justify-content: flex-start;
+  gap: 8px;
+}
+
 .mask {
   display: flex;
   flex-wrap: wrap;

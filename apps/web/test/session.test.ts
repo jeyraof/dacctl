@@ -223,7 +223,7 @@ describe("Session rules", () => {
     await expect(new Session(link, driver).init()).rejects.toThrow(/cannot read feature reports/);
   });
 
-  describe("all-zero input reports", () => {
+  describe("routine traffic in the log", () => {
     afterEach(() => void vi.useRealTimers());
 
     /** A session whose input is fed by hand, logging and recording what the driver gets. */
@@ -237,7 +237,7 @@ describe("Session rules", () => {
       return { session, inputs, log, feed: (reportId: number, ...bytes: number[]) => input(reportId, Uint8Array.from(bytes)) };
     }
 
-    it("logs the first of identical ones in a row and counts the rest, and gives every one to the driver", async () => {
+    it("logs the first of identical all-zero reports in a row and counts the rest, and gives every one to the driver", async () => {
       const { session, inputs, log, feed } = fed();
       for (let i = 0; i < 5; i++) feed(0, 0, 0, 0, 0);
       feed(0, 1, 2);
@@ -250,28 +250,199 @@ describe("Session rules", () => {
       await session.close();
       expect(log.map((e) => `${e.kind} ${e.text}`)).toEqual([
         "rx 00 00 00 00",
-        "rx (4 more of the same all-zero report)",
+        "rx (4 more all-zero reports)",
         "rx 01 02",
         "rx 00 00 00 00",
-        "rx (1 more of the same all-zero report)",
+        "rx (1 more all-zero report)",
         "rx 01: 00 00 00 00",
         "rx 00 00 00",
-        "rx (1 more of the same all-zero report)",
+        "rx (1 more all-zero report)",
       ]);
       expect(inputs).toHaveLength(11);
     });
 
-    it("counts a run that goes on every 10 s", async () => {
+    it("sums up a run that goes on every 30 s", async () => {
       vi.useFakeTimers();
       const { session, log, feed } = fed();
       feed(0, 0, 0);
       feed(0, 0, 0);
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(29_999);
       feed(0, 0, 0);
+      expect(log.map((e) => e.text)).toEqual(["00 00"]);
+      await vi.advanceTimersByTimeAsync(1);
       feed(0, 0, 0);
-      expect(log.map((e) => e.text)).toEqual(["00 00", "(2 more of the same all-zero report)"]);
+      expect(log.map((e) => e.text)).toEqual(["00 00", "(3 more all-zero reports)"]);
+      feed(0, 0, 0);
       await session.close();
-      expect(log.map((e) => e.text).at(-1)).toBe("(1 more of the same all-zero report)");
+      expect(log.map((e) => e.text).at(-1)).toBe("(1 more all-zero report)");
+    });
+
+    /**
+     * A device that sends an all-zero report every 16 ms and answers each keepalive (`09`) 20 ms later with the
+     * next of `replies` (`null`: no answer; the last one repeats). The driver's keepalive goes out every second.
+     */
+    function idle(replies: (number[] | null)[]) {
+      vi.useFakeTimers();
+      const { link, sent } = stubLink();
+      let input: InputListener = () => undefined;
+      link.onInput = (listener) => ((input = listener), () => undefined);
+      const emit = (bytes: number[]) => input(0, Uint8Array.from(bytes));
+      const filler = setInterval(() => emit([0, 0]), 16);
+      link.sendReport = async (_reportId, data) => {
+        sent.push(Array.from(data));
+        if (data[0] !== 9) return;
+        const reply = replies.length > 1 ? replies.shift()! : replies[0];
+        if (reply) setTimeout(() => emit(reply), 20);
+      };
+      link.close = async () => clearInterval(filler);
+      const inputs: string[] = [];
+      const driver = {
+        initRequests: () => [],
+        takeRequests: () => [],
+        keepalive: () => ({ intervalMs: 1000, requests: () => [stubRequest([9])], free: () => undefined }),
+        set: () => [stubRequest([0xb])],
+        handleInput: (_reportId: number, data: Uint8Array) => (inputs.push(hex(data)), []),
+      } as unknown as Driver;
+      const log: LogEntry[] = [];
+      const session = new Session(link, driver, { onLog: (e) => log.push(e) });
+      const lines = () => log.map((e) => `${e.kind} ${e.text}`);
+      return { session, sent, inputs, log, lines, emit };
+    }
+
+    it("logs the first keepalive exchange and counts the ones that repeat it, without breaking the zero run", async () => {
+      const { session, sent, inputs, lines } = idle([[0x19]]);
+      await session.init();
+      await vi.advanceTimersByTimeAsync(3_500);
+      // The first exchange in full; the next two counted, with the zero reports around them.
+      expect(lines()).toEqual(["rx 00 00", "rx (61 more all-zero reports)", "tx 07: 09", "rx 00 00", "rx 19", "rx 00 00"]);
+      expect(sent).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(30_000);
+      // About 30 s after the last line: the keepalives at 2–31 s and the zero reports since.
+      expect(lines().slice(6)).toEqual([expect.stringMatching(/^rx \(30 keepalives with the same reply, \d+ more all-zero reports\)$/)]);
+      await session.close();
+      expect(lines().at(-1)).toMatch(/^rx \(2 keepalives with the same reply, \d+ more all-zero reports\)$/);
+      // Every report went to the driver: the 33 keepalive replies (1 logged, 32 counted), and every zero report.
+      const counted = lines().flatMap((l) => [...l.matchAll(/(\d+) more all-zero reports?/g)].map((m) => Number(m[1])));
+      const logged = lines().filter((l) => l === "rx 00 00").length;
+      expect(inputs.filter((i) => i === "00 00")).toHaveLength(logged + counted.reduce((a, b) => a + b, 0));
+      expect(inputs.filter((i) => i === "19")).toHaveLength(33);
+    });
+
+    it("logs in full a keepalive whose reply differs, at the time it was sent, then counts repeats of the new one", async () => {
+      const { session, log, lines } = idle([[0x19], [0x19], [0x29]]);
+      await session.init();
+      await vi.advanceTimersByTimeAsync(4_100);
+      const from = lines().indexOf("rx 19") + 1;
+      expect(lines().slice(from)).toEqual([
+        "rx 00 00",
+        expect.stringMatching(/^rx \(1 keepalive with the same reply, \d+ more all-zero reports\)$/),
+        "tx 07: 09",
+        "rx 29",
+        "rx 00 00",
+      ]);
+      const tx = log.filter((e) => e.kind === "tx");
+      expect(tx.at(-1)!.time).toBe(log.find((e) => e.text === "29")!.time - 20);
+      await session.close();
+    });
+
+    it("logs in full a keepalive that gets no reply within the interval, and the next exchange that differs from that", async () => {
+      const { session, lines } = idle([[0x19], [0x19], null, [0x19]]);
+      await session.init();
+      await vi.advanceTimersByTimeAsync(4_100);
+      const from = lines().indexOf("rx 19") + 1;
+      expect(lines().slice(from)).toEqual([
+        "rx 00 00",
+        expect.stringMatching(/^rx \(1 keepalive with the same reply, \d+ more all-zero reports\)$/),
+        "tx 07: 09",
+        "info no reply to the keepalive within 1000 ms",
+        "rx 00 00",
+        expect.stringMatching(/^rx \(\d+ more all-zero reports?\)$/),
+        "tx 07: 09",
+        "rx 19",
+        "rx 00 00",
+      ]);
+      await session.close();
+    });
+
+    /**
+     * A device whose keepalive is two requests (`09`, then `0A`): it echoes the first (`19`) and answers the
+     * second with a two-report state (`21 <sequence>`, `22 <level>`), its sequence counting up on every answer,
+     * as a TOPPING DX1 II answers its microphone read. The driver tells the log to compare `21` reports without
+     * the sequence (`logKey`).
+     */
+    function polled() {
+      vi.useFakeTimers();
+      const { link, sent } = stubLink();
+      let input: InputListener = () => undefined;
+      link.onInput = (listener) => ((input = listener), () => undefined);
+      const emit = (bytes: number[]) => input(0, Uint8Array.from(bytes));
+      const filler = setInterval(() => emit([0, 0]), 16);
+      const device = { sequence: 1, level: 30 };
+      link.sendReport = async (_reportId, data) => {
+        sent.push(Array.from(data));
+        if (data[0] === 9) setTimeout(() => emit([0x19]), 20);
+        if (data[0] === 0x0a) {
+          const state = [
+            [0x21, device.sequence++],
+            [0x22, device.level],
+          ];
+          state.forEach((report, i) => setTimeout(() => emit(report), 40 + 16 * i));
+        }
+      };
+      link.close = async () => clearInterval(filler);
+      const driver = {
+        initRequests: () => [],
+        takeRequests: () => [],
+        keepalive: () => ({ intervalMs: 1000, requests: () => [stubRequest([9]), stubRequest([0x0a])], free: () => undefined }),
+        handleInput: () => [],
+        logKey: (_reportId: number, data: Uint8Array) => (data[0] === 0x21 ? Uint8Array.of(0x21, 0) : undefined),
+      } as unknown as Driver;
+      const log: LogEntry[] = [];
+      const session = new Session(link, driver, { onLog: (e) => log.push(e) });
+      const lines = () => log.map((e) => `${e.kind} ${e.text}`);
+      return { session, device, lines };
+    }
+
+    it("counts keepalive ticks of several requests and replies that repeat, without what changes on its own", async () => {
+      const { session, device, lines } = polled();
+      await session.init();
+      await vi.advanceTimersByTimeAsync(1_500);
+      // The first tick in full: both requests, the echo and the two-report state.
+      const first = lines().filter((l) => l !== "rx 00 00" && !l.includes("all-zero"));
+      expect(first).toEqual(["tx 07: 09", "tx 07: 0A", "rx 19", "rx 21 01", "rx 22 1E"]);
+      // A minute of ticks whose state differs only in its sequence: the log stays still but for the summaries.
+      const before = lines().length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      const idle = lines().slice(before);
+      expect(idle.length).toBeLessThanOrEqual(3);
+      expect(idle.every((l) => /^rx \(\d+ keepalives with the same reply(, \d+ more all-zero reports)?\)$/.test(l))).toBe(true);
+      // A real change (the level) is logged in full, held lines at their own times, then counted again.
+      device.level = 31;
+      await vi.advanceTimersByTimeAsync(1_000);
+      const changed = lines().filter((l) => !l.includes("all-zero") && !l.includes("keepalives with") && l !== "rx 00 00");
+      expect(changed.slice(-5)).toEqual(["tx 07: 09", "tx 07: 0A", "rx 19", expect.stringMatching(/^rx 21 [0-9A-F]{2}$/), "rx 22 1F"]);
+      const after = lines().length;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(lines().slice(after).filter((l) => l.startsWith("tx"))).toEqual([]);
+      await session.close();
+    });
+
+    it("logs any other request and any other report in full", async () => {
+      const { session, lines, emit } = idle([[0x19]]);
+      await session.init();
+      await vi.advanceTimersByTimeAsync(2_500);
+      const before = lines().length;
+      await session.set("volume", 1);
+      emit([0x33, 0x01]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(lines().slice(before)).toEqual([
+        expect.stringMatching(/^rx \(1 keepalive with the same reply, \d+ more all-zero reports\)$/),
+        "info set volume = 1",
+        "tx 07: 0B",
+        "rx 33 01",
+        "rx 00 00",
+      ]);
+      await session.close();
     });
   });
 

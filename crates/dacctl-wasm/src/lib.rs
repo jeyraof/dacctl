@@ -690,6 +690,13 @@ impl JsDriver {
         Ok(requests.into_iter().map(DeviceRequest::from).collect())
     }
 
+    /// An input report as a log compares it with earlier ones (what changes on its own zeroed), or `undefined`
+    /// to compare it as it is.
+    #[wasm_bindgen(js_name = logKey)]
+    pub fn log_key(&self, report_id: u8, report: &[u8]) -> Option<Vec<u8>> {
+        self.inner.log_key(report_id, report)
+    }
+
     /// One-shot commands the device offers, such as recalling a scene (may change as the device reports its
     /// firmware).
     #[wasm_bindgen(unchecked_return_type = "ActionSpec[]")]

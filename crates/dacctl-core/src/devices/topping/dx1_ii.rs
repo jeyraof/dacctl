@@ -2083,6 +2083,19 @@ impl Driver for Dx1IiDriver {
         Ok(out)
     }
 
+    /// The microphone state read with every heartbeat comes back with a new sequence number (and so a new CRC)
+    /// each time: a log compares the third state frame without them, so that an idle device stays quiet while a
+    /// change of volume, mute, gain or OPT block still shows.
+    fn log_key(&self, report_id: u8, report: &[u8]) -> Option<Vec<u8>> {
+        let frame = hid::parse(report).filter(|_| report_id == 0 && report.get(..2) == Some(&[0x22, 0x33]))?;
+        if (frame.cmd, frame.total, frame.cur) != (CMD_MIC_STATE, 4, 3) {
+            return None;
+        }
+        let mut key = report.to_vec();
+        key[7..13].fill(0);
+        Some(key)
+    }
+
     fn keepalive(&self) -> Option<Keepalive> {
         let mut requests = vec![write(cmd::HEARTBEAT, 1, 0)];
         if self.mic_session_active() && self.mic.polling() {
@@ -3378,6 +3391,22 @@ mod tests {
         d.handle_input(0, &one(CMD_WEB_FEATURE_FLAG, NEXT_HOME));
         assert_eq!(d.keepalive().unwrap().requests.len(), 1);
         assert!(d.unavailable(SettingId::MicMute).is_some());
+    }
+
+    /// The log compares the microphone's sequence frame without the sequence and its CRC; every other frame, and
+    /// every other microphone frame, as it is.
+    #[test]
+    fn masks_the_microphone_sequence_for_the_log() {
+        let d = DX1_II.open();
+        let seq = hex(MIC_LOG[2]);
+        let masked = d.log_key(0, &seq).unwrap();
+        assert_eq!(masked, hex("22 33 10 04 03 81 12 00 00 00 00 00 00 66 77 00"));
+        let later = real_frame(hid::READ_NACK, 4, 3, CMD_MIC_STATE, 3);
+        assert_eq!(d.log_key(0, &later), Some(masked));
+        for other in [hex(MIC_LOG[1]), hex(MIC_LOG[3]), own(cmd::HEARTBEAT, 1), vec![0; 16]] {
+            assert_eq!(d.log_key(0, &other), None);
+        }
+        assert_eq!(d.log_key(1, &seq), None);
     }
 
     /// A device that never answers the microphone read: three reads with the heartbeats, then none (the

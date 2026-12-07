@@ -48,6 +48,7 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | `Driver::sections()` | 공식 앱의 화면 묶음과 순서(`Section`: 제목, 안내 문구, 설정·동작). 비어 있으면 한 묶음 |
 | `Driver::confirmation(id, value)`, `Driver::action_confirmation(id, value)` | 위험한 변경 전에 물을 문구 (공식 앱의 경고 문구, 예: 고정 0 dB). 웹앱은 `confirm()`으로 묻고, 볼륨을 한 번에 10 dB 넘게 올릴 때도 따로 묻습니다 (안전 추가) |
 | `Driver::unavailable(id)`, `Driver::choice_unavailable(id, value)`, `Driver::action_unavailable(id)` | 지금 바꿀 수 없는 설정·선택지·동작과 그 이유 (공식 앱의 잠금: 대기, 장치 메뉴, 고정 0 dB, HP 꺼짐 등). `set`도 같은 이유로 거절. 웹앱은 업데이트·변경마다 다시 물어 회색으로 표시 |
+| `Driver::log_key(report_id, report)` | Protocol log가 반복되는 교환을 셀 때 비교할 리포트 모양: 스스로 바뀌는 부분(순번과 그 CRC)을 지운 것. 기본은 `None`(리포트 그대로) |
 | `Driver::step(id, value, up)` | 장치의 −/+ 단계가 고르지 않은 설정(DX1 II 볼륨: −10 dB까지 1 dB, 그 위 0.5 dB)의 다음 값. 있으면 웹앱이 −/+ 버튼을 그림 |
 | `Driver::eq_preset_name`, `rename_eq_preset`, `create_eq_preset` (+ `eq_preset_name_max`, `creates_eq_presets`, `create_eq_preset_unavailable`) | 장치가 저장하는 EQ 프리셋의 이름(EQ 패널 선택지에 "EQ1: 이름"), 이름 바꾸기, 새 프리셋 만들기 |
 
@@ -82,8 +83,16 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
 - **기능 리포트 응답은 20ms마다 다시 읽습니다.** 요청에 `featureReportId`가 있으면 응답 대기를 등록하지 않고, 보낸 뒤 `HidLink.receiveFeatureReport`로 읽어
   `featureData`로 리포트 ID를 뗀 데이터를 `handleInput`과 로그(`01: 77 … (feature report)`)에 넘깁니다. 응답이면 끝, 아니면 `timeoutMs`까지 다시 읽고, 그래도 없으면 `retries`만큼 다시 보냅니다.
   `receiveFeatureReport`는 `HidLink`의 선택 메서드로, `WebHidLink`와 그런 장비의 시뮬레이터만 구현합니다 (없는데 필요하면 오류).
-- **같은 0 리포트가 이어지면 로그에는 첫 줄만 적습니다.** 모든 바이트가 0인 입력 리포트가 같은 리포트 ID·길이로 연달아 오면 첫 것만 적고, 나머지는 다른 줄이 적힐 때(또는 연결을 닫을 때, 10초마다)
-  `(N more of the same all-zero report)` 한 줄로 셉니다. 드라이버에는 모두 넘깁니다. TOPPING DX1 II는 보낼 것이 없을 때 16 ms마다 0 리포트를 보내서, 그대로 적으면 로그(1000줄)가 몇 초 만에 밀려납니다.
+- **되풀이되는 일상 통신은 로그에 적지 않고 셉니다.** 드라이버에는 모든 리포트를 넘기고, 로그만 줄입니다.
+  - **0 리포트:** 모든 바이트가 0인 입력 리포트가 같은 리포트 ID·길이로 연달아 오면 첫 것만 적고 나머지는 셉니다.
+  - **하트비트(keepalive):** 한 번의 keepalive(`tick`)를 한 교환으로 봅니다: 그때 보낸 요청들의 TX와, 다음 keepalive·다른 TX·keepalive 간격까지 온 0이 아닌 리포트들.
+    첫 교환은 그대로 적습니다. 그 뒤로는 TX가 모두 같고 리포트가 앞서 적은 교환의 것과 차례대로 같으면 붙잡아 두었다가, 앞 교환의 리포트가 다 오면 모두 셉니다(그 뒤에 오는 리포트는 그대로 적음).
+    리포트는 드라이버가 스스로 바뀌는 부분을 지운 모양(`Driver::log_key`, 기본은 리포트 그대로)으로 비교합니다. 예: DX1 II 마이크 상태의 순번 워드와 그 CRC.
+    keepalive 간격 안에 0이 아닌 리포트가 오지 않으면 "응답 없음"으로 보고, 앞서도 그랬으면 셉니다. 셀 때는 0 리포트의 연속이 끊기지 않습니다.
+  - **다르면 모두 적습니다:** 리포트 하나라도 다르거나 모자라면(`no reply to the keepalive within N ms`), keepalive가 아닌 TX, 교환 밖의 0이 아닌 리포트.
+    붙잡아 두었던 TX와 리포트는 그 시각으로 적고, 그 교환의 나머지도 오는 대로 적으며, 그 교환이 다음 비교의 기준이 됩니다. 볼륨·음소거·게인 준비·OPT 막힘처럼 실제로 바뀐 것은 이렇게 다 보입니다.
+  - **센 것은 한 줄로:** 다른 줄을 적기 전, 연결을 닫을 때, 아무것도 적지 않은 채 30초(`QUIET_SUMMARY_MS`)가 지날 때 `(N keepalives with the same reply, M more all-zero reports)` 한 줄을 적습니다.
+  - 이유: TOPPING DX1 II는 보낼 것이 없을 때 16 ms마다 0 리포트를 보내고 하트비트마다 되풀이를, 마이크 상태 읽기마다 4프레임을 보내서, 그대로 적으면 1초에 몇 줄씩 쌓여 로그(1000줄)에서 연결 기록이 몇 분 만에 밀려납니다. 줄이면 쉬는 동안 1분에 두 줄입니다.
 
 ## 크레이트와 앱 구성 (계획)
 

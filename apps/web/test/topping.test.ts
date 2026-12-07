@@ -490,9 +490,26 @@ describe("Session with a TOPPING DX1 II", () => {
     const rx = log.filter((e) => e.kind === "rx").map((e) => e.text);
     const zero = Array<string>(16).fill("00").join(" ");
     expect(rx.filter((t) => t === zero).length).toBeGreaterThan(0);
-    expect(rx.some((t) => /^\(\d+ more of the same all-zero report\)$/.test(t))).toBe(true);
+    expect(rx.some((t) => /^\(.*\d+ more all-zero reports?\)$/.test(t))).toBe(true);
     // Never two in a row: the second of a run is counted, not logged.
     expect(rx.some((t, i) => t === zero && rx[i + 1] === zero)).toBe(false);
+  });
+
+  it("keeps the log still while idle: heartbeats with the same echo and the zero filler are summed up every 30 s", async () => {
+    const { link, session, log } = connectDx1Ii();
+    await settle(session.init());
+    const connect = log.length;
+    const heartbeats = link.heartbeats;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(link.heartbeats - heartbeats).toBe(60);
+    const idle = log.slice(connect).map((e) => `${e.kind} ${e.text}`);
+    expect(idle).toEqual([
+      expect.stringMatching(/^rx \(\d+ keepalives with the same reply, \d+ more all-zero reports\)$/),
+      expect.stringMatching(/^rx \(\d+ keepalives with the same reply, \d+ more all-zero reports\)$/),
+    ]);
+    // The first heartbeat exchange after the connect is in the log in full, echo included.
+    expect(log.map((e) => e.text)).toContain("22 33 20 01 01 11 1A 00 00 00 01 7E D9 66 77 00");
+    await session.close();
   });
 
   it("keeps a heartbeat every second once connected, and stops it on close", async () => {
@@ -629,6 +646,27 @@ describe("Session with a TOPPING DX1 II", () => {
     expect([d.eqPresetName(1), link.configs[1].name]).toEqual(["Airy Wide", "Airy Wide"]);
     expect(d.createsEqPresets()).toBe(true);
     expect(d.createEqPresetUnavailable()).toMatch(/up to 3/);
+  });
+
+  it("keeps the Protocol log still while it sits idle with the microphone polled, and logs a real change", async () => {
+    const { link, session, log } = connectDx1Ii();
+    await settle(session.init());
+    // The microphone is polled with every heartbeat (four state frames each time).
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(session.driver.value("mic_volume")).toBe(30);
+    const before = log.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    const idle = log.slice(before).map((e) => e.text);
+    expect(link.heartbeats).toBeGreaterThan(60);
+    // A summary line or two a minute, nothing else.
+    expect(idle.length).toBeLessThanOrEqual(3);
+    expect(idle.every((t) => /^\(\d+ keepalives with the same reply(, \d+ more all-zero reports)?\)$/.test(t))).toBe(true);
+    // A change on the device (its microphone volume, set from its menu) shows in full with the next poll.
+    link.mic![1] = (link.mic![1] & ~0xff) | 40;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(log.slice(-12).map((e) => e.text)).toContain("22 33 10 04 02 81 12 00 01 02 28 AF 13 66 77 00");
+    expect(session.driver.value("mic_volume")).toBe(40);
+    await session.close();
   });
 
   it("groups the settings as the official Next screen does", () => {
