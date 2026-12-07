@@ -21,6 +21,11 @@ export const SIMULATORS: Simulators = {
   // KTMicro register protocol (docs/protocols/moondrop/ktmicro.md).
   "moondrop.chu-ii-dsp": { create: () => new MockKtmicroLink() },
   "moondrop.old-fashioned": { create: () => new MockKtmicroLink() },
+  // Parameter HID (MockMoondropParamLink). Starts on its built-in "Monitor" preset; choose Custom to edit the PEQ.
+  "moondrop.mm3a": { create: () => new MockMoondropParamLink({ kind: "speaker", bands: 8, index: 0, indexes: MM3A_INDEXES }) },
+  // The headset linked to its receiver; `setLinked(false)` simulates it leaving.
+  "moondrop.gm01-pro": { create: () => new MockMoondropParamLink({ kind: "headset", bands: 10 }) },
+  "moondrop.gm01": { create: () => new MockMoondropParamLink({ kind: "headset", bands: 10 }) },
 };
 
 /** The FREEDSP PRO's and FreeDSP Mini's presets (0–4) and PEQ slot (7). */
@@ -250,4 +255,128 @@ function int16(value: number): number {
 function le16(value: number): [number, number] {
   const v = value & 0xffff;
   return [v & 0xff, v >> 8];
+}
+
+/** The MM3A's presets (0–3) and PEQ slot (63). */
+const MM3A_INDEXES = [0, 1, 2, 3, 63];
+
+/**
+ * How a simulated MOONDROP parameter HID device behaves (docs/protocols/moondrop/param-hid.md). The defaults are
+ * invented, as no device has been seen.
+ */
+export interface MoondropParamSimOptions {
+  /** `"speaker"` (MM3A) or `"headset"` (a Gaming Maestro receiver, which answers the link status read `80 31`). */
+  kind: "speaker" | "headset";
+  /** Band count: 8 (MM3A) or 10 (headsets). */
+  bands: 8 | 10;
+  /** Firmware version text it reports. Made up: `"1.2.3"`, the oldest the official app changes an MM3A's EQ on. */
+  firmware?: string;
+  /** EQ index at start: the PEQ slot (63 speaker, 99 headset) unless given. */
+  index?: number;
+  /** EQ indexes it takes; writes of others are ignored. Every index when left out. */
+  indexes?: number[];
+  /** Whether the headset is linked to its receiver at start (headsets only). */
+  linked?: boolean;
+}
+
+/** The official app's default band frequencies for 8 and 10 bands (20 Hz–20 kHz, log spaced, rounded). */
+const PARAM_FREQS = { 8: DEFAULT_FREQS, 10: [20, 43, 93, 200, 431, 928, 2000, 4309, 9283, 20000] };
+
+/**
+ * Simulated MOONDROP parameter HID device, the MM3A speakers or a Gaming Maestro headset's receiver (report 0x4B,
+ * frames padded to a 63-byte output report), for UI work without hardware and for tests.
+ *
+ * It answers the reads in docs/protocols/moondrop/param-hid.md in the documented reply layout (band replies laid out
+ * like band writes, `80 09 0B 00 <band> 00 00 <freq> <Q> <gain> <type>`, rest of the report zeros) and keeps what is
+ * written. While a headset is not linked, its receiver answers only the link status read and ignores the rest (made
+ * up). Band reads return the PEQ whatever the EQ index, and choosing a preset changes nothing else (unknown on a real
+ * device). The 63-byte report length is assumed. It is not a reference for any real device's behaviour.
+ */
+export class MockMoondropParamLink implements HidLink {
+  readonly sent: Uint8Array[] = [];
+  latencyMs = 2;
+  index: number;
+  linked: boolean;
+  bands: Omit<Band, "coefficients">[];
+  /** Pre-gain, dB × 256 (signed). */
+  preGain = 0;
+  /** Every flash save (`01 01`, `01 04`) received, in order. */
+  readonly saves: number[][] = [];
+  private readonly options: Required<MoondropParamSimOptions>;
+  private listeners = new Set<InputListener>();
+
+  constructor(options: MoondropParamSimOptions) {
+    const peq = options.kind === "speaker" ? 63 : 99;
+    this.options = { firmware: "1.2.3", index: peq, indexes: [], linked: true, ...options };
+    this.index = this.options.index;
+    this.linked = this.options.linked;
+    this.bands = PARAM_FREQS[options.bands].map((freq) => ({ freq, q: 182, gain: 0, type: 2 }));
+  }
+
+  /** Simulates the headset joining or leaving its receiver. */
+  setLinked(linked: boolean): void {
+    this.linked = linked;
+  }
+
+  async sendReport(reportId: number, data: Uint8Array<ArrayBuffer>): Promise<void> {
+    if (reportId !== REPORT_ID) throw new Error("MOONDROP devices take report 0x4B only");
+    if (data.length !== 63) throw new Error("this MOONDROP device takes 63-byte reports (the official app pads every frame)");
+    this.sent.push(data.slice());
+    const frame = Array.from(data);
+    setTimeout(() => this.handle(frame), this.latencyMs);
+  }
+
+  onInput(listener: InputListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  outputReportLength(reportId: number): number | null {
+    return reportId === REPORT_ID ? 63 : null;
+  }
+
+  async close(): Promise<void> {
+    this.listeners.clear();
+  }
+
+  private handle(frame: number[]): void {
+    const [op, cmd, , b3, b4] = frame;
+    const { kind, indexes, firmware } = this.options;
+    if (kind === "headset" && op === 0x80 && cmd === 0x31) return this.emit([0x80, 0x31, 0x01, this.linked ? 1 : 0]);
+    if (kind === "headset" && !this.linked) return;
+    if (op === 0x01) {
+      if (cmd === 0x0f && (indexes.length === 0 || indexes.includes(b3))) this.index = b3;
+      if (cmd === 0x09 && this.bands[b4]) {
+        const u16 = (i: number) => frame[i] | (frame[i + 1] << 8);
+        this.bands[b4] = { freq: u16(7), q: int16(u16(9)), gain: int16(u16(11)), type: frame[13] };
+      }
+      if (cmd === 0x23) this.preGain = int16(b3 | (b4 << 8));
+      if (cmd === 0x01 || cmd === 0x04) this.saves.push(frame.slice(0, 3));
+      return;
+    }
+    if (op !== 0x80) return;
+    switch (cmd) {
+      case 0x0c: {
+        const text = Array.from(firmware, (c) => c.charCodeAt(0));
+        return this.emit([0x80, 0x0c, text.length, ...text]);
+      }
+      case 0x0f:
+        return this.emit([0x80, 0x0f, 0x01, this.index]);
+      case 0x09: {
+        const band = this.bands[b4];
+        if (!band) return;
+        return this.emit([0x80, 0x09, 0x0b, 0x00, b4, 0, 0, ...le16(band.freq), ...le16(band.q), ...le16(band.gain), band.type]);
+      }
+      case 0x23:
+        return this.emit([0x80, 0x23, 0x02, ...le16(this.preGain)]);
+    }
+  }
+
+  /** A 63-byte input report on 0x4B, zero-padded. */
+  private emit(head: number[]): void {
+    const report = Array<number>(63).fill(0);
+    report.splice(0, head.length, ...head);
+    const data = Uint8Array.from(report);
+    for (const listener of this.listeners) listener(REPORT_ID, data);
+  }
 }

@@ -28,21 +28,21 @@ use crate::transport::{Packet, ReplyMatch, Request};
 /// Output and input report of the protocol (the official app's `reportId` 75).
 pub const REPORT_ID: u8 = 0x4B;
 
-const READ: u8 = 0x80;
-const WRITE: u8 = 0x01;
+pub(super) const READ: u8 = 0x80;
+pub(super) const WRITE: u8 = 0x01;
 
 // Commands, named as in the official web app.
-const CMD_EQ_SAVE_FLASH: u8 = 0x01;
+pub(super) const CMD_EQ_SAVE_FLASH: u8 = 0x01;
 /// The EQ global gain (`DAC_OFFSET`).
 const CMD_DAC_OFFSET: u8 = 0x03;
 /// One PEQ band (`EQ_UPDATE`).
-const CMD_EQ_UPDATE: u8 = 0x09;
+pub(super) const CMD_EQ_UPDATE: u8 = 0x09;
 /// Turns every written band on (`EQ_COEFF`).
 const CMD_EQ_COEFF: u8 = 0x0A;
-const CMD_FIRMWARE_VERSION: u8 = 0x0C;
+pub(super) const CMD_FIRMWARE_VERSION: u8 = 0x0C;
 /// The EQ index (`EQ_ACTIVE`): an on-device preset, or the PEQ slot.
-const CMD_EQ_ACTIVE: u8 = 0x0F;
-const CMD_PRE_GAIN: u8 = 0x23;
+pub(super) const CMD_EQ_ACTIVE: u8 = 0x0F;
+pub(super) const CMD_PRE_GAIN: u8 = 0x23;
 /// Unsolicited report of the device volume (byte 3). Never read or written.
 const CMD_DEVICE_VOLUME: u8 = 0x24;
 
@@ -51,18 +51,18 @@ const REPLY_TIMEOUT_MS: u32 = 2000;
 const QUERY_RETRIES: u8 = 1;
 // The official app's delays (`DELAY_*`).
 /// After each band write.
-const DELAY_PEQ_WRITE_MS: u32 = 25;
+pub(super) const DELAY_PEQ_WRITE_MS: u32 = 25;
 /// After each band read, the band commit and each gain write.
-const DELAY_OP_MS: u32 = 50;
+pub(super) const DELAY_OP_MS: u32 = 50;
 /// After a flash save.
-const DELAY_FLASH_MS: u32 = 200;
+pub(super) const DELAY_FLASH_MS: u32 = 200;
 /// After choosing an EQ index.
-const DELAY_WRITE_EQ_MS: u32 = 150;
+pub(super) const DELAY_WRITE_EQ_MS: u32 = 150;
 
 /// Band frames are 36 bytes.
 const EQ_BAND_LEN: usize = 36;
 /// Byte 3 of band reads, band writes and the band commit: always 0 in the official app (`INDEX`).
-const BAND_INDEX: u8 = 0;
+pub(super) const BAND_INDEX: u8 = 0;
 /// Band replies carry the band's values up to byte 33.
 const BAND_REPLY_LEN: usize = 34;
 /// The official app computes band coefficients for 96 kHz, whatever the model.
@@ -165,23 +165,23 @@ fn js_round(x: f64) -> f64 {
 }
 
 /// A value clamped to a range and rounded to its step, as the official app quantizes gains and Q (`mt`).
-fn quantize(value: f64, limits: Limits) -> f64 {
+pub(super) fn quantize(value: f64, limits: Limits) -> f64 {
     js_round(value.clamp(limits.min, limits.max) / limits.step) * limits.step
 }
 
 /// `dB × 256` (or `Q × 256`) as a signed 16-bit number, rounded and clamped as the official app does (`vt`).
-fn fixed_8_8(value: f64) -> i16 {
+pub(super) fn fixed_8_8(value: f64) -> i16 {
     js_round(value * 256.0).clamp(-32768.0, 32767.0) as i16
 }
 
-fn le16(r: &[u8], at: usize) -> i16 {
+pub(super) fn le16(r: &[u8], at: usize) -> i16 {
     i16::from_le_bytes([r[at], r[at + 1]])
 }
 
 /// One band at the device's resolution, as the official app sends it: whole hertz, gain and Q rounded to the
 /// EQ spec's steps (the coefficients are computed from these values). `band` must have passed
 /// [`EqSpec::validate`].
-fn quantize_band(band: &EqBand, spec: &EqSpec) -> EqBand {
+pub(super) fn quantize_band(band: &EqBand, spec: &EqSpec) -> EqBand {
     EqBand {
         freq_hz: js_round(band.freq_hz),
         q: quantize(band.q, spec.q),
@@ -190,7 +190,7 @@ fn quantize_band(band: &EqBand, spec: &EqSpec) -> EqBand {
     }
 }
 
-const fn filter_code(filter: FilterType) -> u8 {
+pub(super) const fn filter_code(filter: FilterType) -> u8 {
     match filter {
         FilterType::LowShelf => FILTER_LOW_SHELF,
         FilterType::HighShelf => FILTER_HIGH_SHELF,
@@ -259,13 +259,13 @@ fn device_biquad(band: &EqBand, fs: f64) -> ([f64; 3], [f64; 2]) {
 
 /// One band as the device stores it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct RawBand {
-    freq_hz: u16,
+pub(super) struct RawBand {
+    pub(super) freq_hz: u16,
     /// Q × 256.
-    q: i16,
+    pub(super) q: i16,
     /// dB × 256.
-    gain: i16,
-    filter: u8,
+    pub(super) gain: i16,
+    pub(super) filter: u8,
 }
 
 impl RawBand {
@@ -277,7 +277,7 @@ impl RawBand {
 
     /// The band as dacctl shows it. Unknown filter codes read as peaking, as in the official app. A disabled
     /// band (code 0, which dacctl has no shape for) reads as a flat peaking band: it changes nothing either.
-    fn band(self) -> EqBand {
+    pub(super) fn band(self) -> EqBand {
         let gain_db = f64::from(self.gain) / 256.0;
         let (filter, gain_db) = match self.filter {
             FILTER_DISABLED => (FilterType::Peaking, 0.0),
@@ -476,19 +476,19 @@ pub fn auto_pre_gain(bands: &[EqBand]) -> f64 {
 
 /// The firmware version as the official app reads it: every non-zero byte from byte 3 to the end of the
 /// report, as text, trimmed. Bytes left over in the device's buffer after the version end up in it.
-fn official_version(r: &[u8]) -> String {
+pub(super) fn official_version(r: &[u8]) -> String {
     let bytes: Vec<u8> = r.get(3..).unwrap_or_default().iter().copied().filter(|&b| b != 0).collect();
     String::from_utf8_lossy(&bytes).trim().to_owned()
 }
 
 /// Whether a version is dot-separated decimal numbers, as the official app requires before comparing.
-fn is_numeric_version(v: &str) -> bool {
+pub(super) fn is_numeric_version(v: &str) -> bool {
     !v.is_empty() && v.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// `version >= min`, compared number by number with missing numbers as 0 (`"0.10" >= "0.6"`), as the
 /// official app compares firmware versions. Both must be [`is_numeric_version`].
-fn version_at_least(version: &str, min: &str) -> bool {
+pub(super) fn version_at_least(version: &str, min: &str) -> bool {
     let numbers = |v: &str| v.split('.').map(|p| p.parse::<u64>().unwrap_or(u64::MAX)).collect::<Vec<_>>();
     let (mut a, mut b) = (numbers(version), numbers(min));
     let len = a.len().max(b.len());
@@ -502,14 +502,14 @@ const VERSION_MAX_LEN: usize = 32;
 
 /// The firmware version as dacctl shows it: ASCII from byte 3 up to the first `00`, printable characters
 /// only.
-fn shown_version(r: &[u8]) -> String {
+pub(super) fn shown_version(r: &[u8]) -> String {
     let text = r.get(3..).unwrap_or_default().iter().take(VERSION_MAX_LEN).take_while(|&&b| b != 0);
     text.filter(|b| b.is_ascii_graphic() || **b == b' ').map(|&b| b as char).collect::<String>().trim().to_owned()
 }
 
 /// A frame as the official app builds it: `[op, cmd, len, payload…]`, zero-padded by the platform to the
 /// device's output report length.
-fn frame(op: u8, cmd: u8, payload: &[u8]) -> Vec<u8> {
+pub(super) fn frame(op: u8, cmd: u8, payload: &[u8]) -> Vec<u8> {
     let mut data = vec![op, cmd, payload.len() as u8];
     data.extend_from_slice(payload);
     data
@@ -520,7 +520,7 @@ fn packet(data: Vec<u8>) -> Packet {
 }
 
 /// A read. Its reply starts with `80 cmd`; for a band, byte 4 is the band too.
-fn read(cmd: u8, payload: &[u8], settle_ms: u32) -> Request {
+pub(super) fn read(cmd: u8, payload: &[u8], settle_ms: u32) -> Request {
     let mut bytes = vec![(0, READ), (1, cmd)];
     if cmd == CMD_EQ_UPDATE {
         bytes.push((4, payload[1]));
@@ -535,11 +535,11 @@ fn read(cmd: u8, payload: &[u8], settle_ms: u32) -> Request {
 }
 
 /// A write. The device sends nothing back.
-fn write_data(data: Vec<u8>, settle_ms: u32) -> Request {
+pub(super) fn write_data(data: Vec<u8>, settle_ms: u32) -> Request {
     Request { packet: packet(data), reply: None, timeout_ms: 0, retries: 0, settle_ms }
 }
 
-fn write(cmd: u8, payload: &[u8], settle_ms: u32) -> Request {
+pub(super) fn write(cmd: u8, payload: &[u8], settle_ms: u32) -> Request {
     write_data(frame(WRITE, cmd, payload), settle_ms)
 }
 

@@ -1,7 +1,8 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Driver, hidFilters, identify, models, type Update } from "../wasm/dacctl_wasm.js";
 import { findSimulator } from "../src/mocks/index.ts";
-import { MockKtmicroLink, MockMoondropLink, type MoondropSimOptions } from "../src/mocks/moondrop.ts";
+import { MockKtmicroLink, MockMoondropLink, MockMoondropParamLink, type MoondropParamSimOptions, type MoondropSimOptions } from "../src/mocks/moondrop.ts";
+import { warningText } from "../src/core-text.ts";
 import { hex, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
 
@@ -149,6 +150,9 @@ describe("Session with a MOONDROP HID device", () => {
       "moondrop.es-combo",
       "moondrop.chu-ii-dsp",
       "moondrop.old-fashioned",
+      "moondrop.mm3a",
+      "moondrop.gm01-pro",
+      "moondrop.gm01",
     ]);
     for (const id of ids) {
       const simulator = findSimulator(id)!;
@@ -380,5 +384,130 @@ describe("Session with a MOONDROP KTMicro register device", () => {
     expect(identify(0x31b2, 0x0113, "")).toBeUndefined();
     expect(identify(0x35d8, 0x0122, "")).toBe("moondrop.old-fashioned");
     expect(hidFilters()).toContainEqual({ vendorId: 0x31b2, productId: 0x0113 });
+  });
+});
+
+/** Frames as listed in docs/protocols/moondrop/param-hid.md. */
+const PING = "80 31 00";
+const bandReads = (count: number) => Array.from({ length: count }, (_, i) => `80 09 02 00 ${i.toString(16).toUpperCase().padStart(2, "0")}`);
+
+function connectParam(modelId: string, options: MoondropParamSimOptions) {
+  const link = new MockMoondropParamLink(options);
+  const updates: Update[] = [];
+  const session = new Session(link, new Driver(modelId), { onUpdates: (u) => updates.push(...u) });
+  return { link, session, updates, sent: () => link.sent.map(hex) };
+}
+
+const speaker = (options: Partial<MoondropParamSimOptions> = {}) =>
+  connectParam("moondrop.mm3a", { kind: "speaker", bands: 8, index: 0, indexes: [0, 1, 2, 3, 63], ...options });
+const headset = (options: Partial<MoondropParamSimOptions> = {}) =>
+  connectParam("moondrop.gm01-pro", { kind: "headset", bands: 10, ...options });
+
+describe("Session with a MOONDROP parameter HID device", () => {
+  it("reads an MM3A like the official app once its firmware is 1.2.3 or later", async () => {
+    const { session, sent } = speaker();
+    expect(await session.init()).toBe(0);
+    expect(sent()).toEqual(["80 0C 00", "80 0F 00", ...bandReads(8), "80 23 00"].map(padded));
+    expect(session.driver.firmware).toBe("1.2.3");
+    expect(session.driver.value("eq_preset")).toBe(0);
+    const eq = session.driver.eq()!;
+    expect(eq.preset).toBe(0);
+    expect(eq.bands.map((b) => b.freqHz)).toEqual([20, 54, 144, 386, 1036, 2779, 7455, 20000]);
+  });
+
+  it("leaves an MM3A's EQ alone below firmware 1.2.3, and says why", async () => {
+    const { session, sent, updates, link } = speaker({ firmware: "1.2.2" });
+    expect(await session.init()).toBe(0);
+    expect(sent()).toEqual([padded("80 0C 00")]);
+    const warning = updates.find((u) => u.type === "warning");
+    if (warning?.type !== "warning") throw new Error("no warning");
+    expect(warning.text).toMatch(/^The MM3A's firmware 1\.2\.2 is older than 1\.2\.3\./);
+    expect(warningText(warning.text, "ko")).toBe(
+      "MM3A의 펌웨어 버전(1.2.2)이 1.2.3보다 낮아요. 공식 앱은 EQ를 바꾸기 전에 MOONDROP 앱으로 업데이트하라고 안내해서 dacctl도 EQ를 건드리지 않아요.",
+    );
+    expect(session.driver.eq()).toBeUndefined();
+    await expect(session.set("eq_preset", 1)).rejects.toThrow(/firmware/);
+    expect(link.sent).toHaveLength(1);
+  });
+
+  it("chooses an MM3A preset and Custom with the official selection, then applies", async () => {
+    const { link, session, sent } = speaker();
+    await session.init();
+    let before = sent().length;
+    await session.set("eq_preset", 2);
+    expect(sent().slice(before)).toEqual(["01 0F 01 02", "01 01 00", ...bandReads(8), "80 23 00", "80 0F 00"].map(padded));
+    expect(link.index).toBe(2);
+
+    before = sent().length;
+    await session.set("eq_preset", 63);
+    expect(sent().slice(before, before + 2)).toEqual(["01 0F 01 3F", "01 01 00"].map(padded));
+    expect(session.driver.eq()!.preset).toBe(63);
+
+    before = sent().length;
+    const eq = session.driver.eq()!;
+    eq.bands[4] = { freqHz: 1000, q: 1, gainDb: 6, filter: "peaking" };
+    await session.setEq(eq);
+    const frames = sent().slice(before);
+    // The PEQ slot, the pre-gain lowered to −128 dB, the bands (values only), the automatic pre-gain, one flash save.
+    expect(frames.slice(0, 2)).toEqual(["01 0F 01 3F", "01 23 02 00 80"].map(padded));
+    expect(frames[6]).toBe(padded("01 09 0B 00 04 00 00 E8 03 00 01 00 06 02"));
+    expect(frames.slice(10, 12)).toEqual(["01 23 02 80 F9", "01 01 00"].map(padded));
+    expect(frames.slice(12)).toEqual([...bandReads(8), "80 23 00", "80 0F 00"].map(padded));
+    expect(link.saves).toEqual([
+      [0x01, 0x01, 0x00],
+      [0x01, 0x01, 0x00],
+      [0x01, 0x01, 0x00],
+    ]);
+    expect(link.preGain).toBe(-6.5 * 256);
+    expect(session.driver.eq()!.bands[4]).toEqual({ freqHz: 1000, q: 1, gainDb: 6, filter: "peaking" });
+  });
+
+  it("reads the GM01 Pro's link status before every call", async () => {
+    const { session, sent } = headset();
+    expect(await session.init()).toBe(0);
+    expect(sent()).toEqual([PING, "80 0C 00", PING, ...bandReads(10), PING, "80 23 00", PING, "80 0F 00"].map(padded));
+    const eq = session.driver.eq()!;
+    expect(eq.bands.map((b) => b.freqHz)).toEqual([20, 43, 93, 200, 431, 928, 2000, 4309, 9283, 20000]);
+    expect(eq.preampDb).toBe(0);
+  });
+
+  it("applies a GM01 Pro EQ call by call, saving with 01 01 then 01 04", async () => {
+    const { link, session, sent } = headset();
+    await session.init();
+    const before = sent().length;
+    const eq = session.driver.eq()!;
+    eq.bands[5] = { freqHz: 1000, q: 1, gainDb: 6, filter: "peaking" };
+    await session.setEq(eq);
+    const frames = sent().slice(before);
+    expect(frames.slice(0, 3)).toEqual([PING, "01 0F 01 63", PING].map(padded));
+    expect(frames[8]).toBe(padded("01 09 0B 00 05 00 00 E8 03 00 01 00 06 02"));
+    expect(frames.slice(13)).toEqual(
+      [PING, "01 23 02 80 F9", PING, "01 01 00", "01 04 00", PING, ...bandReads(10), PING, "80 23 00", PING, "80 0F 00"].map(padded),
+    );
+    expect(link.saves).toEqual([
+      [0x01, 0x01, 0x00],
+      [0x01, 0x04, 0x00],
+    ]);
+    expect(link.index).toBe(99);
+  });
+
+  it("sends nothing but the link status read while the headset is away", async () => {
+    const { link, session, sent, updates } = headset({ linked: false });
+    expect(await session.init()).toBe(0);
+    expect(sent()).toEqual([padded(PING)]);
+    const warning = updates.find((u) => u.type === "warning");
+    if (warning?.type !== "warning") throw new Error("no warning");
+    expect(warning.text).toBe(
+      "The GM01 Pro headset is not connected to its receiver. Turn it on, wait until it connects, then re-read the settings.",
+    );
+    expect(warningText(warning.text, "ko")).toBe(
+      "GM01 Pro 헤드셋이 수신기에 연결되어 있지 않아요. 헤드셋을 켜고 연결될 때까지 기다린 뒤 설정을 다시 읽어 주세요.",
+    );
+    expect(session.driver.eq()).toBeUndefined();
+    // Once it is back, reading again reads everything.
+    link.setLinked(true);
+    expect(await session.init()).toBe(0);
+    expect(sent()).toHaveLength(18);
+    expect(session.driver.eq()).toBeDefined();
   });
 });
