@@ -78,6 +78,14 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,
   return node;
 }
 
+/**
+ * Whether the EQ has a global gain to set. A spec whose global gain range is a single value has none (TANCHJIM's
+ * KT Micro earphones keep it at 0 dB): the panel hides its row and the start page leaves it out of the summary.
+ */
+export function hasGlobalGain(spec: Pick<EqSpec, "preampDb">): boolean {
+  return spec.preampDb.min !== spec.preampDb.max;
+}
+
 function clone(eq: Eq): Eq {
   return { preampDb: eq.preampDb, bands: eq.bands.map((b) => ({ ...b })), preset: eq.preset };
 }
@@ -420,6 +428,7 @@ export function createEqPanel(
     render(false);
   });
   const preamp = el("div", { className: "eq-preamp" }, el("span", { className: "setting-label" }, t("eq.globalGain")), preampSlider, preampValue);
+  preamp.hidden = !hasGlobalGain(spec);
 
   // Actions
   const applyButton = el("button", { type: "button", className: "primary", textContent: t("eq.apply") });

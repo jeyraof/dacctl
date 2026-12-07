@@ -9,6 +9,7 @@ import {
 } from "../wasm/dacctl_wasm.js";
 import { choiceLabel, settingLabel } from "./core-text.ts";
 import { deviceImage, seal, verifiedMark } from "./devices.ts";
+import { hasGlobalGain } from "./eq.ts";
 import { lang, type MessageKey, t, tNodes } from "./i18n.ts";
 import { icon, PLUG, svgIcon } from "./icons.ts";
 import { demoName } from "./mocks/index.ts";
@@ -72,7 +73,7 @@ export function controlSummary({ settings, eq }: Pick<ModelInfo, "settings" | "e
     names.push(t(key === "digital_filter" && has("dsd_filter") ? "summary.digitalDsdFilter" : name));
   }
   if (has("eq_preset") || (eq?.presets.length ?? 0) > 0) names.push(t("summary.presets"));
-  if (eq) names.push(t("summary.globalGain"));
+  if (eq && hasGlobalGain(eq)) names.push(t("summary.globalGain"));
   // The EQ switch belongs to the PEQ; the DSD filter was named with the digital filter.
   const named = new Set([...SHORT_NAMES.map(([key]) => key), "eq_enabled", "eq_preset"]);
   if (has("digital_filter")) named.add("dsd_filter");

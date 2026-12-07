@@ -126,6 +126,11 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
     ko: (count, expected, model) =>
       `장치는 EQ 밴드가 ${count}개라고 알려 왔지만 dacctl은 ${model}에 ${expected}개를 예상해서 EQ를 건드리지 않아요. 이 내용을 보고해 주세요.`,
   },
+  {
+    pattern: /^The device reports filter type (\d+) on EQ band (\d+), which dacctl does not know, so it leaves the EQ alone\. Please report this\.$/,
+    ko: (type, band) =>
+      `장치가 EQ 밴드 ${band}의 필터 종류를 dacctl이 모르는 값 ${type}(으)로 알려 와서 EQ를 건드리지 않아요. 이 내용을 보고해 주세요.`,
+  },
 ];
 
 function lookup(label: Label | undefined, english: string): string | undefined {
