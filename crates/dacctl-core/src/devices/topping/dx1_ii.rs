@@ -580,7 +580,7 @@ pub static DX1_II: DeviceModel = DeviceModel {
     id: "topping.dx1-ii",
     vendor: "TOPPING",
     name: "DX1 II",
-    verified: false,
+    verified: true,
     hid_ids: &[],
     // The official model code rule: the product string, letters and digits only, contains one of these.
     product_names: &["DX1II", "DX12"],
