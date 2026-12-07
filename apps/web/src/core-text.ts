@@ -63,24 +63,44 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   auto_power_off: "자동 전원 끄기",
   // TOPPING DX1 II, in the official app's Korean words where it has them.
   power: "전원",
-  line_out_mode: { "LO / OPT Fixed 0 dB": "LO / OPT 고정 0 dB" },
+  line_out_mode: { "LO / OPT Fixed 0 dB": "LO / OPT 고정 0 dB", "Conversion Mode": "변환 모드" },
   sample_rate: "샘플레이트",
   volume_link: "볼륨 연동",
   volume_target: "볼륨 조절 대상",
   opt_balance: "OPT 밸런스",
   opt_input_mode: "OPT 입력 모드",
   peq_output_route: "PEQ 출력 라우팅",
-  output_options: { "Output Selection (Normal)": "출력 선택(일반 모드)" },
+  output_options: { "Output Selection (Normal)": "출력 선택(일반 모드)", "Output Options": "출력 옵션" },
   fixed_output_options: { "Output Selection (Fixed 0 dB)": "출력 선택(고정 0 dB)" },
   peq_output_route_options: "PEQ 출력 라우팅",
   pcm_filter_options: "PCM 필터",
   peq_options: "로컬 PEQ",
   scene_options: "씬 불러오기",
-  knob_function: { "Knob Single-click": "기기 노브 한 번 누르기 기능" },
+  knob_function: { "Knob Single-click": "기기 노브 한 번 누르기 기능", "Knob Short-Press Function": "노브 짧게 누르기 기능" },
   knob_double_function: { "Knob Double-click": "기기 노브 두 번 누르기 기능" },
   remote_lr_mode: "리모컨 좌우 버튼 기능",
   remote_mute_mode: "리모컨 음소거 버튼",
   mic_mute: "마이크 음소거",
+  // DX9 Discrete (official app's Korean, or Korean words where it leaves English).
+  input_switch_mode: { "Input Switching Mode": "입력 전환 방식" },
+  input_options: { "Input Options": "입력 옵션" },
+  uac_mode: { UAC: "UAC 모드" },
+  bluetooth_mode: { "Bluetooth Mode": "블루투스 모드" },
+  bluetooth_aptx: { "Bluetooth aptX": "블루투스 aptX" },
+  i2s_phase: { "IIS Phase": "IIS 위상" },
+  i2s_dsd_channel: { "IIS DSD Channel": "IIS DSD 채널" },
+  i2s_dsd_mute: { "DSD MUTE": "DSD 음소거" },
+  volume_step: { "Volume Step": "볼륨 단계" },
+  vu_meter_style: { "VU Style": "VU 스타일" },
+  vu_meter_reference: { "Classic VU 0dB Level": "Classic VU 0dB 레벨" },
+  level_meter: { "VU Bar": "VU 바" },
+  screen_mode: { Screen: "화면" },
+  power_trigger: { "Power Trigger": "전원 트리거" },
+  dsd_bypass: { "DSD Bypass": "DSD 바이패스" },
+  volume_memory: { "Volume Memory": "볼륨 메모리" },
+  eq_memory: { "PEQ Memory": "PEQ 메모리" },
+  remote_button_a: { "Button A": "버튼 A" },
+  remote_button_b: { "Button B": "버튼 B" },
 };
 
 /** Settings whose choices are names, shown as the core labels them in every language. */
@@ -95,10 +115,14 @@ export const NAMED_CHOICES: ReadonlySet<string> = new Set([
   "scene_options",
   "scene_recall",
   "scene_save",
+  // DX9 Discrete
+  "uac_mode",
+  "volume_step",
+  "vu_meter_reference",
 ]);
 
 /** Choices that are names in every setting that offers them (output names such as "LO + HP"). */
-export const NAMED_CHOICE_KEYS: ReadonlySet<string> = new Set(["lo_out", "hp_out", "opt_out", "lo_hp", "lo_opt", "hp_opt", "lo_hp_opt", "opt"]);
+export const NAMED_CHOICE_KEYS: ReadonlySet<string> = new Set(["lo_out", "hp_out", "opt_out", "lo_hp", "lo_opt", "hp_opt", "lo_hp_opt", "opt", "dac", "v12", "peq"]);
 
 /**
  * Choices of the other settings by choice key (`Choice.key`), shared by the settings that offer the same
@@ -239,6 +263,42 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   previous_track: "이전 트랙",
   next_track: "다음 트랙",
   none: "기능 없음",
+  // DX9 Discrete (official app's Korean).
+  manual: "수동",
+  standard: "표준",
+  swap: "교환",
+  active_high: "High 레벨 활성",
+  active_low: "Low 레벨 활성",
+  all_outputs: "전체",
+  line_all: "모든 라인 출력",
+  pre_all: "모든 프리앰프 출력",
+  hp_all: "모든 헤드폰 출력",
+  line_rca: "라인 RCA",
+  line_xlr: "라인 XLR",
+  pre_rca: "프리앰프 RCA",
+  pre_xlr: "프리앰프 XLR",
+  hp_635: "헤드폰 6.35",
+  hp_44: "헤드폰 4.4",
+  hp_xlr4: "헤드폰 XLR-4",
+  preamp: "프리앰프",
+  classic: "클래식",
+  "vu_meter_style.blue": "파란색",
+  all_on: "모두 켬",
+  "level_meter.normal": "보통",
+  "screen_mode.normal": "보통",
+  signal: "신호",
+  follow_input: "입력 연동",
+  follow_output: "출력 연동",
+  input_select: "입력 선택",
+  output_select: "출력 선택",
+  gain_select: "게인",
+  home_select: "홈 선택",
+  brightness_select: "밝기",
+  dim_screen: "화면 어둡게",
+  trigger_toggle: "켜기/끄기 트리거",
+  peq_config: "PEQ 설정",
+  crossfeed_type: "크로스피드 유형",
+  crossfeed_config: "크로스피드 설정",
 };
 
 /** Actions by key (`ActionSpec.key`). */
@@ -300,6 +360,33 @@ const TEXTS_KO: Readonly<Record<string, string>> = {
   "this DX1 II firmware's microphone is set through the official helper app": "이 DX1 II 펌웨어의 마이크는 공식 도우미 앱으로 설정해요",
   "the microphone is off on the OPT input": "OPT 입력에서는 마이크를 쓸 수 없어요",
   "the microphone is not ready; wait for the DX1 II to report it again": "마이크가 준비되지 않았어요. DX1 II가 다시 알려 줄 때까지 기다려 주세요",
+  // DX9 Discrete (official app's Korean where it has the words).
+  "Reading the device communication capabilities. No control commands will be sent until this check finishes.":
+    "장치 통신 기능을 확인하고 있습니다. 확인이 끝날 때까지 제어 명령을 보내지 않습니다.",
+  "Wake the device before changing settings": "기기가 대기 모드 상태입니다. 먼저 기기를 켜고(전원을 켜고) 다시 시도해 주세요.",
+  "Loading...": "불러오는 중...",
+  "The volume is fixed: the conversion mode is DAC and a line output is selected": "변환 모드가 DAC이고 라인 출력을 골라서 볼륨이 고정되어 있어요",
+  "Turn Bluetooth mode on first": "먼저 블루투스 모드를 켜 주세요",
+  "Turn Remote on first": "먼저 원격을 켜 주세요",
+  "the DX9 Discrete's PEQ configs have not arrived yet": "DX9 Discrete의 PEQ 설정을 아직 받지 못했어요",
+  "the DX9 Discrete keeps up to 10 PEQ configs": "DX9 Discrete는 PEQ 설정을 10개까지 둬요",
+  "the DX9 Discrete is still sending its PEQ configs": "DX9 Discrete가 아직 PEQ 설정을 보내는 중이에요",
+  "Current device settings will be saved to the selected scene. Power and mute state are not saved.":
+    "현재 장치 설정이 선택한 장면에 저장됩니다. 전원 및 음소거 상태는 저장되지 않습니다.",
+  UAC: "UAC 모드",
+  "Switching to {choice} will re-enumerate USB and interrupt playback. You may need to select the computer's playback device again and resume playback afterward. Switch now?":
+    "{choice}(으)로 전환하면 USB가 다시 열거되고 재생이 중단됩니다. 완료 후 컴퓨터의 재생 장치를 다시 선택하고 재생을 재개해야 할 수 있습니다. 전환하시겠습니까?",
+  Switch: "전환",
+  "Conversion mode: DAC": "변환 모드: DAC",
+  "In DAC mode the line outputs play at full level and the volume no longer controls them. Lower the volume of the equipment after the DX9 Discrete before confirming.":
+    "DAC 모드에서는 라인 출력이 최대 레벨로 나오고 볼륨으로 조절할 수 없어요. 확인하기 전에 DX9 Discrete 뒤에 연결한 기기의 볼륨을 낮추세요.",
+  "{choice} at full level": "{choice}: 최대 레벨 출력",
+  "The conversion mode is DAC, so this output plays at full level and the volume does not control it. Lower the volume of the equipment after the DX9 Discrete before confirming.":
+    "변환 모드가 DAC라서 이 출력은 최대 레벨로 나오고 볼륨으로 조절할 수 없어요. 확인하기 전에 DX9 Discrete 뒤에 연결한 기기의 볼륨을 낮추세요.",
+  "Power Trigger: {choice}": "전원 트리거: {choice}",
+  "The 12 V trigger turns the equipment connected to it on and off. Check what is connected before changing it.":
+    "12V 트리거는 거기에 연결한 기기의 전원을 켜고 꺼요. 바꾸기 전에 무엇이 연결되어 있는지 확인하세요.",
+  Change: "변경",
 };
 
 /**
@@ -525,6 +612,19 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
   {
     pattern: /^The device does not report the EH50's digital filters \(minimum or linear phase, fast or slow\), so dacctl leaves the digital filter alone\. Please report this\.$/,
     ko: () => "장치가 EH50의 디지털 필터(최소 위상·선형 위상, 빠름·느림)를 알려 오지 않아서 dacctl은 디지털 필터를 건드리지 않아요. 이 내용을 보고해 주세요.",
+  },  // DX9 Discrete
+  {
+    pattern:
+      /^The DX9 Discrete's PEQ config EQ(\d+) has separate left and right channels or a band dacctl cannot show, so dacctl only shows its name\. Edit it in the official app\.$/,
+    ko: (n) => `DX9 Discrete의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로이거나 dacctl이 보여 줄 수 없는 밴드가 있어서 이름만 보여 줘요. 공식 앱에서 편집해 주세요.`,
+  },
+  {
+    pattern: /^The DX9 Discrete's PEQ config EQ(\d+) uses an 11th band\. dacctl, like the official editor, shows the first 10 and keeps the 11th as it is\.$/,
+    ko: (n) => `DX9 Discrete의 PEQ 설정 EQ${n}은 11번째 밴드를 써요. dacctl은 공식 편집기처럼 앞의 10개만 보여 주고 11번째는 그대로 둬요.`,
+  },
+  {
+    pattern: /^The DX9 Discrete did not report the new PEQ config (.+), so dacctl did not select it\. Re-read to check\.$/,
+    ko: (name) => `DX9 Discrete가 새 PEQ 설정 ${name}을(를) 알려 오지 않아서 dacctl은 그 설정을 고르지 않았어요. 다시 읽어 확인해 보세요.`,
   },
 ];
 

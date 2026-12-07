@@ -834,6 +834,13 @@ impl JsDriver {
     pub fn keepalive(&self) -> Option<Keepalive> {
         self.inner.keepalive().map(|k| Keepalive { interval_ms: k.interval_ms, requests: k.requests })
     }
+
+    /// Requests to send once when the device is closed, before closing it, without waiting for replies (for
+    /// example an "end session" command). Empty for most devices.
+    #[wasm_bindgen(js_name = closeRequests)]
+    pub fn close_requests(&self) -> Vec<DeviceRequest> {
+        self.inner.close_requests().into_iter().map(DeviceRequest::from).collect()
+    }
 }
 
 /// Requests to repeat while connected, and how often.

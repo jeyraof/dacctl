@@ -108,7 +108,7 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | DX5 II | USB HID | [topping/dx5-ii.md](topping/dx5-ii.md) | L2 구현 (공식 웹앱 기준: PCM 필터, 헤드폰 게인, 밸런스, 극성, 화면, 11밴드 PEQ 설정 고르기·저장 (피킹만 편집), 하트비트) | Unverified |
 | E50 II | USB HID | [topping/e50-ii.md](topping/e50-ii.md) | L2 구현 (공식 웹앱 기준: 음소거, 입력, 출력 레벨, 밸런스, 극성, PCM·DSD 필터, 화면, 자동 대기, 10밴드 PEQ 설정 3개 고르기·저장 (피킹만 편집), 하트비트) | Unverified |
 | D900 | USB HID | [topping/d900.md](topping/d900.md) | L2 구현 (공식 웹앱 기준: 음소거, 입력, 출력 레벨, 밸런스, 극성, 화면, 10밴드 PEQ 설정 고르기·저장 (피킹만 편집, 프리앰프 ±12 dB), 쓰기 결과 확인, 하트비트) | Unverified |
-| DX9 Discrete | USB HID | [topping/dx9-discrete.md](topping/dx9-discrete.md) | L2 구현 (공식 웹앱 기준: 헤드폰 게인, 밸런스, 극성, 입력, 크로스피드, 화면·조명, 11밴드 PEQ 켬/끔·설정 고르기·저장 (피킹만 편집), 하트비트) | Unverified |
+| DX9 Discrete | USB HID | [topping/dx9-discrete.md](topping/dx9-discrete.md) | L2 구현 (공식 웹앱 코드 기준, 공식 홈 화면만큼: 전원(대기·깨운 뒤 다시 읽기), 볼륨(0.5/1 dB 단계·잠금)·음소거, 샘플레이트 표시, 크로스피드, 게인, 입력·출력과 그 옵션, 입력 전환 방식, UAC(확인·재연결), 블루투스·aptX, IIS 위상·DSD 채널·DSD MUTE, 극성, 밸런스, 볼륨 단계, 변환 모드, 화면·VU·조명, 전원 트리거, DSD 바이패스, 볼륨·PEQ 메모리, 원격·노브·버튼 A/B, 장면 불러오기·저장, PEQ 켬/끔·설정 고르기·10밴드 저장(필터 종류 5가지, 밴드 수 1–11)·이름 바꾸기·만들기, 보내기만 하는 연결, 하트비트, 연결 끊기 `0x1111`. 공장 초기화·펌웨어는 빼고) | Unverified |
 | DX1 II | USB HID | [topping/dx1-ii.md](topping/dx1-ii.md) | L3 실기기 검증 (2026-12-08, 펌웨어 16.19.23.19, 현재 펌웨어의 "Next" 체계. 실기기 확인: 연결과 읽기, Next 설정 쓰기(전원·볼륨·음소거·출력 선택·조절 대상·연동·PEQ 출력 경로·입력·게인·필터·두 밸런스·OPT 입력 모드·화면·자동 대기·리모컨·노브·전환 항목), 씬(C3 저장·불러오기), LO / OPT 고정 0 dB, 대기, 깨우면 USB에서 빠졌다가 돌아옴, 마이크, PEQ 이름 바꾸기, 사용자의 Chrome에서 연결과 연결 직후 잠금 이유 표시. 웹앱의 자동 다시 연결은 시뮬레이터로 확인, 사용자 Chrome에서 '잘 된다'는 보고가 있으나 재연결을 따로 명시하지는 않음. 실기기 미확인: PEQ 켬/끔과 슬롯 선택, PEQ Apply(밴드·프리앰프 쓰기)와 새 설정 만들기, 이전 펌웨어의 명령 체계(입력·필터·게인·PEQ만), 병렬로 만드는 PEQ 기능) | Verified |
 
 ### JCally

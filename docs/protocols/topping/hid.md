@@ -99,7 +99,8 @@ PID가 같으므로 공식 앱은 `HIDDevice.productName`으로 모델 **프로�
 - **dacctl:** 응답을 기다려야 하는 요청(버전, 설정 블록, PEQ 업로드)만 밀린 배치의 명령 바이트(5–6)로 짝짓습니다 (`reply_to`). 응답이 밀린 배치로 오는 것은 DX1 II에서 확인했습니다. 다른 모델의 쓰기는 응답을 기다리지 않습니다.
   **DX1 II의 Next 쓰기는 공식 Next 컨트롤러처럼 장치의 되풀이를 기다립니다** (한 값은 같은 명령·값의 되풀이 `echo_of`, 묶음은 마지막 프레임 `frame_of`, 1.8초, 다시 보내지 않음. [DX1 II](dx1-ii.md#next-컨트롤러의-쓰기)).
   **DX1 II는 공식 앱처럼 모든 읽기를 보내기만 합니다** (`Sequence`): 응답을 1초씩 기다리면 덤프 동안 모두 시간 초과가 되고, 장치가 먼저 보낸 버전 프레임이 다음 읽기를 미리 꺼내 순서가 바뀌었습니다.
-  다른 모델의 드라이버(DX5 II, E50 II, D900, DX9 Discrete)는 아직 연결 때 응답을 기다리는 요청(`query`)을 씁니다. 그 장비도 연결 덤프를 보낸다면 같은 문제가 생길 수 있습니다.
+  **DX9 Discrete도 공식 앱처럼 연결 요청을 모두 보내기만 하고**, 설정 블록이 오지 않으면 두 번째 하트비트마다 다시 읽습니다 (공식 앱은 8초마다, [DX9 Discrete](dx9-discrete.md#연결-dacctl)).
+  다른 모델의 드라이버(DX5 II, E50 II, D900)는 아직 연결 때 응답을 기다리는 요청(`query`)을 씁니다. 그 장비도 연결 덤프를 보낸다면 같은 문제가 생길 수 있습니다.
 
 ### 여러 프레임 값
 
@@ -123,7 +124,7 @@ PID가 같으므로 공식 앱은 `HIDDevice.productName`으로 모델 **프로�
 | `110C`, `110D` | renameConfigIndex, renameConfigName | 쓰기 | PEQ 설정 이름 바꾸기 (dacctl은 보내지 않음) |
 | `110E` | switchMcuConfig | 쓰기 | 쓸 PEQ 설정을 번호로 고름 |
 | `110F`, `1110` | deviceSaveIndex, deviceSaveConfig | 쓰기 | legacy·E50 계열의 설정 저장 경로 (DX5 II는 쓰지 않음) |
-| `1111` | shutdownState | 쓰기 | 일부 프로필의 연결 끊기 명령 (아래 "세션"). dacctl은 보내지 않음 |
+| `1111` | shutdownState | 쓰기 | 일부 프로필의 연결 끊기 명령 (아래 "세션"). dacctl은 보내지 않음 (DX9 Discrete는 공식 앱처럼 연결 끊기 때 보냄, `Driver::close_requests`) |
 | `1112` | eqUi | 양방향 | PEQ 설정별 좌우 따로 편집 여부 비트 마스크 (비트 n이 1이면 설정 n은 좌우 따로) |
 | `111A` | heartbeat | 쓰기 | legacy 프로필의 하트비트 |
 | `111C` | eqPreviewState | 양방향 | legacy의 PEQ 미리 듣기 상태 |
@@ -207,7 +208,8 @@ dacctl은 음수 쪽 표를 그대로 갖고(`peq::PREAMP_TABLE`) −12 ~ 0 dB�
 오른쪽 해석(모듈 `85759`, 이 문서의 예전 판은 `48978`로 잘못 적음)은 AutoEQ 헤드룸 추정에만 쓰이고 장치에 쓰는 값을 만들지 않습니다.
 **실기기 근거 (DX1 II, 2026-12-07):** 장치에 저장된 "Bass 1"(종류 4, 150 Hz, +3 dB), "Airy"(종류 5, 4 kHz, +2 dB), "Dynamic"(둘 다)이 편집기의 번호와 맞습니다 ([DX1 II](dx1-ii.md#개요)).
 **dacctl:** 공통 표 `FILTER_CODES`가 편집기와 같습니다. DX1 II는 다섯 종류를 모두 고를 수 있습니다 (`FILTER_TYPES`, `PeqConfig::with_eq_filters`).
-다른 모델(DX5 II, E50 II, D900, DX9 Discrete)은 아직 피킹만 고르게 두었습니다 (`EDITABLE_FILTER_TYPES`, 장치에서 읽은 2–5번은 그대로 되씀). 같은 코덱을 쓰므로 그 모델의 작업에서 엽니다.
+DX9 Discrete도 다섯 종류를 모두 고를 수 있습니다 (`peq::FILTER_TYPES`, [DX9 Discrete](dx9-discrete.md#dacctl의-eq)).
+다른 모델(DX5 II, E50 II, D900)은 아직 피킹만 고르게 두었습니다 (`EDITABLE_FILTER_TYPES`, 장치에서 읽은 2–5번은 그대로 되씀). 같은 코덱을 쓰므로 그 모델의 작업에서 엽니다.
 
 ### 설정 고르기와 쓰기 (DX5 II, `27215`)
 
@@ -241,7 +243,7 @@ dacctl은 음수 쪽 표를 그대로 갖고(`peq::PREAMP_TABLE`) −12 ~ 0 dB�
 
 모델과 상관없이:
 
-- `1111` shutdownState (위 이유).
+- `1111` shutdownState (위 이유). DX9 Discrete만 예외: 사용자 결정으로 공식 앱처럼 연결 끊기 때 보냅니다 ([DX9 Discrete](dx9-discrete.md#연결-끊기)).
 - `110A` deleteConfig, `110B` downloadSingleConfig, `110C`/`110D` 이름 바꾸기, `110F`/`1110` legacy 저장: dacctl이 지원하지 않는 설정 관리.
 - 모델이 정해지기 전의 모든 `0x71xx` 이상 명령 (모델마다 뜻이 다름).
 - 공식 앱에서 찾지 못한 명령, 용도를 모르는 명령.
