@@ -44,6 +44,9 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   eq_preset: "EQ 프리셋",
   upsampling: "업샘플링",
   led: "LED 표시등",
+  mic_volume: "마이크 볼륨",
+  mic_monitor: "마이크 모니터링",
+  mic_noise_reduction: "마이크 노이즈 감소",
 };
 
 /** Settings whose choices are names, shown as the core labels them in every language. */
@@ -118,6 +121,11 @@ const UNSUPPORTED_KO: Readonly<Record<string, { summary: string; reason: string;
     summary: "사진 변환 도구 전용",
     reason: "공식 웹앱은 장치 화면에 넣을 사진을 파일로 바꿔 줄 뿐이에요. 장치에는 아무것도 보내지 않아요.",
     from: "Its official web app only converts pictures for its screen into files. It sends nothing to the device.",
+  },
+  "Controls vary by mode": {
+    summary: "모드마다 기능이 달라짐",
+    reason: "공식 앱이 볼륨과 게인을 바꾸지 않아요. EQ와 마이크 스위치는 장치를 다시 연결하게 하는 모드에 따라 달라져요.",
+    from: "Its official app sets no volume or gain. Its EQ and mic switches depend on modes that reconnect it.",
   },
 };
 

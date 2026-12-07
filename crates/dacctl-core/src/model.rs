@@ -55,10 +55,17 @@ pub enum SettingId {
     Upsampling,
     /// `1` turns the device's indicator light (LED) on.
     Led,
+    /// Microphone input level in the device's own steps, for devices that do not give it in dB (for that,
+    /// [`SettingId::MicGain`]). Fosi Audio C1: 0 to 25.
+    MicVolume,
+    /// `1` plays the microphone back in the headphones (sidetone, "monitor").
+    MicMonitor,
+    /// `1` turns on the device's noise reduction for the microphone.
+    MicNoiseReduction,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 26] = [
+    pub const ALL: [SettingId; 29] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -85,6 +92,9 @@ impl SettingId {
         SettingId::EqPreset,
         SettingId::Upsampling,
         SettingId::Led,
+        SettingId::MicVolume,
+        SettingId::MicMonitor,
+        SettingId::MicNoiseReduction,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -116,6 +126,9 @@ impl SettingId {
             SettingId::EqPreset => "eq_preset",
             SettingId::Upsampling => "upsampling",
             SettingId::Led => "led",
+            SettingId::MicVolume => "mic_volume",
+            SettingId::MicMonitor => "mic_monitor",
+            SettingId::MicNoiseReduction => "mic_noise_reduction",
         }
     }
 

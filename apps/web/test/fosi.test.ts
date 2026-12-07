@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { Driver, type Update } from "../wasm/dacctl_wasm.js";
 import { warningText } from "../src/core-text.ts";
-import { type FosiSimOptions, MockFosiLink } from "../src/mocks/fosi.ts";
+import { type FosiC1SimOptions, type FosiSimOptions, MockFosiC1Link, MockFosiLink } from "../src/mocks/fosi.ts";
 import { hex, type LogEntry, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
 
@@ -182,5 +182,73 @@ describe("Session with a Fosi Audio DS3", () => {
     eq.bands[0].gainDb = 31;
     await expect(session.setEq(eq)).rejects.toThrow(/gain/);
     expect(link.sent.length).toBe(before);
+  });
+});
+
+// The C1's frames are those the official app's C1 page sends (docs/protocols/fosi/c1.md).
+function connectC1(options: FosiC1SimOptions = {}) {
+  const link = new MockFosiC1Link(options);
+  const updates: Update[] = [];
+  const session = new Session(link, new Driver("fosi.c1"), { onUpdates: (u) => updates.push(...u) });
+  return { link, session, updates };
+}
+
+describe("Session with a Fosi Audio C1", () => {
+  it("reads the official page's settings, with every reply from the feature report", async () => {
+    const { link, session } = connectC1();
+    expect(await session.init()).toBe(0);
+    expect(link.sent.map((f) => head(f, 3))).toEqual(["A6", "94", "A1", "9B", "C2", "B2", "B4"].map((c) => `77 ${c} 00`));
+    const d = session.driver;
+    expect(d.firmware).toBe("1.3.2");
+    expect(d.model.settings.map((s) => s.key)).toEqual(["volume", "gain", "mic_input", "mic_volume", "mic_monitor", "mic_noise_reduction"]);
+    expect(d.model.settings.map((s) => d.value(s.key))).toEqual([40, 1, 1, 20, 0, 1]);
+    expect(d.eq()).toBeUndefined();
+  });
+
+  it("sends each write without waiting for its reply and reads the setting back, as the official page does", async () => {
+    const { link, session } = connectC1({ answersWrites: false });
+    await session.init();
+    const before = link.sent.length;
+    await session.set("volume", 67);
+    await session.set("gain", 0);
+    await session.set("mic_input", 0);
+    await session.set("mic_volume", 12);
+    await session.set("mic_monitor", 1);
+    await session.set("mic_noise_reduction", 0);
+    expect(link.sent.slice(before).map((f) => head(f, 3))).toEqual([
+      "77 93 43",
+      "77 94 00",
+      "77 A0 00",
+      "77 A1 00",
+      "77 B1 00",
+      "77 B2 00",
+      "77 9A 0C",
+      "77 9B 00",
+      "77 B3 01",
+      "77 B4 00",
+      "77 B2 00",
+      "77 C1 00",
+      "77 C2 00",
+    ]);
+    expect([link.volume, link.gain, link.muteSwitch, link.micVolume, link.listen, link.noiseReduction]).toEqual([67, 0, 0, 12, 1, 0]);
+    expect(session.driver.model.settings.map((s) => session.driver.value(s.key))).toEqual([67, 0, 0, 12, 1, 0]);
+    await expect(session.set("volume", 68)).rejects.toThrow(/not a valid value/);
+  });
+
+  it("reads the microphone volume again until the device reports the new one", async () => {
+    const { link, session } = connectC1({ staleMicReads: 2 });
+    await session.init();
+    const before = link.sent.length;
+    await session.set("mic_volume", 5);
+    expect(link.sent.slice(before).map((f) => head(f, 3))).toEqual(["77 9A 05", "77 9B 00", "77 9B 00", "77 9B 00"]);
+    expect(session.driver.value("mic_volume")).toBe(5);
+  });
+
+  it("follows the microphone button on the device", async () => {
+    const { link, session, updates } = connectC1();
+    await session.init();
+    updates.length = 0;
+    link.pressMute();
+    expect(updates).toEqual([{ type: "setting", key: "mic_input", value: 0 }]);
   });
 });
