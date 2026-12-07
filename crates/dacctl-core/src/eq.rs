@@ -307,6 +307,214 @@ pub fn response_db(eq: &Eq, sample_rate_hz: f64, freqs_hz: &[f64]) -> Vec<f64> {
         .collect()
 }
 
+// TOPPING PEQ: what an EQ editor needs beyond one channel of bands, for devices whose official editor keeps the left
+// and right channels apart, switches each band on and off and writes as the user edits (TOPPING,
+// docs/protocols/topping/hid.md "PEQ 편집기"). [`Eq`] and [`EqBand`] stay as they are: every other device is one
+// channel with every band on, and [`StereoEq::linked`] makes one of those into this shape.
+
+/// Which channels an edit covers on a device that keeps its left and right channels apart ([`StereoEq`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum EqChannel {
+    /// Both channels alike: the official editor's L+R.
+    #[default]
+    Both,
+    Left,
+    Right,
+}
+
+impl EqChannel {
+    pub const ALL: [EqChannel; 3] = [EqChannel::Both, EqChannel::Left, EqChannel::Right];
+
+    /// Stable string key for serialization.
+    pub const fn key(self) -> &'static str {
+        match self {
+            EqChannel::Both => "both",
+            EqChannel::Left => "left",
+            EqChannel::Right => "right",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<EqChannel> {
+        EqChannel::ALL.into_iter().find(|c| c.key() == key)
+    }
+
+    pub const fn covers_left(self) -> bool {
+        !matches!(self, EqChannel::Right)
+    }
+
+    pub const fn covers_right(self) -> bool {
+        !matches!(self, EqChannel::Left)
+    }
+}
+
+/// What an edit changes in one band. `None` leaves a value as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BandChange {
+    pub filter: Option<FilterType>,
+    pub freq_hz: Option<f64>,
+    pub gain_db: Option<f64>,
+    pub q: Option<f64>,
+    /// The band's on/off switch ([`EqEditing::band_switches`]).
+    pub on: Option<bool>,
+}
+
+impl BandChange {
+    /// Whether it changes a value of the band, not only its switch.
+    pub fn changes_values(&self) -> bool {
+        self.filter.is_some() || self.freq_hz.is_some() || self.gain_db.is_some() || self.q.is_some()
+    }
+}
+
+/// One change made in an EQ editor that writes as the user edits ([`crate::Driver::live_eq`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EqEdit {
+    /// Band `band` (from 0) of the channels `channel` covers.
+    Band { channel: EqChannel, band: usize, change: BandChange },
+    /// The preamp (global gain) of the channels `channel` covers.
+    Preamp { channel: EqChannel, db: f64 },
+}
+
+/// An EQ whose left and right channels a device keeps apart, with an on/off switch for each band (TOPPING PEQ). A band
+/// that is off leaves the sound alone whatever its values. `left.preset` is the preset's number.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StereoEq {
+    pub left: Eq,
+    pub right: Eq,
+    /// Which bands of each channel are on, one per band.
+    pub left_on: Vec<bool>,
+    pub right_on: Vec<bool>,
+    /// The device's channel mode for this preset: the channels are edited apart (the official editor's L/R) rather
+    /// than as one (L+R).
+    pub separate: bool,
+}
+
+impl StereoEq {
+    /// Both channels `eq`, every band on, edited as one.
+    pub fn linked(eq: &Eq) -> StereoEq {
+        StereoEq {
+            left: eq.clone(),
+            right: eq.clone(),
+            left_on: vec![true; eq.bands.len()],
+            right_on: vec![true; eq.bands.len()],
+            separate: false,
+        }
+    }
+
+    /// The channel an editor shows for `channel`: the left one for both.
+    pub fn channel(&self, channel: EqChannel) -> (&Eq, &[bool]) {
+        match channel {
+            EqChannel::Right => (&self.right, &self.right_on),
+            _ => (&self.left, &self.left_on),
+        }
+    }
+
+    /// The channel as it sounds, for drawing: bands that are off are flat (peaking, 0 dB).
+    pub fn audible(&self, channel: EqChannel) -> Eq {
+        let (eq, on) = self.channel(channel);
+        let bands = eq
+            .bands
+            .iter()
+            .zip(on.iter().chain(std::iter::repeat(&true)))
+            .map(|(b, &on)| if on { *b } else { EqBand { gain_db: 0.0, filter: FilterType::Peaking, ..*b } })
+            .collect();
+        Eq { bands, ..eq.clone() }
+    }
+
+    /// Whether the channels differ in their preamp or in any band (its switch, shape, frequency, gain or Q): what the
+    /// official editor checks before it goes back to L+R (`tQ`, which then asks before copying the left channel over the
+    /// right).
+    pub fn channels_differ(&self) -> bool {
+        self.left.preamp_db != self.right.preamp_db
+            || self.left.bands != self.right.bands
+            || self.left_on != self.right_on
+    }
+
+    /// Makes the right channel a copy of the left (the official editor going back to L+R after asking).
+    pub fn link(&mut self) {
+        self.right = Eq { preset: self.right.preset, ..self.left.clone() };
+        self.right_on = self.left_on.clone();
+        self.separate = false;
+    }
+
+    /// Applies an edit as the official editor does (`o1`, `cw`): a change of a band's values switches the band on unless
+    /// the edit says otherwise, and an edit of both channels leaves the right channel a copy of the left (its bands and
+    /// its preamp). Errors are messages for the user.
+    pub fn apply(&mut self, edit: &EqEdit) -> Result<(), String> {
+        match *edit {
+            EqEdit::Preamp { channel, db } => {
+                if channel.covers_left() {
+                    self.left.preamp_db = db;
+                }
+                if channel.covers_right() {
+                    self.right.preamp_db = db;
+                }
+            }
+            EqEdit::Band { channel, band, change } => {
+                let (eq, on) = match channel {
+                    EqChannel::Right => (&mut self.right, &mut self.right_on),
+                    _ => (&mut self.left, &mut self.left_on),
+                };
+                let (Some(b), Some(on)) = (eq.bands.get_mut(band), on.get_mut(band)) else {
+                    return Err(format!("band {}: this EQ has {} bands", band + 1, eq.bands.len()));
+                };
+                if let Some(filter) = change.filter {
+                    b.filter = filter;
+                }
+                if let Some(freq_hz) = change.freq_hz {
+                    b.freq_hz = freq_hz;
+                }
+                if let Some(gain_db) = change.gain_db {
+                    b.gain_db = gain_db;
+                }
+                if let Some(q) = change.q {
+                    b.q = q;
+                }
+                *on = change.on.unwrap_or(*on || change.changes_values());
+                if channel == EqChannel::Both {
+                    let preset = self.right.preset;
+                    self.right = Eq { preset, ..self.left.clone() };
+                    self.right_on = self.left_on.clone();
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How a device writes as the user edits its EQ (TOPPING's official PEQ editor). The core owns no timers: the platform
+/// keeps these, and asks the driver for each write ([`crate::Driver::live_eq`], [`crate::Driver::live_eq_refresh`],
+/// [`crate::Driver::save_eq`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveEq {
+    /// While a value is being dragged: one write at a time with the latest value, the next one no sooner than this
+    /// after the last one started.
+    pub drag_ms: u32,
+    /// After a change: how long before the changes made go out together (once no drag or write is going on).
+    pub settle_ms: u32,
+    /// After the last change: when to store the whole preset ([`crate::Driver::save_eq`] without selecting it).
+    pub save_ms: u32,
+    /// After the last write of a value: when to send [`crate::Driver::live_eq_refresh`].
+    pub refresh_ms: u32,
+}
+
+/// How a device's EQ editor works beyond [`EqSpec`] ([`crate::Driver::eq_editing`]). The default is the plain editor:
+/// one channel, every band on, changes written with "Apply".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EqEditing {
+    /// The preset's left and right channels can be edited apart (L+R / L / R): [`crate::Driver::stereo_eq`],
+    /// [`crate::Driver::set_eq_separate`].
+    pub channels: bool,
+    /// Each band has an on/off switch ([`BandChange::on`]).
+    pub band_switches: bool,
+    /// Changes are written as the user makes them, with these timings, instead of with "Apply".
+    pub live: Option<LiveEq>,
+    /// Warn when the response (preamp and bands that are on) goes above 0 dB, as the official editor does.
+    pub clipping_warning: bool,
+    /// Choosing a preset (`eq_preset`) while the EQ is off turns it on, as the official selector does (TOPPING: "OFF,
+    /// EQ1 …"), so an editor lets the user choose one then. Otherwise presets are chosen only with the EQ on.
+    pub preset_turns_on: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,5 +608,63 @@ mod tests {
         assert_eq!(q.preset, Some(3));
         assert_eq!(q.preamp_db, -2.0);
         assert_eq!(q.bands[0], band(100.0, 192.0 / 256.0, 1.0));
+    }
+
+    // TOPPING PEQ
+
+    fn stereo() -> StereoEq {
+        let eq = Eq { preamp_db: -3.0, bands: vec![band(100.0, 1.0, 2.0), band(1000.0, 0.7, 0.0)], preset: Some(1) };
+        StereoEq::linked(&eq)
+    }
+
+    fn gain(channel: EqChannel, band: usize, gain_db: f64) -> EqEdit {
+        EqEdit::Band { channel, band, change: BandChange { gain_db: Some(gain_db), ..BandChange::default() } }
+    }
+
+    #[test]
+    fn channel_keys_round_trip() {
+        for c in EqChannel::ALL {
+            assert_eq!(EqChannel::from_key(c.key()), Some(c));
+        }
+        assert_eq!(EqChannel::from_key("mid"), None);
+        assert!(EqChannel::Both.covers_left() && EqChannel::Both.covers_right());
+        assert!(!EqChannel::Left.covers_right() && !EqChannel::Right.covers_left());
+    }
+
+    #[test]
+    fn edits_of_one_channel_leave_the_other_alone() {
+        let mut s = stereo();
+        s.left_on[1] = false;
+        s.right_on[1] = false;
+        s.apply(&gain(EqChannel::Right, 1, -4.0)).unwrap();
+        // A value change switches its band on, as the official editor's does.
+        assert_eq!((s.right.bands[1].gain_db, s.right_on[1]), (-4.0, true));
+        assert_eq!((s.left.bands[1].gain_db, s.left_on[1]), (0.0, false));
+        assert!(s.channels_differ());
+        s.apply(&EqEdit::Preamp { channel: EqChannel::Left, db: 2.0 }).unwrap();
+        assert_eq!((s.left.preamp_db, s.right.preamp_db), (2.0, -3.0));
+        // An edit of both channels leaves the right one a copy of the left, preamp included.
+        s.apply(&gain(EqChannel::Both, 0, 5.0)).unwrap();
+        assert_eq!(s.right.bands, s.left.bands);
+        assert_eq!((s.right.preamp_db, s.right.preset, s.right_on.clone()), (2.0, Some(1), s.left_on.clone()));
+        assert!(!s.channels_differ());
+        // A switch alone.
+        let off = BandChange { on: Some(false), ..BandChange::default() };
+        s.apply(&EqEdit::Band { channel: EqChannel::Left, band: 0, change: off }).unwrap();
+        assert!(!s.left_on[0] && s.right_on[0]);
+        assert!(s.apply(&gain(EqChannel::Left, 2, 1.0)).unwrap_err().contains("band 3"));
+    }
+
+    #[test]
+    fn bands_that_are_off_draw_flat() {
+        let mut s = stereo();
+        s.left.bands[0].filter = FilterType::LowShelf;
+        s.left_on[0] = false;
+        let audible = s.audible(EqChannel::Left);
+        assert_eq!(audible.bands[0], band(100.0, 1.0, 0.0));
+        assert!(response_db(&audible, FS, &[50.0, 5000.0]).iter().all(|db| (db + 3.0).abs() < 1e-9));
+        assert_eq!(s.audible(EqChannel::Right).bands[0], band(100.0, 1.0, 2.0));
+        s.link();
+        assert_eq!(s.audible(EqChannel::Right).bands[0], band(100.0, 1.0, 0.0));
     }
 }

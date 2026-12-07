@@ -52,6 +52,11 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | `Driver::reconnect_after(id, value)`, `AfterAction::Reconnect` | 이 변경(동작) 뒤 장치가 USB에서 빠졌다가 다시 나타남(`Reconnect`: 끊김을 기다릴 시간 `watch_ms`, 돌아오기를 기다릴 시간 `timeout_ms`). 예: TOPPING DX1 II를 대기에서 깨우면 다시 열거됨. 그 요청은 응답을 기다리지 않음. `set` 전에 물음 |
 | `Driver::step(id, value, up)` | 장치의 −/+ 단계가 고르지 않은 설정(DX1 II 볼륨: −10 dB까지 1 dB, 그 위 0.5 dB)의 다음 값. 있으면 웹앱이 −/+ 버튼을 그림 |
 | `Driver::eq_preset_name`, `rename_eq_preset`, `create_eq_preset` (+ `eq_preset_name_max`, `creates_eq_presets`, `create_eq_preset_unavailable`) | 장치가 저장하는 EQ 프리셋의 이름(EQ 패널 선택지에 "EQ1: 이름"), 이름 바꾸기, 새 프리셋 만들기 |
+| `Driver::eq_editing()` (`EqEditing`) | EQ 편집기가 `EqSpec` 밖에서 하는 일: 좌우 채널 따로(`channels`), 밴드마다 켬/끔(`band_switches`), 편집하는 대로 쓰기와 그 시간(`live`: `LiveEq`), 0 dB를 넘으면 경고(`clipping_warning`), EQ가 꺼져 있을 때 프리셋을 고르면 켜짐(`preset_turns_on`: 패널이 꺼져 있어도 프리셋 선택을 막지 않음). 기본은 모두 없음(한 채널, "Apply") |
+| `Driver::stereo_eq()` (`StereoEq`), `set_eq_separate(separate)`, `set_stereo_eq(eq)` | 좌우 채널과 밴드 스위치가 있는 EQ(`left`, `right`, `left_on`, `right_on`, `separate`). 기본 구현은 `eq()`를 양쪽에 둔 것. L+R ↔ L/R 전환(다른 채널을 하나로 합치면 왼쪽을 오른쪽에 복사해 저장), 두 채널 EQ 전체 저장(초기화) |
+| `Driver::live_eq(edits)` (`EqEdit`), `live_eq_refresh()`, `save_eq(select)` | 편집하는 대로 쓰는 EQ: 편집 하나하나의 프레임(밴드 값·스위치·프리앰프, 채널 `EqChannel`), 쓴 뒤 잠시 뒤의 읽기, 프리셋 전체 저장(선택 먼저 또는 아님, 바뀐 것이 없으면 빈 목록). 타이머는 웹앱이 둠 (`apps/web/src/eq.ts`의 `LiveEqWriter`) |
+| `Driver::eq_unavailable()` | 지금 EQ를 쓸 수 없는 이유 (공식 잠금, PEQ 꺼짐, 공식 편집기가 쓰지 않는 샘플레이트 등) |
+| `Driver::deletes_eq_presets()`, `delete_eq_preset_unavailable(preset)`, `delete_eq_preset(preset)` | 장치 프리셋 지우기. 웹앱은 지울 수 있는 장비에만 버튼을 두고 먼저 묻습니다 |
 
 설정은 제조사와 상관없이 같은 `SettingId`(예: `volume`, `digital_filter`, `balance`)로 표현합니다.
 그래서 UI 컴포넌트와 프리셋을 장비 사이에서 공유할 수 있습니다.
@@ -135,7 +140,7 @@ devices/
            testing.rs  모델 테스트용 도우미 (테스트 빌드에만)
   topping/ mod.rs      MODELS, UNSUPPORTED, VENDOR_ID, PRODUCT_ID, APP_FILTER, identify_by_name (product string 규칙)
            hid.rs      TOPPING 16바이트 프레임, CRC-16, 여러 프레임 값, 공통 명령 (모델별 명령 표는 모델 파일에)
-           peq.rs      PEQ 설정 형식, 프리앰프 값 표, 업로드 수집, DX5 II 저장 순서
+           peq.rs      PEQ 설정 형식, 프리앰프 값 표(음수·양수), 업로드 수집, DX5 II 저장 순서, 공식 편집기의 프레임(한 값, 설정 전체, L/R 마스크)
            dx5_ii.rs   모델 정의와 드라이버
            testing.rs  모델 테스트용 도우미 (테스트 빌드에만)
   jcally/  mod.rs      MODELS (비어 있음), UNSUPPORTED (지원하는 모델 없이 지원하지 않는 모델만)
@@ -314,7 +319,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성, 페이지 미리 그리
   여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`. TANCHJIM TTGK 장비는 `tanchjim-ttgk.ts`). `index.ts`는 모으기만 합니다. 시작 화면은 모든 모델에 시뮬레이터 링크를 둡니다.
   시뮬레이터는 프로토콜 문서에 적힌 응답(실기기에서 잡은 응답 바이트 포함)대로만 답하므로, 실기기 동작의 근거가 되지 않습니다.
 - **EQ 편집기:** 응답 곡선, 세로 슬라이더(게인과 Q, Q는 로그 눈금) 또는 표 보기, 전체 게인(Global Gain).
-  밴드와 전체 게인의 편집은 "Apply to device"를 누를 때만 장치에 씁니다 (EQ 적용은 장치 플래시에 저장되기 때문). EQ 밖의 설정은 바꾸는 즉시 씁니다.
+  밴드와 전체 게인의 편집은 "Apply to device"를 누를 때만 장치에 씁니다 (EQ 적용은 장치 플래시에 저장되기 때문). 공식 편집기가 편집하는 대로 쓰는 장비(TOPPING)는 아래와 같이 다릅니다. EQ 밖의 설정은 바꾸는 즉시 씁니다.
   공식 프리셋은 코어(`EqSpec.presets`)에서 오고, 사용자 프리셋은 브라우저 localStorage(`dacctl.eqPresets.<model id>`)에 저장하며 JSON 파일로 내보내고 가져올 수 있습니다.
   장치에 저장된 프리셋 번호(`Eq.preset`)로 지금 어떤 프리셋인지 판단합니다. 사용자 프리셋은 공식 도구처럼 32부터 번호를 받습니다.
 - **장치가 프리셋을 갖는 EQ (FiiO, iBasso HID64, MOONDROP FREEDSP):** `EqSpec.devicePresets`가 있으면 EQ 패널 머리에 EQ 스위치(`eq_enabled`, 그 설정이 있는 모델만)와 장치 프리셋 선택(`eq_preset`)이 오고,
@@ -326,6 +331,14 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성, 페이지 미리 그리
   내장 프리셋의 값을 읽을 수 없는 장비(iBasso HID64)는 그 프리셋이 선택됐거나 EQ가 꺼져 있으면 드라이버의 `eq()`가 비어 있고, 바뀔 때마다 `Update::Eq`로 알립니다.
   그때 패널은 "Reading…" 대신 "On the device: <프리셋>"(꺼져 있으면 "EQ off")과 읽기 전용 안내를 보여 줍니다.
   안내에 나오는 편집할 수 있는 프리셋 이름("USER1–USER10")은 `editable` 선택지의 라벨에서 만듭니다.
+- **편집하는 대로 쓰는 EQ (TOPPING 공식 PEQ 편집기, `Driver::eq_editing().live`):** "Apply"와 "Revert"가 없고, 밴드와 전체 게인을 바꾸는 대로 장치에 씁니다.
+  패널은 드라이버의 두 채널 EQ(`stereo_eq`)를 사본으로 들고 편집을 바로 반영하고, 쓰기는 `LiveEqWriter`가 공식 편집기의 시간으로 냅니다:
+  슬라이더를 끄는 동안은 최신 값 하나를 앞 흐름이 시작하고 `drag_ms` 뒤에, 바꾼 값은 채널·밴드별로 모아(값을 바꾸면 그 밴드를 켬) 마지막 변경 `settle_ms` 뒤에 한꺼번에,
+  마지막으로 쓴 값 `refresh_ms` 뒤에 드라이버의 읽기, 마지막 변경 `save_ms` 뒤에 프리셋 전체 저장(`save_eq(false)`, 플래시)을 보냅니다. 프리셋을 바꾸거나 장치를 닫을 때는 남은 것을 보내고 선택을 앞에 둔 저장(`save_eq(true)`)을 합니다(`EqPanel.flush()`).
+  전체 게인은 바꾸는 즉시 보내되, 앞 쓰기가 끝나지 않았으면 마지막 값 하나만 남깁니다. 모든 쓰기는 세션의 큐로 나갑니다(`Session.perform`).
+  `channels`이면 "L+R / L / R" 전환이 나오고(서로 다른 채널을 하나로 합칠 때는 공식 문구로 묻고 왼쪽을 오른쪽에 복사), `band_switches`면 밴드마다 켬/끔 상자가 나오며(꺼진 밴드는 곡선에서 평평),
+  `clipping_warning`이면 보이는 채널의 곡선이 0 dB를 넘을 때 공식 경고를 띄웁니다. "Flat"은 공식 초기화("Reset", 묻고 저장)가 됩니다. `eq_unavailable()`의 이유가 있으면 편집을 막고 안내에 보입니다.
+  지울 수 있는 장비(`deletes_eq_presets`)는 툴바에 "Delete config"가 나오고 먼저 묻습니다. 프로토콜은 [TOPPING HID](protocols/topping/hid.md#peq-편집기).
 - **프로토콜 로그:** 본문 왼쪽 아래 "Protocol log (줄 수)"를 누르면 보내고 받은 모든 프레임이 위로 펼쳐집니다. Copy·Clear는 펼쳤을 때만 보입니다.
   실기기 검증(L3) 기록에 씁니다. 연결 과정의 단계와 첫 시도 앞의 환경 줄(브라우저와 플랫폼, 버전)도 적습니다(위 "연결 시도가 말없이 끝나지 않게").
   로그는 탭의 `sessionStorage`에 저장되므로 새로고침하거나 다시 연결해도 남습니다 (최근 1000줄).

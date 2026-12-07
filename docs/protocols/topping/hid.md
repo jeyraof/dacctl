@@ -11,6 +11,7 @@ TOPPING의 USB 장비 중 공식 **TOPPING Home WEB** 웹앱(https://home.toppin
 | 출처 | 내용 | 신뢰도 |
 | --- | --- | --- |
 | TOPPING Home WEB 공식 웹앱 번들 (https://home.toppingaudio.com, Next.js/turbopack, 번들 안의 버전 표기 1.1.13, 2026-12-07 분석) | 프레임 형식, CRC, 프로토콜 종류, 명령 상수 표(모델별), 장치 식별 규칙, 모델 프로필(연결 순서, 하트비트, 연결 끊기 명령), 여러 프레임 값, PEQ 설정 형식과 쓰기 방식, 프리앰프 값 표 | 높음 (정적 분석, 실행하지 않음) |
+| 같은 웹앱의 PEQ 편집기 청크 `1wiyw18q651v2.js` (`/peq`, `/device/peq`, 빌드 `azkria2TtBhpB5E-6bgIZ`, 2026-12-07~08 분석) | 편집기의 범위, 실시간 쓰기의 흐름과 시간, 자동 저장, L+R / L/R, 초기화, 클리핑 경고 ([PEQ 편집기](#peq-편집기)) | 높음 (정적 분석) |
 | TOPPING 다운로드 페이지 "TOPPING Home WEB Web Control Center" (2026-08-06 게시) | 지원 모델과 최소 펌웨어 | 제조사 공지 |
 | 실기기: 사용자의 DX1 II (펌웨어 16.19.23.19), 2026-12-07 | 입력 배치, 장치 프레임의 CRC, 응답의 프로토콜 종류, 연결 덤프, 응답 순서, 업로드 프레임 수, 0 리포트 ([DX1 II](dx1-ii.md#연결-덤프-실기기-확인)) | 실기기 확인 (연결·읽기만) |
 
@@ -124,7 +125,7 @@ PID가 같으므로 공식 앱은 `HIDDevice.productName`으로 모델 **프로�
 | `110E` | switchMcuConfig | 쓰기 | 쓸 PEQ 설정을 번호로 고름 |
 | `110F`, `1110` | deviceSaveIndex, deviceSaveConfig | 쓰기 | legacy·E50 계열의 설정 저장 경로 (DX5 II는 쓰지 않음) |
 | `1111` | shutdownState | 쓰기 | 일부 프로필의 연결 끊기 명령 (아래 "세션"). dacctl은 보내지 않음 |
-| `1112` | eqUi | 양방향 | PEQ 설정별 좌우 따로 편집 여부 비트 마스크 (비트 n이 1이면 설정 n은 좌우 따로) |
+| `1112` | eqUi | 양방향 | PEQ 설정별 좌우 따로 편집 여부 비트 마스크 (비트 n이 1이면 설정 n은 좌우 따로). 공식 편집기의 L+R / L/R 전환과 저장이 씀 ([PEQ 편집기](#peq-편집기)) |
 | `111A` | heartbeat | 쓰기 | legacy 프로필의 하트비트 |
 | `111C` | eqPreviewState | 양방향 | legacy의 PEQ 미리 듣기 상태 |
 | `1120` | agreementConfig | 쓰기 | 값 1. DX5 II에서는 PEQ 설정 업로드 요청, 다른 모델에서는 연결 순서의 일부 |
@@ -135,7 +136,7 @@ PID가 같으므로 공식 앱은 `HIDDevice.productName`으로 모델 **프로�
 | `1207` | usbSerial | 읽기 | USB 시리얼 (여러 프레임 문자열) |
 | `9C01`–`9C04` | (DX5 II PEQ 쓰기) | 쓰기 | 왼쪽 프리앰프, 왼쪽 켬, 오른쪽 프리앰프, 오른쪽 켬 (아래) |
 | `9n0k` | (DX5 II PEQ 쓰기) | 쓰기 | 밴드 n(1–11)의 값 k (아래) |
-| `9E01` | configSwitch | 쓰기 | legacy 저장 경로의 시작·끝 |
+| `9E01` | configSwitch | 쓰기 | legacy 저장 경로의 시작·끝. DX1 계열에서는 공식 편집기의 흐름 끝(값 0, [PEQ 편집기](#peq-편집기))과 임시 미리듣기의 시작(1)·끝(0) |
 
 ### 모델별 명령
 
@@ -185,10 +186,18 @@ dacctl은 빠진 프레임이 있는 설정을 "모름"으로 둡니다 (`Config
 
 ### 프리앰프 값
 
-선형 진폭에 2²⁵를 곱한 값입니다 (`0x02000000` = 0 dB). 공식 앱은 계산하지 않고 0.1 dB 단위의 **값 표**(0 ~ ±12.1 dB, 양쪽 각 122개)에서 고릅니다.
-표의 값은 `round(2²⁵ · 10^(dB/20))`과 거의 같지만(최대 34 차이) 같지 않고, 겹친 칸이 있어서(−4.8/−4.9, −10.3/−10.4, +7.7/+7.8 dB) 그 뒤의 칸은 수식보다 0.1 dB 낮은 값입니다.
-읽을 때는 표에서 같은 값을 찾고, 두 값 사이면 0 dB 쪽 칸으로 읽습니다. `0x016A77E5`(수식의 −3 dB)도 −3 dB로 읽습니다. D900은 표 대신 수식을 씁니다.
-dacctl은 음수 쪽 표를 그대로 갖고(`peq::PREAMP_TABLE`) −12 ~ 0 dB만 씁니다. 0 dB보다 큰 값은 수식으로 읽습니다.
+선형 진폭에 2²⁵를 곱한 값입니다 (`0x02000000` = 0 dB). 공식 앱은 계산하지 않고 0.1 dB 단위의 **값 표**(0 ~ ±12.1 dB, 양쪽 각 122개)에서 고릅니다
+(모듈 24729, `topping-base/pretty` 사본의 `1h15zbw-4eofh.js:1981` 음수 표 `t`, `1982` 양수 표 `n`, 인코더 `r` `2000–2005`, 디코더 `i` `1984–1998`; 공식 앱, 2026-12-08 다시 확인).
+
+- **인코더 (`r`):** dB를 ±12로 자르고 `Math.round(10 × |dB|)`번째 칸, 0 dB 이상은 양수 표, 그 밖은 음수 표 (표 끝을 넘으면 마지막 칸).
+- **표의 값**은 `round(2²⁵ · 10^(dB/20))`과 거의 같지만(대부분 34 이내) 같지 않고, 어긋난 칸이 있습니다:
+  음수 표는 −4.8/−4.9, −10.3/−10.4 dB가 같은 값이라 그 뒤의 칸은 수식보다 0.1 dB 낮은 값.
+  양수 표는 +2.5 dB(`0x02ABA12B`, 약 +2.52 dB)와 +3.5 dB(`0x02FC1615`, 약 +3.47 dB)가 수식과 다르고, +7.7/+7.8 dB가 같은 값(`0x04DA6CA0`)이라 +7.8 dB부터는 수식의 0.1 dB 낮은 값(+12.0 dB = `0x07DEF9DB` ≈ +11.9 dB).
+  예: +1.0 dB `0x023E7924`, +3.0 dB `0x02D3380C`, +6.0 dB `0x03FD92FB`.
+- **디코더 (`i`):** `0x016A77E5`(수식의 −3 dB)는 −3 dB. 0 dB 미만은 표에서 같은 값, 없으면 두 값 사이의 0 dB 쪽 칸. 0 dB 이상도 같은 값(겹친 값은 앞 칸, +7.8 → +7.7), 없으면 사이의 0 dB 쪽 칸. 표 밖은 0 dB.
+- D900은 표 대신 수식을 씁니다.
+- **dacctl:** 두 표를 그대로 갖고(`peq::PREAMP_TABLE`, `PREAMP_TABLE_POSITIVE`) 공식 인코더·디코더와 같이 씁니다 (`preamp_value`, `preamp_db`; 표 밖의 값만 공식과 달리 수식으로 읽음).
+  양수 프리앰프를 쓰는 것은 공식 편집기를 따르는 모델(지금은 DX1 II, ±12 dB)뿐이고, 다른 모델은 `EqSpec`이 0 dB에서 막습니다.
 
 ### 필터 종류 번호 (공식 PEQ 편집기로 확인)
 
@@ -216,8 +225,97 @@ dacctl은 음수 쪽 표를 그대로 갖고(`peq::PREAMP_TABLE`) −12 ~ 0 dB�
   밴드 1–11마다 `9n01`–`9n05`(왼쪽 종류, 주파수, 게인, Q, 켬), `9n06`–`9n0A`(오른쪽 같은 순서), 밴드마다 10 ms, 마지막에 20 ms 더.
   명령 = `0x9000 | 밴드 << 8 | 값 번호`. 값: 종류 1–5로 자름, 주파수 반올림 20–20000, 게인 `round(10 × dB)`(±12 dB로 자르고 32비트 2의 보수), Q `round(10000 × Q)`(0.1–20), 켬 0/1.
   모두 writeNack, `01 01`, 응답 없음. 115개 프레임입니다. 별도 저장 명령은 없습니다 (이 쓰기가 플래시에 남는지는 미확인).
-- 좌우 차이가 생기거나 없어지면 그 뒤에 `1112`로 마스크를 고칩니다. dacctl은 좌우가 같은 설정만 쓰므로 보내지 않습니다.
-- 만들기(`110B` 여러 프레임 + `110E`), 지우기(`110A` → `110E` → `1120`), 이름 바꾸기(`110C`, `110D`)는 dacctl이 보내지 않습니다.
+- 좌우 차이가 생기거나 없어지면 그 뒤에 `1112`로 마스크를 고칩니다. DX5 II에서 dacctl은 좌우가 같은 설정만 쓰므로 보내지 않습니다 (DX1 II는 아래 "PEQ 편집기").
+- 만들기(`110B` 여러 프레임 + `110E`), 지우기(`110A` → `110E` → `1120`), 이름 바꾸기(`110C`, `110D`)는 DX5 II에서 dacctl이 보내지 않습니다.
+
+## PEQ 편집기
+
+공식 앱의 PEQ 편집 화면(`/peq`, `/device/peq` 페이지 청크 `1wiyw18q651v2.js`, 빌드 `azkria2TtBhpB5E-6bgIZ`)과 그것이 부르는 장치 store(모듈 79381)의 동작입니다.
+**출처 표기:** `editor.js:<줄>`은 편집기 청크를 prettier로 정리한 사본(`dx1-parity/pretty/editor.js`), `3er7:<줄>`은 `topping/dx1/pretty/3er7i7q7qs1tw.js` 사본의 줄입니다 (둘 다 저장소 밖. 2026-12-08 분석).
+여기 적은 쓰기 경로는 store가 "실시간 명령"으로 PEQ를 쓰는 모델(`usesRuntimePeqCommandFlow`) 가운데 DX1 계열(`isDx1StyleDevice`) 기준입니다. 다른 모델은 store의 분기가 다르므로 모델 문서에서 확인합니다 (아래 "모델마다 다른 곳").
+**검증 상태:** 공식 코드 기준. DX1 II 실기기로는 아직 확인하지 않았습니다 (미확인).
+
+### 편집기가 보이는 것과 범위
+
+| 항목 | 공식 편집기 | 근거 |
+| --- | --- | --- |
+| 밴드 | 최대 10개 (`tL`: 밴드 수 바이트를 1–10으로). 편집한 설정은 밴드 10개로 줄여 두므로 저장할 때 11번째 칸은 빈 밴드(꺼짐, 피킹, 0 dB, 632 Hz, Q 0.707) | `editor.js:2952–2957`, `o1` `5955–5965`, store 기본값 `3er7:2858` |
+| 범위 | 주파수 20–20000 Hz(반올림), 게인 ±12 dB(단계 없음, store가 0.1 dB로 반올림), **Q 0.1–15**(0.0001 단위), 프리앰프 ±12 dB(0.1 dB) | `t1`·`t2`·`t5`·`t3` `editor.js:3200–3246`, 프리앰프 칸 `rc` `3546–3566` |
+| 필터 종류 | 1 PK, 2 LP, 3 HP, 4 LSC, 5 HSC (`tH`/`tB`) | `editor.js:3035–3062` |
+| 밴드 켬/끔 | 밴드 카드마다 스위치 ("Enable Band" / "Disable Band"). 꺼진 밴드도 값은 그대로 보임 | `editor.js:12620–12660` |
+| 채널 | "L+R"(좌우 연동) / "L/R"(좌우 독립) 전환, L/R에서는 L·R 중 하나를 보임 | `oZ` `editor.js:5817–5903`, `o0` `5904–5932`, 버튼 `8880–8990` |
+| 클리핑 경고 | 보이는 채널의 합성 곡선(프리앰프 포함)이 한 점이라도 0 dB를 넘으면(1e-6 dB 초과) "The combined filter curve exceeds 0 dB …" (기본 켬) | `editor.js:6371`, 9460–9490 |
+| 쓸 수 있을 때 | 연결돼 있고 DSD가 아니며 샘플레이트가 352.8/384/705.6/768 kHz도, 768 kHz 초과도 아닐 때(`ok`, 모듈 89198 `M`). 아니면 편집과 쓰기를 모두 하지 않고 기다리던 것도 버림 | `editor.js:4919`, `0yv35rg7qlbt7.js:2362–2370`(`topping-base/pretty`), `editor.js:5807–5816` |
+| 지우기 | 모델마다 `canDelete` (DX1 II는 거짓: 메뉴에 없음, "Current device does not support deleting configs on Web") | `editor.js:4877`, `oT` `5363–5413`, 모듈 88830 `p` `3er7:2313–2316` |
+
+### 값 하나를 쓰는 프레임 (store `setDevicePeq*`)
+
+편집기가 밴드 값 하나를 쓸 때 부르는 store 함수(`3er7:5244–5346`)는 그 값의 프레임 뒤에 **같은 밴드의 켬/끔 프레임**을 붙입니다 (`iB` `3er7:2817–2836`, DX1 계열·DX5 II·E50 II의 분기).
+켬/끔 값은 store가 지금 가진 설정의 그 밴드 값입니다(`iO` `3er7:2809–2812`: `enabled`가 `false`가 아니면 1). 편집기는 값을 바꿀 때 그 밴드를 먼저 켜 두므로(`o1`) 보통 1입니다.
+
+| 편집 | 프레임 (밴드 b, 명령 `0x9000 \| b << 8 \| k`) | 값 |
+| --- | --- | --- |
+| 종류 | L: `b01`, `b05` / R: `b06`, `b0A` | 1–5 (`iC`) |
+| 주파수 | L: `b02`, `b05` / R: `b07`, `b0A` | `round(Hz)`를 20–20000으로 |
+| 게인 | L: `b03`, `b05` / R: `b08`, `b0A` | `round(10 × dB)` (±12 dB로 자름), 32비트 2의 보수 |
+| Q | L: `b04`, `b05` / R: `b09`, `b0A` | `round(10000 × Q)` (0.1–20으로 자름) |
+| 켬/끔 | L: `b05` / R: `b0A` | 0, 1 |
+| 프리앰프 (`setDevicePreampGain` `3er7:5309–5345`) | L: `9C01`, `9C02` / R: `9C03`, `9C04` | 표의 값([프리앰프 값](#프리앰프-값)), 채널 켬은 1 |
+
+- 채널: L+R은 L 다음 R(`LR`), L/R은 보이는 쪽만. 모두 writeNack, `01 01`, CRC 없음, 응답을 기다리지 않습니다 (`iA`, `i_` `3er7:2789–2801`). 프레임 사이에 기다림이 없습니다.
+- 예 (밴드 2 게인 +2.0 dB, L+R): `22 33 20 01 01 92 03 00 00 00 14 00 00 66 77 00`, `… 92 05 … 01 …`, `… 92 08 … 14 …`, `… 92 0A … 01 …`.
+- 값 함수가 끝날 때마다 store는 150 ms 타이머를 다시 걸어, 그동안 다른 값이 없으면 DX1 계열에 `1204` 읽기를 보냅니다 (`scheduleEqEnableStateRefresh` `3er7:5346–5356`).
+
+### 흐름과 시간 (편집기)
+
+| 동작 | 편집기가 하는 일 | 근거 |
+| --- | --- | --- |
+| 값을 끄는 동안 (노브·곡선) | 움직일 때마다 store의 설정을 바꾸고(밴드는 켬) 바꾼 것을 채널·밴드별로 모아 둠(`lW`). 동시에 미리보기: 가장 최근 값만, 앞 흐름이 끝났고 그 흐름이 시작한 지 30 ms가 지났을 때 보냄. 흐름 = 그 값의 프레임들 → `9E01` = 0 → 20 ms | `o1` `5933–5997`, `oQ`/`oK` `5632–5672`, `oG`/`oO` `5574–5626`, 노브 `eM` `1627–1790` |
+| 놓은 뒤 | 마지막 변경 80 ms 뒤(끄는 중이거나 흐름이 진행 중이면 80 ms씩 다시 기다림), 모아 둔 변경을 모두 보냄: 변경마다 그 값들(종류·주파수·게인·Q 순, `t4`) **과 켬 프레임**, 끝에 `9E01` = 0 → 20 ms | `oV` `5673–5692`, `o$` `5534–5569`, `t4` `3247–3259` |
+| 켬/끔, 종류, 숫자 입력 | 끄는 동작이 아니라 미리보기 없이 위 "놓은 뒤"만 | `o1` |
+| 프리앰프 | 바로 보냄 (`9E01` 없음), 묶지 않음 | `cw` `8236–8290` |
+| 자동 저장 | 마지막 변경 1.2초 뒤, 내용이 마지막으로 저장한 것과 다르면 설정 전체를 **슬롯 선택 없이** 저장(아래). 저장 중에 변경이 오면 끝난 뒤 다시 1.2초 | `oX` `5693–5734` |
+| 설정을 떠날 때 (다른 설정 고르기, 화면 나가기) | 기다리던 것을 보내고, 마지막 저장과 다르면 **슬롯을 먼저 고르고** 전체 저장. 이 편집기에서 아직 저장하지 않은 설정은 바꾼 것이 없어도 저장함(`l8`이 처음에 빈 값) | `oY` `5740–5781`, `oS` `5057–5089`, 언마운트 `5790–5806` |
+| 슬롯이 장치의 현재 슬롯이 아닐 때 | 쓰기 전에 store의 `selectPeqConfig`(DX1 계열: `110E` = 슬롯, PEQ가 꺼져 있으면 140 ms 뒤 한 번 더, 240 ms, `1204` 읽기) | `oz` `5426–5446`, `3er7:5146–5240` |
+| 초기화 | 묻고("Reset all parameters of current config? …"), 밴드 10개를 켬·피킹·0 dB·632 Hz·Q 0.707, 프리앰프 0으로 바꿔 슬롯을 고르고 전체 저장 | `o_` `5274–5362` |
+| 밴드 지우기 | 그 밴드를 빈 밴드로 바꾸고, 밴드 10개를 L 다음 R로 값마다 쓴 뒤 슬롯을 고르고 전체 저장 | `o4` `6057–6110`, `oH` `5447–5500` |
+| 이름 바꾸기 | `renamePeqConfig`(모델 문서). `ok`일 때만 | `oD` `5206–5273` |
+
+### 저장 (store `savePeqConfigToDevice`, `3er7:5519–5575`)
+
+1. 슬롯 선택이 있으면 `110E` = 슬롯 → 60 ms.
+2. `9C01` L 프리앰프(표의 값, store가 dB로 들고 있다가 다시 인코딩), `9C02` L 켬, `9C03` R 프리앰프, `9C04` R 켬.
+3. 밴드 1–11마다 L 종류·주파수·게인·Q·켬, R 같은 순서 (`iH` `3er7:2837–2863`). 두 밴드마다(0부터 홀수 번째 뒤) 10 ms, 끝에 20 ms.
+   값은 종류 1–5, 주파수 20–20000, 게인 ±12 dB, Q 0.1–20(DX9 Discrete 15)으로 자릅니다. 없는 밴드는 빈 밴드(꺼짐).
+4. 30 ms → **L/R 마스크** (`X2` `3er7:5541–5552`): 좌우가 다르면(채널 켬, 프리앰프, 앞 `filterNum`개 밴드의 켬·종류·주파수·게인·Q; `av` `3er7:3195–3204`) 슬롯 비트를 세우고 같으면 지운 마스크가 지금 마스크와 다를 때만 `1112` = 마스크. 마스크를 모르면 0을 바탕으로 계산해 보냄 → 35 ms.
+
+### L+R / L/R (`oZ`, store `setDeviceEqUiMode` `3er7:5035–5054`)
+
+- **L/R로:** `1112` = 마스크 | 슬롯 비트. 보이는 채널은 마지막으로 본 L 또는 R(처음 L).
+- **L+R로, 좌우가 같거나 이미 L+R:** `1112` = 마스크 & ~슬롯 비트.
+- **L+R로, 좌우가 다를 때** (`tQ` `editor.js:3075–3096`: 프리앰프, 앞 10개 밴드): 묻고("After switching to L+R mode, right-channel filter settings will be discarded and replaced by left-channel settings. Continue?"),
+  오른쪽 채널을 왼쪽으로 덮어써서(채널 켬·프리앰프·밴드) 슬롯을 고르고 전체 저장(저장의 마스크 포함) → `1112` = 마스크 & ~슬롯 비트를 한 번 더.
+- store는 마스크를 모르면 바꾸지 않고 "Failed to read device config. Click refresh and try again."으로 거절합니다.
+- 공식 store는 `1112` 보고를 받을 때 하위 16비트를 마스크로 씁니다 (`3er7:3726–3733`).
+
+### 모델마다 다른 곳
+
+- `iB`의 분기: D900은 값과 켬 프레임을 묶음으로(`d900` 명령 표), DX9 Discrete는 값 프레임만(켬 없이) 보냅니다. DX5 II의 프리앰프 켬 값은 store의 채널 켬(`iU`), DX1 II는 1입니다.
+- 흐름 끝 `9E01` = 0과 `1204` 읽기는 DX1 계열에서만 (`refreshRuntimePeqConfig`: DX5 II·E50 II·DX9 Discrete·D900은 아무것도 보내지 않음, `3er7:5124–5131`; `scheduleEqEnableStateRefresh`는 DX1 계열만 읽음).
+- 슬롯 선택(`selectPeqConfig`)과 저장의 슬롯 선택(`iH`의 `switchIndex`)은 모델마다 다릅니다 (DX5 II 27215 경로 등).
+
+### dacctl (공유 API)
+
+- **코어 (`eq.rs`):** `EqEditing`(채널 따로, 밴드 스위치, 시간 `LiveEq`, 클리핑 경고), `StereoEq`(두 채널, 밴드 켬/끔, 모드), `EqEdit`(밴드 값·스위치·프리앰프 하나와 채널 `EqChannel`).
+  `StereoEq::apply`가 편집기의 규칙(값을 바꾸면 그 밴드를 켬, L+R이면 오른쪽 = 왼쪽)을 따릅니다.
+- **드라이버 (`Driver`):** `eq_editing`, `eq_unavailable`, `stereo_eq`, `live_eq(edits)`(위 프레임, 밴드 편집이 있으면 끝에 `9E01` = 0, 20 ms), `live_eq_refresh`(`1204` 읽기), `save_eq(select)`(위 저장; 바뀐 것이 없으면 빈 목록),
+  `set_stereo_eq`(초기화), `set_eq_separate`(L+R / L/R), `deletes_eq_presets`, `delete_eq_preset_unavailable`, `delete_eq_preset`.
+- **TOPPING 공통 (`peq.rs`):** `live_frames`(한 편집의 프레임, `switches`로 켬 프레임 여부), `config_writes`(`iH`), `PeqConfig::stereo`·`with_stereo`·`channels_differ`(`av`)·`mask_after_save`(`X2`), 양수 프리앰프 표, `EDITOR_MAX_Q`(15), `EDITOR_BANDS`(10), 설정 이름의 공식 규칙(`NAME_MAX` 14, `clean_name` `nt`, `unique_name` `eE`/`eC`/`eM`, `name_words` `nn`, `rename_requests` `tz2`; 빈 이름의 대체 이름은 부르는 쪽이 정함: 편집기의 이름 바꾸기 "Config n", store의 이름 바꾸기 "devconfig n", 새 설정 "devconfig").
+- **PEQ가 꺼져 있을 때 설정 고르기:** 공식 선택기가 "설정을 고르면 켬"인 모델은 `EqEditing::preset_turns_on`을 켜고, EQ 패널은 PEQ가 꺼져 있어도 설정 선택을 막지 않습니다 (DX1 II). 그 밖의 장비는 예전처럼 켜진 뒤에만 고릅니다.
+- **웹 (`apps/web/src/eq.ts`):** `LiveEqWriter`가 위 시간을 그대로 씁니다(끄는 동안 30 ms, 놓은 뒤 80 ms, 읽기 150 ms, 자동 저장 1.2초, 떠날 때 저장). 프리앰프는 공식처럼 바로 보내되 앞 쓰기가 끝나지 않았으면 마지막 값 하나만 남깁니다(공식은 모두 쌓음).
+- **dacctl이 공식과 다르게 하는 것:** 바꾼 것이 없는 설정은 떠날 때 저장하지 않음(플래시 쓰기를 줄임), PEQ가 꺼져 있으면 편집하지 않음(공식은 슬롯을 골라 켬), 알 수 없는 필터 종류나 11번째 밴드를 쓰는 설정은 보여 주기만 함(공식은 피킹으로 읽고 11번째 밴드를 버림),
+  L+R/L/R을 바꾸기 전에 모아 둔 변경을 먼저 보냄(공식은 모아 둔 것을 버리고 저장에 담음), 이미 L+R일 때 L+R을 다시 눌러도 아무것도 보내지 않음(공식은 마스크를 다시 보냄).
+- 지금 이 API를 쓰는 모델은 DX1 II입니다 ([DX1 II](dx1-ii.md#peq-편집기)). E50 II, DX5 II, D900, DX9 Discrete는 위 "모델마다 다른 곳"을 확인해 차례로 씁니다.
 
 ## 세션: 연결, 하트비트, 연결 끊기
 
@@ -242,7 +340,8 @@ dacctl은 음수 쪽 표를 그대로 갖고(`peq::PREAMP_TABLE`) −12 ~ 0 dB�
 모델과 상관없이:
 
 - `1111` shutdownState (위 이유).
-- `110A` deleteConfig, `110B` downloadSingleConfig, `110C`/`110D` 이름 바꾸기, `110F`/`1110` legacy 저장: dacctl이 지원하지 않는 설정 관리.
+- `110A` deleteConfig, `110B` downloadSingleConfig, `110C`/`110D` 이름 바꾸기, `110F`/`1110` legacy 저장: 모델 문서에서 공식 앱이 그 모델에 쓰는 것으로 확인한 것만 (DX1 II: 이름 바꾸기, 만들기). 지우기는 아직 어느 모델에도 보내지 않음.
+- `1112`, `9E01`: 공식 편집기의 흐름에서 보내는 곳에서만 (DX1 II, [PEQ 편집기](#peq-편집기)). `9E01` = 1(임시 미리듣기)과 `111C` 쓰기는 보내지 않음.
 - 모델이 정해지기 전의 모든 `0x71xx` 이상 명령 (모델마다 뜻이 다름).
 - 공식 앱에서 찾지 못한 명령, 용도를 모르는 명령.
 
@@ -256,7 +355,7 @@ dacctl은 음수 쪽 표를 그대로 갖고(`peq::PREAMP_TABLE`) −12 ~ 0 dB�
 | --- | --- |
 | `mod.rs` | `VENDOR_ID`, `PRODUCT_ID`, `APP_FILTER`, `MODELS`, `UNSUPPORTED`, `identify_by_name` (product string 규칙) |
 | `hid.rs` | `Frame`(필드, `write`/`read`/`at`, `bytes`/`report`/`packet`), `Layout::{Shifted, Full}`, `crc16`, `crc_ok`(받은 프레임의 CRC 검사, DX1 II 마이크), `parse`, `reply_to`, `send`/`send_crc`/`query`/`confirmed`(요청 만들기), `echo_of`/`frame_of`(되풀이·묶음을 기다리는 응답 규칙), `Sequence`(보내기만 하는 요청을 `take_requests`로 하나씩 내주고, 하트비트 뒤의 호출을 시계로 셈), `Words`/`Start`(여러 프레임 값), `text_from_words`, `nibble_version`, `product_key`/`alnum_key`/`key_matches`, 공통 명령 `cmd::*`, 프로토콜 종류 상수 |
-| `peq.rs` | `PeqConfig`(78개 값 형식, `parse`/`words`, `linked_eq`, `from_eq`, `with_eq`, `with_eq_filters`), `RawBand`, `PREAMP_TABLE`과 `preamp_value`/`preamp_db`, `FILTER_CODES`, `FILTER_TYPES`, `EDITABLE_FILTER_TYPES`, `as_peaking`, `runtime_writes`(DX5 II 저장 순서), `ConfigUpload`/`Upload`, `band_cmd` |
+| `peq.rs` | `PeqConfig`(78개 값 형식, `parse`/`words`, `linked_eq`, `from_eq`, `with_eq`, `with_eq_filters`, 두 채널 `stereo`/`with_stereo`, `channels_differ`, `mask_after_save`), `RawBand`(`values_within`, `from_values`), `PREAMP_TABLE`·`PREAMP_TABLE_POSITIVE`와 `preamp_value`/`preamp_db`, `FILTER_CODES`, `FILTER_TYPES`, `EDITABLE_FILTER_TYPES`, `as_peaking`, `runtime_writes`(DX5 II 저장 순서), 공식 편집기의 `live_frames`·`config_writes`(`iH`), `EDITOR_MAX_Q`, `ConfigUpload`/`Upload`, `band_cmd` |
 | `dx5_ii.rs` | DX5 II 모델과 드라이버 ([DX5 II](dx5-ii.md)) |
 | `e50_ii.rs` | E50 II 모델과 드라이버 ([E50 II](e50-ii.md)) |
 | `d900.rs` | D900 모델과 드라이버 ([D900](d900.md)) |

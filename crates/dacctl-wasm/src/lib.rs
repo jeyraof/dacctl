@@ -195,6 +195,58 @@ export type Update =
   | { type: "eq" }
   /** The device reported something the driver will not work with. Show it to the user. */
   | { type: "warning"; text: string };
+
+// TOPPING PEQ: EQs with separate channels and band switches that are written as the user edits.
+
+/** Which channels an EQ edit covers: both alike (L+R), or one of them. */
+export type EqChannel = "both" | "left" | "right";
+
+/**
+ * One change made in an EQ editor that writes as the user edits (`Driver.liveEq`). A band (from 0): the values it
+ * changes, left out when they stay; `on` its switch. A preamp: the global gain of the channels it covers.
+ */
+export type EqEdit =
+  | { type: "band"; channel: EqChannel; band: number; filter?: FilterType; freqHz?: number; gainDb?: number; q?: number; on?: boolean }
+  | { type: "preamp"; channel: EqChannel; db: number };
+
+/**
+ * An EQ whose left and right channels the device keeps apart, with an on/off switch per band (`leftOn`, `rightOn`,
+ * one per band). `separate`: the device edits the channels apart (L/R) rather than as one (L+R). `left.preset` is
+ * the preset's number.
+ */
+export interface StereoEq {
+  left: Eq;
+  right: Eq;
+  leftOn: boolean[];
+  rightOn: boolean[];
+  separate: boolean;
+}
+
+/** The official editor's timing for writing as the user edits (ms). The platform keeps the timers. */
+export interface LiveEq {
+  /** While a value is dragged: one write at a time, the latest value, the next no sooner than this after the last started. */
+  dragMs: number;
+  /** After a change: when the changes made go out together, once no drag or write is going on. */
+  settleMs: number;
+  /** After the last change: when to store the whole preset (`saveEq(false)`). */
+  saveMs: number;
+  /** After the last value written: when to send `liveEqRefresh()`. */
+  refreshMs: number;
+}
+
+/** How the device's EQ editor works beyond its `EqSpec`. Every field off: one channel, every band on, "Apply". */
+export interface EqEditing {
+  /** The channels can be edited apart (L+R / L / R): `stereoEq`, `setEqSeparate`. */
+  channels: boolean;
+  /** Each band has an on/off switch. */
+  bandSwitches: boolean;
+  /** Written as the user edits, with these timings; `null`: with "Apply". */
+  live: LiveEq | null;
+  /** Warn when the response goes above 0 dB, as the official editor does. */
+  clippingWarning: boolean;
+  /** Choosing a preset while the EQ is off turns it on (the official selector), so it can be chosen then. */
+  presetTurnsOn: boolean;
+}
 "#;
 
 #[derive(Serialize)]
@@ -495,6 +547,128 @@ impl From<&EqSpec> for EqSpecJs {
 fn eq_from_js(value: JsValue) -> Result<core::Eq, JsError> {
     let eq: EqJs = serde_wasm_bindgen::from_value(value).map_err(|e| JsError::new(&e.to_string()))?;
     eq.try_into()
+}
+
+// TOPPING PEQ
+
+fn channel_from_key(key: &str) -> Result<eq::EqChannel, JsError> {
+    eq::EqChannel::from_key(key).ok_or_else(|| JsError::new(&format!("unknown channel `{key}`")))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StereoEqJs {
+    left: EqJs,
+    right: EqJs,
+    left_on: Vec<bool>,
+    right_on: Vec<bool>,
+    separate: bool,
+}
+
+impl From<&eq::StereoEq> for StereoEqJs {
+    fn from(e: &eq::StereoEq) -> Self {
+        StereoEqJs {
+            left: EqJs::from(&e.left),
+            right: EqJs::from(&e.right),
+            left_on: e.left_on.clone(),
+            right_on: e.right_on.clone(),
+            separate: e.separate,
+        }
+    }
+}
+
+impl TryFrom<StereoEqJs> for eq::StereoEq {
+    type Error = JsError;
+
+    fn try_from(e: StereoEqJs) -> Result<Self, JsError> {
+        Ok(eq::StereoEq {
+            left: e.left.try_into()?,
+            right: e.right.try_into()?,
+            left_on: e.left_on,
+            right_on: e.right_on,
+            separate: e.separate,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum EqEditJs {
+    #[serde(rename_all = "camelCase")]
+    Band {
+        channel: String,
+        band: usize,
+        #[serde(default)]
+        filter: Option<String>,
+        #[serde(default)]
+        freq_hz: Option<f64>,
+        #[serde(default)]
+        gain_db: Option<f64>,
+        #[serde(default)]
+        q: Option<f64>,
+        #[serde(default)]
+        on: Option<bool>,
+    },
+    Preamp {
+        channel: String,
+        db: f64,
+    },
+}
+
+impl TryFrom<EqEditJs> for eq::EqEdit {
+    type Error = JsError;
+
+    fn try_from(e: EqEditJs) -> Result<Self, JsError> {
+        Ok(match e {
+            EqEditJs::Band { channel, band, filter, freq_hz, gain_db, q, on } => {
+                let filter = filter
+                    .map(|f| FilterType::from_key(&f).ok_or_else(|| JsError::new(&format!("unknown filter `{f}`"))))
+                    .transpose()?;
+                eq::EqEdit::Band {
+                    channel: channel_from_key(&channel)?,
+                    band,
+                    change: eq::BandChange { filter, freq_hz, gain_db, q, on },
+                }
+            }
+            EqEditJs::Preamp { channel, db } => eq::EqEdit::Preamp { channel: channel_from_key(&channel)?, db },
+        })
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LiveEqJs {
+    drag_ms: u32,
+    settle_ms: u32,
+    save_ms: u32,
+    refresh_ms: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EqEditingJs {
+    channels: bool,
+    band_switches: bool,
+    live: Option<LiveEqJs>,
+    clipping_warning: bool,
+    preset_turns_on: bool,
+}
+
+impl From<eq::EqEditing> for EqEditingJs {
+    fn from(e: eq::EqEditing) -> Self {
+        EqEditingJs {
+            channels: e.channels,
+            band_switches: e.band_switches,
+            live: e.live.map(|l| LiveEqJs {
+                drag_ms: l.drag_ms,
+                settle_ms: l.settle_ms,
+                save_ms: l.save_ms,
+                refresh_ms: l.refresh_ms,
+            }),
+            clipping_warning: e.clipping_warning,
+            preset_turns_on: e.preset_turns_on,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -833,6 +1007,88 @@ impl JsDriver {
     /// Ask once the init requests are done and again at each tick; stop when it returns `undefined`.
     pub fn keepalive(&self) -> Option<Keepalive> {
         self.inner.keepalive().map(|k| Keepalive { interval_ms: k.interval_ms, requests: k.requests })
+    }
+
+    // TOPPING PEQ: two channels, band switches, writes as the user edits, preset delete.
+
+    /// How the device's EQ editor works beyond its `EqSpec`.
+    #[wasm_bindgen(js_name = eqEditing, unchecked_return_type = "EqEditing")]
+    pub fn eq_editing(&self) -> Result<JsValue, JsError> {
+        to_js(&EqEditingJs::from(self.inner.eq_editing()))
+    }
+
+    /// Why the EQ cannot be written now (in English), or `undefined` when it can.
+    #[wasm_bindgen(js_name = eqUnavailable)]
+    pub fn eq_unavailable(&self) -> Option<String> {
+        self.inner.eq_unavailable().map(str::to_owned)
+    }
+
+    /// The selected preset with both channels and the bands' switches, or `undefined` before it is read.
+    #[wasm_bindgen(js_name = stereoEq, unchecked_return_type = "StereoEq | undefined")]
+    pub fn stereo_eq(&self) -> Result<JsValue, JsError> {
+        match self.inner.stereo_eq() {
+            Some(eq) => to_js(&StereoEqJs::from(&eq)),
+            None => Ok(JsValue::UNDEFINED),
+        }
+    }
+
+    /// Builds the requests the official editor sends for edits of the selected preset (`EqEditing.live`).
+    #[wasm_bindgen(js_name = liveEq)]
+    pub fn live_eq(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "EqEdit[]")] edits: JsValue,
+    ) -> Result<Vec<DeviceRequest>, JsError> {
+        let edits: Vec<EqEditJs> = serde_wasm_bindgen::from_value(edits).map_err(|e| JsError::new(&e.to_string()))?;
+        let edits = edits.into_iter().map(eq::EqEdit::try_from).collect::<Result<Vec<_>, _>>()?;
+        Ok(self.inner.live_eq(&edits)?.into_iter().map(DeviceRequest::from).collect())
+    }
+
+    /// What the official editor sends a while after the last value it wrote (`LiveEq.refreshMs`).
+    #[wasm_bindgen(js_name = liveEqRefresh)]
+    pub fn live_eq_refresh(&mut self) -> Vec<DeviceRequest> {
+        self.inner.live_eq_refresh().into_iter().map(DeviceRequest::from).collect()
+    }
+
+    /// Builds the requests that store the selected preset as edited, selecting it first or not; none when nothing
+    /// changed. Stores to the device's flash.
+    #[wasm_bindgen(js_name = saveEq)]
+    pub fn save_eq(&mut self, select: bool) -> Result<Vec<DeviceRequest>, JsError> {
+        Ok(self.inner.save_eq(select)?.into_iter().map(DeviceRequest::from).collect())
+    }
+
+    /// Builds the requests that store a whole two-channel EQ into the selected preset. Stores to the device's flash.
+    #[wasm_bindgen(js_name = setStereoEq)]
+    pub fn set_stereo_eq(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "StereoEq")] eq: JsValue,
+    ) -> Result<Vec<DeviceRequest>, JsError> {
+        let eq: StereoEqJs = serde_wasm_bindgen::from_value(eq).map_err(|e| JsError::new(&e.to_string()))?;
+        Ok(self.inner.set_stereo_eq(&eq.try_into()?)?.into_iter().map(DeviceRequest::from).collect())
+    }
+
+    /// Builds the requests that edit the selected preset's channels apart (`true`) or as one. Going back to one while
+    /// they differ copies the left channel over the right and stores the preset: ask first.
+    #[wasm_bindgen(js_name = setEqSeparate)]
+    pub fn set_eq_separate(&mut self, separate: bool) -> Result<Vec<DeviceRequest>, JsError> {
+        Ok(self.inner.set_eq_separate(separate)?.into_iter().map(DeviceRequest::from).collect())
+    }
+
+    /// Whether the device can delete EQ presets at all.
+    #[wasm_bindgen(js_name = deletesEqPresets)]
+    pub fn deletes_eq_presets(&self) -> bool {
+        self.inner.deletes_eq_presets()
+    }
+
+    /// Why an EQ preset cannot be deleted now (in English), or `undefined` when it can.
+    #[wasm_bindgen(js_name = deleteEqPresetUnavailable)]
+    pub fn delete_eq_preset_unavailable(&self, preset: u8) -> Option<String> {
+        self.inner.delete_eq_preset_unavailable(preset).map(str::to_owned)
+    }
+
+    /// Builds the requests that delete an EQ preset. Ask first.
+    #[wasm_bindgen(js_name = deleteEqPreset)]
+    pub fn delete_eq_preset(&mut self, preset: u8) -> Result<Vec<DeviceRequest>, JsError> {
+        Ok(self.inner.delete_eq_preset(preset)?.into_iter().map(DeviceRequest::from).collect())
     }
 }
 

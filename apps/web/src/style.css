@@ -2972,3 +2972,30 @@ a {
   opacity: 0.5;
   pointer-events: none;
 }
+
+/* TOPPING PEQ: an EQ written as the user edits, with its channels apart (eq.ts). */
+.eq-toolbar .eq-channels {
+  margin-left: auto;
+}
+
+.eq-column input.band-on,
+.eq-bands input.band-on {
+  margin: 0;
+}
+
+/* A band that is off keeps its values; the device leaves the sound alone. */
+.eq-column.off :is(input.vertical, input.value, input.freq, select.filter),
+.eq-bands tr.off :is(input[type="number"], input[type="range"], select) {
+  opacity: 0.45;
+}
+
+/* The official editor's clipping warning. */
+.eq-clipping {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 8%, var(--card));
+  color: var(--warn);
+  font-size: 13px;
+}

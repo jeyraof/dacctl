@@ -239,12 +239,17 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   previous_track: "이전 트랙",
   next_track: "다음 트랙",
   none: "기능 없음",
+  // TOPPING PEQ: the DX1 II knob press (an action's choices).
+  "knob_press.single": "한 번 누르기",
+  "knob_press.double": "두 번 누르기",
 };
 
 /** Actions by key (`ActionSpec.key`). */
 const ACTIONS_KO: Readonly<Record<string, Label>> = {
   scene_recall: "씬 불러오기",
   scene_save: "씬 저장",
+  // TOPPING PEQ
+  knob_press: "노브 누르기",
 };
 
 /** Section titles by key, and section notes by the core's English. */
@@ -300,6 +305,34 @@ const TEXTS_KO: Readonly<Record<string, string>> = {
   "this DX1 II firmware's microphone is set through the official helper app": "이 DX1 II 펌웨어의 마이크는 공식 도우미 앱으로 설정해요",
   "the microphone is off on the OPT input": "OPT 입력에서는 마이크를 쓸 수 없어요",
   "the microphone is not ready; wait for the DX1 II to report it again": "마이크가 준비되지 않았어요. DX1 II가 다시 알려 줄 때까지 기다려 주세요",
+  // TOPPING PEQ: the PEQ editor's locks (the official Korean where it has one) and the DX1 II knob press.
+  "turn the PEQ on first": "먼저 PEQ를 켜 주세요",
+  "Device PEQ is unavailable at this sample rate": "이 샘플 레이트에서는 장치 PEQ를 사용할 수 없습니다",
+  "Current device does not support deleting configs on Web": "현재 장치는 Web에서 설정 삭제를 지원하지 않습니다",
+  "this device does not delete EQ presets": "이 장치는 EQ 프리셋을 지우지 않아요",
+  "Failed to read device config. Click refresh and try again.": "장치 설정을 읽지 못했습니다. [새로 고침]을 클릭하여 다시 시도해 주세요.",
+  "this DX1 II firmware uses the older command set, where dacctl does not press the knob": "이 DX1 II 펌웨어는 이전 명령 체계를 써서 dacctl이 노브를 누르지 않아요",
+  "this DX1 II does not take knob presses from an app": "이 DX1 II는 앱에서 노브를 누르는 것을 받지 않아요",
+  "the DX1 II has not said yet what its knob does": "DX1 II가 아직 노브 기능을 알려 주지 않았어요",
+  "The DX1 II will do what its knob is set to do, as if you pressed it.": "DX1 II가 노브를 누른 것처럼, 노브에 설정된 기능을 실행해요.",
+  Press: "누르기",
+  "{choice}: Switch Input": "{choice}: 입력 전환",
+  "{choice}: Switch Brightness": "{choice}: 밝기 전환",
+  "{choice}: Switch PCM Filter": "{choice}: PCM 필터 전환",
+  "{choice}: Select Output": "{choice}: 출력 선택",
+  "{choice}: Switch Local PEQ": "{choice}: 로컬 PEQ 전환",
+  "{choice}: Switch Gain": "{choice}: 게인 전환",
+  "{choice}: Recall Scene": "{choice}: 씬 불러오기",
+  "{choice}: Turn Display Off": "{choice}: 화면 끄기",
+  "{choice}: Mute": "{choice}: 음소거",
+  "{choice}: No Function": "{choice}: 기능 없음",
+  "{choice}: Play / Pause": "{choice}: 재생 / 일시정지",
+  "{choice}: Next Track": "{choice}: 다음 트랙",
+  "{choice}: Previous Track": "{choice}: 이전 트랙",
+  "{choice}: Switch Resident Display": "{choice}: 상시 표시 전환",
+  "{choice}: PEQ Output Routing": "{choice}: PEQ 출력 라우팅",
+  "{choice}: Volume Link": "{choice}: 볼륨 연동",
+  "{choice}: Volume Control Target": "{choice}: 볼륨 조절 대상",
 };
 
 /**
@@ -525,6 +558,13 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
   {
     pattern: /^The device does not report the EH50's digital filters \(minimum or linear phase, fast or slow\), so dacctl leaves the digital filter alone\. Please report this\.$/,
     ko: () => "장치가 EH50의 디지털 필터(최소 위상·선형 위상, 빠름·느림)를 알려 오지 않아서 dacctl은 디지털 필터를 건드리지 않아요. 이 내용을 보고해 주세요.",
+  },
+  // TOPPING PEQ: configs with separate channels now show; this replaces the DX1 II's "separate left and right
+  // channels or uses an 11th band" warning above.
+  {
+    pattern:
+      /^The DX1 II's PEQ config EQ(\d+) uses an 11th band or a filter type dacctl does not know, so dacctl only shows its number\. Edit it in the official app\.$/,
+    ko: (n) => `DX1 II의 PEQ 설정 EQ${n}은 11번째 밴드나 dacctl이 모르는 필터 종류를 써서 dacctl은 번호만 보여 줘요. 공식 앱에서 편집해 주세요.`,
   },
 ];
 

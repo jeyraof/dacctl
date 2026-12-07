@@ -735,6 +735,8 @@ const DX1II = {
   micVolume: 0x8110,
   micMute: 0x8111,
   micState: 0x8112,
+  // TOPPING PEQ: the official editor's end of a flow.
+  configSwitch: 0x9e01,
 } as const;
 
 /**
@@ -832,6 +834,11 @@ export class MockDx1IiLink extends MockToppingLink {
   readonly cycle = [0x0301, 0x70, 7, 7, 0xff, 0x0f, 7];
   peqOn = false;
   current = 2;
+  // TOPPING PEQ
+  /** The L/R mask (`0x1112`): the real one's 0, every config L+R. */
+  eqUi = 0;
+  /** Knob presses received (`0x8400`): 1 single, 2 double. */
+  readonly knobPresses: number[] = [];
   /** The user's configs. "Bass 1" and "Airy" also have a peaking 0 dB band on. */
   readonly configs: Config[] = [
     dx1Config("Bass 1", DX1II_PREAMP["-3"], [{ ...LOW_SHELF_150 }, emptyBand(true)]),
@@ -920,7 +927,7 @@ export class MockDx1IiLink extends MockToppingLink {
       this.own(DX1II.sampling, 0),
       ...this.upload(),
       this.own(DX1II.deviceId, DX1II_REAL.deviceId),
-      this.own(DX1II.eqUi, 0),
+      this.own(DX1II.eqUi, this.eqUi),
       this.own(DX1II.state, this.state),
       ...[...this.settings].map(([cmd, value]) => this.own(cmd, value)),
       this.own(DX1II.uacVersions, DX1II_REAL.uacVersions),
@@ -1115,6 +1122,14 @@ export class MockDx1IiLink extends MockToppingLink {
           b.enabled = value === 1;
       }
     }
+    // TOPPING PEQ (assumed: no real device's answer to these writes is on record yet): every PEQ value, the end of a
+    // flow and the L/R mask are echoed twice, like a single value.
+    if ((f.cmd >= 0x9101 && f.cmd <= 0x9c04) || f.cmd === DX1II.configSwitch) return [echo, echo];
+    if (f.cmd === DX1II.eqUi) {
+      this.eqUi = f.data & 0xffff;
+      return [echo, echo];
+    }
+    if (f.cmd === DX1II.knobEvent) return this.pressKnob(f.data, echo);
     return [];
   }
 
@@ -1144,6 +1159,29 @@ export class MockDx1IiLink extends MockToppingLink {
       o[f.cur - 1] = f.data;
     }
     return this.group(WRITE_ACK, f.cmd, o, 1);
+  }
+
+  // TOPPING PEQ
+  /**
+   * A knob press (`0x8400` = 1 single, 2 double; assumed: no real device's answer is on record): the echo twice, then
+   * what the knob is set to do, as the device would report it. Simulated: input (`0x7B00`), display off (state 11),
+   * mute (the analog mute bit, then the output state); the other functions do nothing here.
+   */
+  private pressKnob(press: number, echo: number[]): number[][] {
+    this.knobPresses.push(press);
+    const function_ = (this.settings.get(press === 2 ? 0x8300 : 0x8200) ?? 0) >>> 16;
+    const out = [echo, echo];
+    if (function_ === 1) {
+      this.settings.set(DX1II.input, this.settings.get(DX1II.input) === 1 ? 0 : 1);
+      out.push(this.own(DX1II.input, this.settings.get(DX1II.input) ?? 0));
+    } else if (function_ === 8) {
+      this.state = 11;
+      out.push(this.own(DX1II.state, this.state));
+    } else if (function_ === 9) {
+      this.output[6] ^= 1;
+      out.push(...this.group(WRITE_NACK, DX1II.outputState, this.output, 1));
+    }
+    return out;
   }
 
   /** The microphone state: 4 frames numbered from 1, with the CRC. */

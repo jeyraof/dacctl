@@ -1,7 +1,21 @@
-import { type Eq, type EqBand, type EqSpec, eqResponse, type FilterType, type Limits, type SettingSpec } from "../wasm/dacctl_wasm.js";
+import {
+  type Eq,
+  type EqBand,
+  type EqChannel,
+  type EqEdit,
+  type EqEditing,
+  type EqSpec,
+  eqResponse,
+  type FilterType,
+  type Limits,
+  type LiveEq,
+  type SettingSpec,
+  type StereoEq,
+} from "../wasm/dacctl_wasm.js";
 import { choiceLabel, coreText, settingLabel } from "./core-text.ts";
 import { type MessageKey, t } from "./i18n.ts";
 import { exportPresets, loadPresets, mergePresets, readPresetFile, savePresets, type UserPreset } from "./presets.ts";
+import type { Session } from "./session.ts";
 
 /**
  * Parametric EQ editor. Band and Global Gain edits stay local until "Apply to device", because applying
@@ -21,6 +35,12 @@ export interface EqPanel {
   showSetting(key: string, value: number | undefined): void;
   /** Whether the panel holds edits not applied to the device ("Edited, not applied"), which a reload would lose. */
   hasUnappliedEdits(): boolean;
+  // TOPPING PEQ
+  /**
+   * For EQs written as the user edits (`EqEditing.live`): sends what is still waiting and stores the preset, as the
+   * official editor does when the user leaves it. Resolves at once for the others.
+   */
+  flush(): Promise<void>;
 }
 
 export interface EqActions {
@@ -33,6 +53,349 @@ export interface EqActions {
   renamePreset?: { max: number; rename(preset: number, name: string): Promise<void> };
   /** Creates a device preset, for devices that can; `unavailable` says why not now. */
   createPreset?: { unavailable(): string | undefined; create(): Promise<void> };
+  // TOPPING PEQ: devices whose official editor keeps the channels apart and writes as the user edits.
+  /** How the device's editor works beyond the spec (`Driver.eqEditing`). Left out: one channel, "Apply". */
+  editing?: EqEditing;
+  /** Why the EQ cannot be written now (`Driver.eqUnavailable`, in English), or `undefined`. */
+  unavailable?(): string | undefined;
+  /** The selected preset with both channels and the band switches (`Driver.stereoEq`). */
+  stereo?(): StereoEq | undefined;
+  /** The writes of `editing.live`: the edits made (`Driver.liveEq`), the read after them, the save. */
+  live?: {
+    send(edits: EqEdit[]): Promise<void>;
+    refresh(): Promise<void>;
+    save(select: boolean): Promise<void>;
+  };
+  /** Stores a whole two-channel EQ into the selected preset (the official reset, `Driver.setStereoEq`). */
+  setStereo?(eq: StereoEq): Promise<void>;
+  /** Edits the selected preset's channels apart or as one (`Driver.setEqSeparate`). */
+  setSeparate?(separate: boolean): Promise<void>;
+  /** Deletes a device preset, for devices that can (`Driver.deletesEqPresets`); `unavailable` says why not now. */
+  deletePreset?: { unavailable(preset: number): string | undefined; delete(preset: number): Promise<void> };
+}
+
+// TOPPING PEQ: the two-channel EQ as the panel edits it, mirroring the core's `StereoEq` (crates/dacctl-core/src/eq.rs).
+
+/** The channel the panel shows for `view`: the left one for both. */
+export function channelOf(eq: StereoEq, view: EqChannel): { eq: Eq; on: boolean[] } {
+  return view === "right" ? { eq: eq.right, on: eq.rightOn } : { eq: eq.left, on: eq.leftOn };
+}
+
+/** The channel as it sounds: bands that are off are flat. */
+export function audible(eq: Eq, on: readonly boolean[]): Eq {
+  return { ...eq, bands: eq.bands.map((b, i) => (on[i] === false ? { ...b, gainDb: 0, filter: "peaking" } : { ...b })) };
+}
+
+/** Whether the channels differ in preamp or any band (the official editor asks before making them one). */
+export function channelsDiffer(eq: StereoEq): boolean {
+  const same = (a: EqBand, b: EqBand) => a.freqHz === b.freqHz && a.q === b.q && a.gainDb === b.gainDb && filterOf(a) === filterOf(b);
+  return (
+    eq.left.preampDb !== eq.right.preampDb ||
+    eq.left.bands.some((b, i) => !same(b, eq.right.bands[i])) ||
+    eq.leftOn.some((on, i) => on !== eq.rightOn[i])
+  );
+}
+
+const changesValues = (e: Extract<EqEdit, { type: "band" }>) =>
+  e.filter !== undefined || e.freqHz !== undefined || e.gainDb !== undefined || e.q !== undefined;
+
+/**
+ * An edit applied as the official editor applies one (core `StereoEq::apply`): a change of a band's values switches
+ * it on unless the edit says otherwise; an edit of both channels leaves the right one a copy of the left.
+ */
+export function applyEdit(eq: StereoEq, edit: EqEdit): StereoEq {
+  const next: StereoEq = {
+    ...eq,
+    left: { ...eq.left, bands: eq.left.bands.map((b) => ({ ...b })) },
+    right: { ...eq.right, bands: eq.right.bands.map((b) => ({ ...b })) },
+    leftOn: [...eq.leftOn],
+    rightOn: [...eq.rightOn],
+  };
+  if (edit.type === "preamp") {
+    if (edit.channel !== "right") next.left.preampDb = edit.db;
+    if (edit.channel !== "left") next.right.preampDb = edit.db;
+    return next;
+  }
+  const { eq: channel, on } = channelOf(next, edit.channel);
+  const band = channel.bands[edit.band];
+  if (!band) return next;
+  if (edit.filter !== undefined) band.filter = edit.filter;
+  if (edit.freqHz !== undefined) band.freqHz = edit.freqHz;
+  if (edit.gainDb !== undefined) band.gainDb = edit.gainDb;
+  if (edit.q !== undefined) band.q = edit.q;
+  on[edit.band] = edit.on ?? (on[edit.band] || changesValues(edit));
+  if (edit.channel === "both") {
+    next.right = { ...next.left, preset: next.right.preset, bands: next.left.bands.map((b) => ({ ...b })) };
+    next.rightOn = [...next.leftOn];
+  }
+  return next;
+}
+
+/**
+ * The panel's actions for the shared PEQ features (TOPPING PEQ), from a session: how the driver's editor works, its
+ * two-channel EQ, the writes as the user edits, the channel mode, the reset, and deleting a preset where the device
+ * can. Every write goes through the session's queue (`Session.perform`).
+ */
+export function eqPanelActions(session: Session): Partial<EqActions> {
+  const driver = session.driver;
+  return {
+    editing: driver.eqEditing(),
+    unavailable: () => driver.eqUnavailable(),
+    stereo: () => driver.stereoEq(),
+    live: {
+      send: (edits) => session.perform("live EQ", (d) => d.liveEq(edits)),
+      refresh: () => session.perform("EQ state", (d) => d.liveEqRefresh()),
+      save: (select) => session.perform(select ? "store EQ preset (selected first)" : "store EQ preset", (d) => d.saveEq(select)),
+    },
+    setStereo: (eq) => session.perform("reset EQ preset", (d) => d.setStereoEq(eq)),
+    setSeparate: (separate) => session.perform(`EQ channels ${separate ? "L/R" : "L+R"}`, (d) => d.setEqSeparate(separate)),
+    deletePreset: driver.deletesEqPresets()
+      ? {
+          unavailable: (preset) => driver.deleteEqPresetUnavailable(preset),
+          delete: (preset) => session.perform(`delete EQ preset ${preset}`, (d) => d.deleteEqPreset(preset)),
+        }
+      : undefined,
+  };
+}
+
+/**
+ * Whether the response (preamp and bands) goes above 0 dB at any of `freqs`: the official PEQ editor's clipping warning
+ * (`devicePeqClippingWarningMessage`, shown when its combined curve has a point above 1e-6 dB, `editor.js:6371`).
+ */
+export function clips(eq: Eq, sampleRateHz: number, freqs: Float64Array): boolean {
+  return Array.from(eqResponse(eq, sampleRateHz, freqs)).some((db) => Number.isFinite(db) && db > 1e-6);
+}
+
+/** What a `LiveEqWriter` does with the device. */
+export interface LiveEqIo {
+  send(edits: EqEdit[]): Promise<void>;
+  refresh(): Promise<void>;
+  save(select: boolean): Promise<void>;
+  /** A write failed. */
+  failed(error: unknown): void;
+  /** A save went out (the device's L/R mode may have changed with it). */
+  saved(): void;
+}
+
+type Timer = ReturnType<typeof setTimeout>;
+
+/**
+ * Writes EQ edits as the official TOPPING PEQ editor does (`editor.js`, docs/protocols/topping/hid.md "PEQ 편집기"),
+ * with its timing (`LiveEq`):
+ *
+ * - **Drag** (`oG`, `oO`): while a value is dragged, the latest value goes out, one flow at a time, the next no sooner
+ *   than `dragMs` after the last one started. The driver ends each flow of band edits (`0x9E01` = 0).
+ * - **Changes** (`o1` → `lW`, `oV`, `o$`): every change is also queued by channel and band, merged, with the band
+ *   switched on when a value changed; `settleMs` after the last change (checked again while a drag or flow goes on)
+ *   the queued changes go out together.
+ * - **Preamp** (`cw`): sent at once; dacctl keeps one at a time and sends the latest when it is done.
+ * - **Read** (`scheduleEqEnableStateRefresh`): `refreshMs` after the last value written.
+ * - **Save** (`oX`): `saveMs` after the last change, the whole preset without selecting it; again after a save if a
+ *   change came while it went out.
+ * - **Leaving** (`oY`): `finish` sends what waits and stores the preset with it selected.
+ */
+export class LiveEqWriter {
+  private readonly queued = new Map<string, Extract<EqEdit, { type: "band" }>>();
+  private latest: EqEdit | null = null;
+  private dragTimer: Timer | null = null;
+  private sending = false;
+  private lastStart = 0;
+  private dragging = false;
+  private settleTimer: Timer | null = null;
+  private saveTimer: Timer | null = null;
+  private saving: Promise<void> | null = null;
+  private saveWanted = false;
+  private refreshTimer: Timer | null = null;
+  private preampLatest: EqEdit | null = null;
+  private preampSending = false;
+
+  constructor(
+    private readonly timing: LiveEq,
+    private readonly io: LiveEqIo,
+  ) {}
+
+  /** A change the user made; `drag` while a value is being dragged (a slider moving). */
+  change(edit: EqEdit, drag = false): void {
+    if (edit.type === "preamp") {
+      void this.sendPreamp(edit);
+      this.scheduleSave();
+      return;
+    }
+    const queued = edit.on === undefined && changesValues(edit) ? { ...edit, on: true } : edit;
+    const key = `${edit.channel}:${edit.band}`;
+    const before = this.queued.get(key);
+    const defined = Object.fromEntries(Object.entries(queued).filter(([, v]) => v !== undefined));
+    this.queued.set(key, before ? { ...before, ...defined } : queued);
+    if (drag) {
+      this.dragging = true;
+      this.preview(edit);
+    }
+    this.scheduleSettle();
+    this.scheduleSave();
+  }
+
+  /** The drag ended (the official `oQ(null)`): its latest value is dropped; the queued changes carry it. */
+  endDrag(): void {
+    this.dragging = false;
+    this.latest = null;
+    this.clear("dragTimer");
+  }
+
+  /** Whether nothing waits to be written or stored. */
+  idle(): boolean {
+    return (
+      this.queued.size === 0 &&
+      this.latest === null &&
+      this.preampLatest === null &&
+      !this.sending &&
+      !this.preampSending &&
+      this.saving === null &&
+      this.dragTimer === null &&
+      this.settleTimer === null &&
+      this.saveTimer === null
+    );
+  }
+
+  /** Sends what waits and stores the preset, selected first (the official `oY`, when the user leaves it). */
+  async finish(): Promise<void> {
+    this.clear("saveTimer");
+    this.saveWanted = false;
+    if (this.saving) await this.saving;
+    await this.sendNow();
+    await this.runSave(true);
+  }
+
+  /** Sends the changes that wait now, without storing them (before the channel mode changes). */
+  async sendNow(): Promise<void> {
+    this.endDrag();
+    this.clear("settleTimer");
+    for (let i = 0; i < 20 && (this.sending || this.preampSending); i++) await new Promise((r) => setTimeout(r, 10));
+    await this.flush();
+  }
+
+  /** Drops everything waiting (another preset is shown, the device went away). */
+  cancel(): void {
+    this.endDrag();
+    this.queued.clear();
+    this.preampLatest = null;
+    this.saveWanted = false;
+    for (const timer of ["settleTimer", "saveTimer", "refreshTimer"] as const) this.clear(timer);
+  }
+
+  private clear(timer: "dragTimer" | "settleTimer" | "saveTimer" | "refreshTimer"): void {
+    const id = this[timer];
+    if (id !== null) clearTimeout(id);
+    this[timer] = null;
+  }
+
+  private preview(edit: EqEdit): void {
+    this.latest = edit;
+    if (this.sending || this.dragTimer !== null) return;
+    const wait = Math.max(0, this.timing.dragMs - (Date.now() - this.lastStart));
+    if (wait <= 0) void this.runPreview();
+    else this.dragTimer = setTimeout(() => ((this.dragTimer = null), void this.runPreview()), wait);
+  }
+
+  private async runPreview(): Promise<void> {
+    if (this.saving || this.sending) return;
+    const edit = this.latest;
+    this.latest = null;
+    if (!edit) return;
+    this.sending = true;
+    this.lastStart = Date.now();
+    try {
+      await this.io.send([edit]);
+      this.scheduleRefresh();
+    } catch (error) {
+      this.io.failed(error);
+    } finally {
+      this.sending = false;
+      if (this.latest && this.dragTimer === null) {
+        const wait = Math.max(0, this.timing.dragMs - (Date.now() - this.lastStart));
+        this.dragTimer = setTimeout(() => ((this.dragTimer = null), void this.runPreview()), wait);
+      }
+    }
+  }
+
+  private scheduleSettle(): void {
+    this.clear("settleTimer");
+    const check = () => {
+      this.settleTimer = null;
+      if (this.dragging || this.sending || this.dragTimer !== null || this.latest !== null || this.saving) {
+        this.settleTimer = setTimeout(check, this.timing.settleMs);
+        return;
+      }
+      void this.flush();
+    };
+    this.settleTimer = setTimeout(check, this.timing.settleMs);
+  }
+
+  private async flush(): Promise<void> {
+    if (this.queued.size === 0) return;
+    const edits = [...this.queued.values()];
+    this.queued.clear();
+    try {
+      await this.io.send(edits);
+      this.scheduleRefresh();
+    } catch (error) {
+      this.io.failed(error);
+    }
+  }
+
+  private async sendPreamp(edit: EqEdit): Promise<void> {
+    this.preampLatest = edit;
+    if (this.preampSending) return;
+    this.preampSending = true;
+    try {
+      for (let next: EqEdit | null = this.preampLatest; next; next = this.preampLatest) {
+        this.preampLatest = null;
+        await this.io.send([next]);
+        this.scheduleRefresh();
+      }
+    } catch (error) {
+      this.preampLatest = null;
+      this.io.failed(error);
+    } finally {
+      this.preampSending = false;
+    }
+  }
+
+  private scheduleRefresh(): void {
+    this.clear("refreshTimer");
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = null;
+      this.io.refresh().catch((error: unknown) => this.io.failed(error));
+    }, this.timing.refreshMs);
+  }
+
+  private scheduleSave(): void {
+    this.saveWanted = true;
+    this.clear("saveTimer");
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      if (this.saving) return this.scheduleSave();
+      this.saveWanted = false;
+      void this.runSave(false);
+    }, this.timing.saveMs);
+  }
+
+  private runSave(select: boolean): Promise<void> {
+    const run = (async () => {
+      let done = false;
+      try {
+        await this.io.save(select);
+        done = true;
+      } catch (error) {
+        this.io.failed(error);
+      } finally {
+        this.saving = null;
+        if (this.saveWanted && this.saveTimer === null) this.scheduleSave();
+      }
+      if (done) this.io.saved();
+    })();
+    this.saving = run;
+    return run;
+  }
 }
 
 /** The EQ settings a panel hosts for devices that keep their own presets. */
@@ -203,6 +566,51 @@ export function createEqPanel(
   let mode: SliderMode = "gain";
   /** The validation problem the message shows, if any: cleared once the edit is valid again. */
   let problemShown: string | null = null;
+
+  // TOPPING PEQ: an EQ written as the user edits, with its channels apart (`actions.editing`). The panel edits a local
+  // copy of the device's two-channel EQ (`stereo`) and hands each change to the writer, which sends it with the
+  // official editor's timing; `draft` and `device` are then the channel shown.
+  const editing = actions.editing;
+  const liveIo = actions.live;
+  const live = editing?.live && liveIo && actions.stereo ? editing.live : null;
+  let stereo: StereoEq | undefined;
+  /** The channel shown and edited: both (L+R), or one of them (L/R). */
+  let channel: EqChannel = "both";
+  /** The side the panel showed last in L/R, which it goes back to (the official editor's `le`). */
+  let side: "left" | "right" = "left";
+  /** Why the EQ cannot be written now (`actions.unavailable`), as last shown. */
+  let locked: string | undefined;
+  const writer = live
+    ? new LiveEqWriter(live, {
+        send: (edits) => liveIo!.send(edits),
+        refresh: () => liveIo!.refresh(),
+        save: (select) => liveIo!.save(select),
+        failed: (error) => {
+          message.textContent = error instanceof Error ? error.message : String(error);
+        },
+        saved: () => {
+          // The save may have changed the device's L/R mode (the official save's mask): show it once nothing waits.
+          if (writer?.idle()) pullStereo(false);
+          render(false);
+        },
+      })
+    : null;
+  /** The shown channel of `stereo` as `draft` and `device`. */
+  const showChannel = () => {
+    if (!stereo) return;
+    const shown = channelOf(stereo, channel).eq;
+    draft = clone(shown);
+    device = clone(shown);
+  };
+  /** Takes the driver's two-channel EQ; `reset` when another preset is shown (its mode decides the channel). */
+  function pullStereo(reset: boolean): void {
+    const next = actions.stereo?.();
+    const modeChanged = next !== undefined && (stereo === undefined || next.separate !== stereo.separate);
+    stereo = next;
+    if (next && (reset || modeChanged)) channel = next.separate ? side : "both";
+    if (next) showChannel();
+    else device = undefined;
+  }
 
   // Curve
   const chart = svg("svg", { viewBox: `0 0 ${WIDTH} ${HEIGHT}`, class: "eq-curve", role: "img" });
@@ -375,12 +783,18 @@ export function createEqPanel(
     }
   };
   eqSwitch.addEventListener("change", () => void setSetting("eq_enabled", eqSwitch.checked ? 1 : 0));
-  deviceSelect.addEventListener("change", () => void setSetting("eq_preset", Number(deviceSelect.value)));
+  deviceSelect.addEventListener("change", () => {
+    const chosen = Number(deviceSelect.value);
+    // TOPPING PEQ: the official editor stores the preset it leaves before it selects another (`oS`, `oY`).
+    void (writer ? writer.finish() : Promise.resolve()).then(() => setSetting("eq_preset", chosen));
+  });
   const presetLabel = (n: number | undefined) => presetChoices.find((c) => c.value === n)?.label ?? (n === undefined ? "—" : `#${n}`);
   // Without an EQ switch here, the EQ counts as on unless the driver reported it off on the device.
   const hasSwitch = deviceSettings.enabled !== undefined;
   const isOn = () => (hasSwitch ? eqOn === 1 : eqOn !== 0);
-  const offHint = t(hasSwitch ? "eq.hintOffSwitch" : "eq.hintOffDevice");
+  // TOPPING PEQ: where choosing a preset turns the EQ on (the official selector), the hint says so.
+  const pickTurnsOn = editing?.presetTurnsOn === true;
+  const offHint = t(pickTurnsOn ? "eq.hintOffPick" : hasSwitch ? "eq.hintOffSwitch" : "eq.hintOffDevice");
 
   // Sliders view
   const viewToggle = segmented<View>(
@@ -405,21 +819,33 @@ export function createEqPanel(
     },
   );
   modeToggle.root.classList.add("mode");
+  // TOPPING PEQ: a band's on/off switch, for devices that have one (`editing.bandSwitches`).
+  const bandSwitch = (i: number) => {
+    const box = el("input", { type: "checkbox", className: "band-on" });
+    box.setAttribute("aria-label", t("eq.bandOn", { band: i + 1 }));
+    box.addEventListener("change", () => toggleBand(i, box.checked));
+    return box;
+  };
+  const switches = editing?.bandSwitches === true && live !== null;
   const columns = spec.defaultBands.map((_, i) => {
     const freq = el("input", { type: "number", className: "freq", min: String(fMin), max: String(fMax), step: "1" });
     const slider = el("input", { type: "range", className: "vertical" });
     const value = el("input", { type: "number", className: "value" });
     freq.addEventListener("input", () => edit(i, { freqHz: Number(freq.value) }));
+    // A slider moves as a drag (written while it moves, TOPPING PEQ); its `change` ends the drag.
     slider.addEventListener("input", () =>
-      edit(i, mode === "gain" ? { gainDb: Number(slider.value) } : { q: sliderToQ(Number(slider.value)) }),
+      edit(i, mode === "gain" ? { gainDb: Number(slider.value) } : { q: sliderToQ(Number(slider.value)) }, true),
     );
+    slider.addEventListener("change", () => writer?.endDrag());
     value.addEventListener("input", () => edit(i, mode === "gain" ? { gainDb: Number(value.value) } : { q: Number(value.value) }));
     const unit = el("span", { className: "unit" });
     const filter = el("select", { className: "filter" }, ...filterOptions(true));
     filter.setAttribute("aria-label", t("eq.bandFilter", { band: i + 1 }));
     filter.addEventListener("change", () => edit(i, { filter: filter.value as FilterType }));
-    const root = el("div", { className: "eq-column" }, el("span", { className: "muted" }, String(i + 1)), freq, ...(hasFilters ? [filter] : []), unit, slider, value);
-    return { root, freq, slider, value, unit, filter };
+    const on = bandSwitch(i);
+    const head = el("span", { className: "muted" }, String(i + 1));
+    const root = el("div", { className: "eq-column" }, head, ...(switches ? [on] : []), freq, ...(hasFilters ? [filter] : []), unit, slider, value);
+    return { root, freq, slider, value, unit, filter, on };
   });
   const slidersView = el("div", { className: "eq-sliders" }, ...columns.map((c) => c.root));
 
@@ -434,20 +860,23 @@ export function createEqPanel(
     freq.addEventListener("input", () => edit(i, { freqHz: Number(freq.value) }));
     q.addEventListener("input", () => edit(i, { q: Number(q.value) }));
     gain.addEventListener("input", () => edit(i, { gainDb: Number(gain.value) }));
-    gainSlider.addEventListener("input", () => edit(i, { gainDb: Number(gainSlider.value) }));
+    gainSlider.addEventListener("input", () => edit(i, { gainDb: Number(gainSlider.value) }, true));
+    gainSlider.addEventListener("change", () => writer?.endDrag());
     const filter = el("select", {}, ...filterOptions(false));
     filter.setAttribute("aria-label", t("eq.bandFilter", { band: i + 1 }));
     filter.addEventListener("change", () => edit(i, { filter: filter.value as FilterType }));
+    const on = bandSwitch(i);
     const tr = el(
       "tr",
       {},
       el("td", { className: "muted" }, String(i + 1)),
+      ...(switches ? [el("td", {}, on)] : []),
       ...(hasFilters ? [el("td", {}, filter)] : []),
       el("td", {}, freq),
       el("td", { className: "gain" }, gainSlider, gain),
       el("td", {}, q),
     );
-    return { tr, freq, gain, gainSlider, q, filter };
+    return { tr, freq, gain, gainSlider, q, filter, on };
   });
   const table = el(
     "table",
@@ -455,7 +884,16 @@ export function createEqPanel(
     el(
       "thead",
       {},
-      el("tr", {}, el("th", {}, "#"), ...(hasFilters ? [el("th", {}, t("eq.columnType"))] : []), el("th", {}, t("eq.columnFreq")), el("th", {}, t("eq.columnGain")), el("th", {}, t("eq.q"))),
+      el(
+        "tr",
+        {},
+        el("th", {}, "#"),
+        ...(switches ? [el("th", {}, t("eq.columnOn"))] : []),
+        ...(hasFilters ? [el("th", {}, t("eq.columnType"))] : []),
+        el("th", {}, t("eq.columnFreq")),
+        el("th", {}, t("eq.columnGain")),
+        el("th", {}, t("eq.q")),
+      ),
     ),
     el("tbody", {}, ...rows.map((r) => r.tr)),
   );
@@ -469,10 +907,49 @@ export function createEqPanel(
   const preampValue = el("output", { className: "range-value" });
   preampSlider.addEventListener("input", () => {
     draft.preampDb = Number(preampSlider.value);
+    // TOPPING PEQ: written at once, as the official editor's preamp control (`cw`).
+    if (writer && stereo && inLimits(draft.preampDb, spec.preampDb)) {
+      const change: EqEdit = { type: "preamp", channel, db: draft.preampDb };
+      stereo = applyEdit(stereo, change);
+      showChannel();
+      writer.change(change);
+    }
     render(false);
   });
   const preamp = el("div", { className: "eq-preamp" }, el("span", { className: "setting-label" }, t("eq.globalGain")), preampSlider, preampValue);
   preamp.hidden = !hasGlobalGain(spec);
+
+  // TOPPING PEQ: the channel switch (the official editor's L+R / L/R, with L and R the sides it shows), the clipping
+  // warning, and deleting a preset.
+  const channelToggle = segmented<EqChannel>(
+    [
+      ["both", t("eq.channelBoth")],
+      ["left", t("eq.channelLeft")],
+      ["right", t("eq.channelRight")],
+    ],
+    (c) => void switchChannel(c),
+  );
+  channelToggle.root.classList.add("eq-channels");
+  channelToggle.root.setAttribute("aria-label", t("eq.channels"));
+  channelToggle.root.hidden = !(editing?.channels && live);
+  const clipping = el("p", { className: "eq-clipping", textContent: t("eq.clipping"), hidden: true });
+  clipping.setAttribute("role", "status");
+  const deleteDeviceButton = el("button", { type: "button", textContent: t("eq.deletePreset") });
+  deleteDeviceButton.addEventListener("click", () => {
+    const remove = actions.deletePreset;
+    if (!remove || devicePreset === undefined || remove.unavailable(devicePreset) !== undefined) return;
+    const name = actions.presetName?.(devicePreset) ?? presetLabel(devicePreset);
+    if (!confirm(t("eq.deletePresetConfirm", { name }))) return;
+    busy = true;
+    render(true);
+    void remove
+      .delete(devicePreset)
+      .catch((error: unknown) => (message.textContent = error instanceof Error ? error.message : String(error)))
+      .finally(() => {
+        busy = false;
+        render(true);
+      });
+  });
 
   // Actions
   const applyButton = el("button", { type: "button", className: "primary", textContent: t("eq.apply") });
@@ -512,6 +989,22 @@ export function createEqPanel(
     render(true);
   });
   flatButton.addEventListener("click", () => {
+    // TOPPING PEQ: the official reset (`o_`): asked first, then every band on, peaking, 0 dB, 632 Hz, Q 0.707 and
+    // the preamps 0 dB, stored at once.
+    if (writer && stereo && actions.setStereo) {
+      if (!confirm(t("eq.resetConfirm"))) return;
+      const bands = () => stereo!.left.bands.map((): EqBand => ({ freqHz: 632, q: 0.707, gainDb: 0, filter: "peaking" }));
+      const reset: StereoEq = {
+        left: { ...stereo.left, preampDb: 0, bands: bands() },
+        right: { ...stereo.right, preampDb: 0, bands: bands() },
+        leftOn: stereo.leftOn.map(() => true),
+        rightOn: stereo.rightOn.map(() => true),
+        separate: stereo.separate,
+      };
+      writer.cancel();
+      void runDevice(() => actions.setStereo!(reset));
+      return;
+    }
     draft = devicePresets ? { ...flat(), preset: devicePreset } : flat();
     message.textContent = "";
     render(true);
@@ -529,6 +1022,8 @@ export function createEqPanel(
           deviceSelect,
           ...(actions.renamePreset ? [renameButton] : []),
           ...(actions.createPreset ? [createButton] : []),
+          ...(actions.deletePreset ? [deleteDeviceButton] : []),
+          channelToggle.root,
         )
       : el(
           "div",
@@ -548,12 +1043,74 @@ export function createEqPanel(
     slidersView,
     table,
     preamp,
+    clipping,
     el("div", { className: "eq-actions" }, applyButton, revertButton, flatButton, message),
   );
 
-  function edit(i: number, change: Partial<EqBand>): void {
+  /** Changes band `i` of the channel shown; `drag` while a slider moves. Written at once when live (TOPPING PEQ). */
+  function edit(i: number, change: Partial<EqBand>, drag = false): void {
     Object.assign(draft.bands[i], change);
+    if (writer && stereo && problem() === null) {
+      const { filter, freqHz, gainDb, q } = change;
+      const bandEdit: EqEdit = { type: "band", channel, band: i, filter, freqHz, gainDb, q };
+      stereo = applyEdit(stereo, bandEdit);
+      showChannel();
+      writer.change(bandEdit, drag);
+    }
     render(false);
+  }
+
+  // TOPPING PEQ
+
+  /** Switches band `i` of the channel shown on or off (the official band card's switch). */
+  function toggleBand(i: number, on: boolean): void {
+    if (!writer || !stereo) return;
+    const change: EqEdit = { type: "band", channel, band: i, on };
+    stereo = applyEdit(stereo, change);
+    showChannel();
+    writer.change(change);
+    render(true);
+  }
+
+  /** Runs a device change that replaces the EQ (reset, L+R / L/R), then shows what the driver keeps. */
+  async function runDevice(work: () => Promise<void>): Promise<void> {
+    busy = true;
+    render(true);
+    try {
+      await work();
+    } catch (error) {
+      message.textContent = error instanceof Error ? error.message : String(error);
+    } finally {
+      busy = false;
+      pullStereo(false);
+      render(true);
+    }
+  }
+
+  /**
+   * The official channel switch (`oZ`): L or R from L+R edits the channels apart (the L/R mask); L+R from L/R makes
+   * them one, asking first when they differ (the left channel then replaces the right and the preset is stored). L
+   * and R while apart only change the side shown. What waits is sent first, so that nothing is lost.
+   */
+  async function switchChannel(next: EqChannel): Promise<void> {
+    if (!stereo || !writer || next === channel || busy) return;
+    if (next !== "both") side = next;
+    if (next !== "both" && channel !== "both") {
+      channel = next;
+      showChannel();
+      render(true);
+      return;
+    }
+    if (next === "both" && channelsDiffer(stereo) && !confirm(`${t("eq.mergeTitle")}\n\n${t("eq.mergeBody")}`)) {
+      channelToggle.select(channel);
+      return;
+    }
+    await writer.sendNow();
+    channel = next;
+    await runDevice(async () => actions.setSeparate?.(next !== "both"));
+    channel = stereo?.separate ? side : "both";
+    showChannel();
+    render(true);
   }
 
   function problem(): string | null {
@@ -653,10 +1210,27 @@ export function createEqPanel(
     // Nothing to read, rather than not read yet: the EQ is off or a preset without readable values is on.
     const unreadable = !known && noEq && eqOn !== undefined && !canEdit;
 
+    // TOPPING PEQ: a live EQ is written at once, so it is locked whenever the device would not take a write.
+    locked = writer ? actions.unavailable?.() : undefined;
+    const writable = canEdit && locked === undefined;
     for (const input of root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")) {
-      input.disabled = !known || busy || !canEdit;
+      input.disabled = !known || busy || !writable;
     }
     importInput.disabled = false;
+    const bandsOn = stereo ? channelOf(stereo, channel).on : [];
+    columns.forEach((c, i) => {
+      c.on.checked = bandsOn[i] ?? true;
+      c.root.classList.toggle("off", bandsOn[i] === false);
+    });
+    rows.forEach((r, i) => {
+      r.on.checked = bandsOn[i] ?? true;
+      r.tr.classList.toggle("off", bandsOn[i] === false);
+    });
+    channelToggle.select(channel);
+    for (const button of channelToggle.root.querySelectorAll("button")) button.disabled = !known || busy || !writable;
+    const cannotDelete = devicePreset === undefined ? undefined : actions.deletePreset?.unavailable(devicePreset);
+    deleteDeviceButton.disabled = devicePreset === undefined || busy || cannotDelete !== undefined;
+    deleteDeviceButton.title = cannotDelete === undefined ? "" : coreText(cannotDelete);
     eqSwitch.checked = eqOn === 1;
     eqSwitch.disabled = eqOn === undefined || busy;
     nameOptions();
@@ -667,10 +1241,16 @@ export function createEqPanel(
     createButton.title = cannotCreate === undefined ? "" : coreText(cannotCreate);
     unknownPreset.hidden = devicePreset !== undefined;
     // As the official app, presets are chosen only with the EQ on.
-    deviceSelect.disabled = devicePreset === undefined || !on || busy;
+    // TOPPING PEQ: unless choosing one turns the EQ on, as the official selector does (`EqEditing.presetTurnsOn`).
+    deviceSelect.disabled = devicePreset === undefined || (!on && !pickTurnsOn) || busy;
     // Shown once the EQ is known to be off (its values may never be read then), or on a built-in preset.
     hint.hidden = !devicePresets || !(off || ((known || unreadable) && on && !canEdit));
     hint.textContent = off ? offHint : t("eq.hintReadOnly", { names: userPresetNames });
+    // TOPPING PEQ: why a live EQ cannot be written now (the sample rate, the device's state).
+    if (writer && known && on && canEdit && locked !== undefined) {
+      hint.hidden = false;
+      hint.textContent = coreText(locked);
+    }
     const currentPreset = currentUser();
     saveButton.disabled = !known || busy || !currentPreset || sameEq(currentPreset.eq, draft) || invalid !== null;
     saveAsButton.disabled = !known || busy || invalid !== null;
@@ -678,28 +1258,50 @@ export function createEqPanel(
     exportButton.disabled = userPresets.length === 0;
     applyButton.disabled = !edited || invalid !== null || busy || !canEdit;
     revertButton.disabled = !edited || busy;
-    flatButton.disabled = !known || busy || !canEdit;
+    flatButton.disabled = !known || busy || !writable;
+    // TOPPING PEQ: a live EQ has nothing to apply; the official reset stands for "Flat".
+    applyButton.hidden = writer !== null;
+    revertButton.hidden = writer !== null;
+    flatButton.textContent = t(writer ? "eq.reset" : "eq.flat");
     status.textContent = !known
       ? unreadable
         ? t("eq.statusOnDevice", { name: off ? t("eq.statusOff") : presetLabel(devicePreset) })
         : off
           ? t("eq.statusOff")
           : t("eq.statusReading")
-      : edited
-        ? t("eq.statusEdited")
-        : t("eq.statusOnDevice", { name: devicePresets ? presetLabel(devicePreset) : eqName(device!) });
+      : writer && !writer.idle()
+        ? t("eq.statusWriting")
+        : edited
+          ? t("eq.statusEdited")
+          : t("eq.statusOnDevice", { name: devicePresets ? presetLabel(devicePreset) : eqName(device!) });
     if (invalid) message.textContent = invalid;
     else if (problemShown !== null && message.textContent === problemShown) message.textContent = "";
     problemShown = invalid;
     chart.classList.toggle("edited", edited && !invalid);
-    devicePath.setAttribute("d", known ? pathFor(device!) : "");
+    // TOPPING PEQ: the curve as the shown channel sounds (bands that are off flat), and the official clipping warning
+    // when it goes above 0 dB (`editor.js:6371`).
+    const shown = known && stereo ? audible(device!, bandsOn) : device;
+    devicePath.setAttribute("d", shown ? pathFor(shown) : "");
     draftPath.setAttribute("d", !invalid && edited ? pathFor(draft) : "");
+    clipping.hidden = !(editing?.clippingWarning && shown && clips(shown, spec.sampleRateHz, freqs));
   }
 
+  /** Whether the response goes above 0 dB anywhere drawn (the official warning's test, `db > 1e-6`). */
   render(true);
   return {
     root,
     show(eq) {
+      // TOPPING PEQ: a live EQ takes the driver's two-channel EQ, unless edits are still on their way (the official
+      // editor holds the device's reports back meanwhile). Another preset drops what waits.
+      if (writer) {
+        noEq = eq === undefined;
+        const switched = eq !== undefined && stereo !== undefined && eq.preset !== stereo.left.preset;
+        if (switched || eq === undefined) writer.cancel();
+        if (switched || eq === undefined || writer.idle()) pullStereo(switched || stereo === undefined);
+        if (!eq) draft = flat();
+        render(true);
+        return;
+      }
       // Another device preset was chosen: its values replace any edits.
       const switched = devicePresets !== null && eq !== undefined && device !== undefined && eq.preset !== device.preset;
       const editing = device !== undefined && !sameEq(draft, device) && !switched;
@@ -715,11 +1317,15 @@ export function createEqPanel(
     showSetting(key, value) {
       if (key === "eq_enabled") eqOn = value;
       else if (key === "eq_preset") devicePreset = value;
-      else return;
+      // TOPPING PEQ: any setting may lock or unlock a live EQ (the sample rate, standby …).
+      else if (!writer || actions.unavailable?.() === locked) return;
       render(true);
     },
     hasUnappliedEdits() {
-      return isEdited();
+      return isEdited() || (writer !== null && !writer.idle());
+    },
+    flush() {
+      return writer && stereo ? writer.finish() : Promise.resolve();
     },
   };
 }

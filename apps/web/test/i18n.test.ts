@@ -15,6 +15,10 @@ const SAME_IN_KOREAN = new Set<MessageKey>([
   "setting.right",
   "eq.switch",
   "eq.q",
+  // TOPPING PEQ
+  "eq.channelBoth",
+  "eq.channelLeft",
+  "eq.channelRight",
 ]);
 
 describe("message catalogues", () => {

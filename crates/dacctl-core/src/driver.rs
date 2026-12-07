@@ -1,6 +1,8 @@
 use std::fmt;
 
 use crate::eq::Eq;
+// TOPPING PEQ
+use crate::eq::{EqEdit, EqEditing, StereoEq};
 use crate::model::{ActionId, ActionSpec, Confirm, DeviceModel, Reconnect, Section, SettingId};
 use crate::transport::Request;
 
@@ -225,5 +227,72 @@ pub trait Driver: Send {
     /// are not even (a volume in 1 dB steps below −10 dB and 0.5 dB above). `None`: the setting's own `step`.
     fn step(&self, _id: SettingId, _value: i32, _up: bool) -> Option<i32> {
         None
+    }
+
+    // TOPPING PEQ: the shared PEQ features of devices whose official editor keeps the left and right channels apart,
+    // switches each band on and off, writes as the user edits and deletes presets (docs/architecture.md "EQ 편집").
+    // The defaults keep every other device's EQ as it was: one channel, every band on, written with "Apply".
+
+    /// How the device's EQ editor works beyond its [`crate::eq::EqSpec`].
+    fn eq_editing(&self) -> EqEditing {
+        EqEditing::default()
+    }
+
+    /// Why the EQ cannot be written now (the official editor greys it out), or `None` when it can as far as the driver
+    /// knows. Writes of the EQ refuse the same.
+    fn eq_unavailable(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The selected preset with both channels and the bands' switches ([`EqEditing::channels`]), once read. The
+    /// default is [`Driver::eq`] on both channels, every band on.
+    fn stereo_eq(&self) -> Option<StereoEq> {
+        self.eq().map(|eq| StereoEq::linked(&eq))
+    }
+
+    /// Builds the requests the official editor sends for edits made in the selected preset ([`EqEditing::live`]), in
+    /// order. The edits are assumed to apply. Errors (out of range, device state) send nothing.
+    fn live_eq(&mut self, _edits: &[EqEdit]) -> Result<Vec<Request>, Error> {
+        Err(Error::NoEq)
+    }
+
+    /// What the official editor sends a while after the last value it wrote ([`crate::eq::LiveEq::refresh_ms`]), such as a read of
+    /// the PEQ state. Empty for none.
+    fn live_eq_refresh(&mut self) -> Vec<Request> {
+        Vec::new()
+    }
+
+    /// Builds the requests that store the selected preset as edited ([`Driver::live_eq`]): the official editor's save,
+    /// `select` choosing the preset first (when the user leaves it) or not (the save a while after the last change).
+    /// Empty when nothing changed since the preset was read or last stored. Stores to the device's flash.
+    fn save_eq(&mut self, _select: bool) -> Result<Vec<Request>, Error> {
+        Err(Error::NoEq)
+    }
+
+    /// Builds the requests that store a whole two-channel EQ into the selected preset, choosing it first (the official
+    /// editor's reset). Stores to the device's flash.
+    fn set_stereo_eq(&mut self, _eq: &StereoEq) -> Result<Vec<Request>, Error> {
+        Err(Error::NoEq)
+    }
+
+    /// Builds the requests that switch the selected preset between editing its channels apart (`true`) and as one. Going
+    /// back to one while the channels differ copies the left channel over the right and stores the preset; ask first.
+    fn set_eq_separate(&mut self, _separate: bool) -> Result<Vec<Request>, Error> {
+        Err(Error::NoEq)
+    }
+
+    /// Whether the device can delete EQ presets at all ([`Driver::delete_eq_preset`]).
+    fn deletes_eq_presets(&self) -> bool {
+        false
+    }
+
+    /// Why `preset` cannot be deleted now, `None` when it can.
+    fn delete_eq_preset_unavailable(&self, _preset: u8) -> Option<&'static str> {
+        Some("this device does not delete EQ presets")
+    }
+
+    /// Builds the requests that delete an EQ preset from the device. Ask first: it cannot be taken back.
+    fn delete_eq_preset(&mut self, _preset: u8) -> Result<Vec<Request>, Error> {
+        Err(Error::NoEq)
     }
 }

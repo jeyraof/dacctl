@@ -223,6 +223,20 @@ export class Session {
     });
   }
 
+  // TOPPING PEQ
+  /**
+   * Runs the requests a driver call builds when its turn comes, such as an EQ edit written as the user makes it
+   * (`Driver.liveEq`) or a save (`Driver.saveEq`). `label` goes to the log.
+   */
+  perform(label: string, build: (driver: Driver) => DeviceRequest[]): Promise<void> {
+    return this.enqueue(async () => {
+      const requests = build(this.driver);
+      if (requests.length === 0) return;
+      this.log("info", `${label} (${requests.length} frames)`);
+      await this.runAll(requests, (request) => this.runOrThrow(request));
+    });
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;

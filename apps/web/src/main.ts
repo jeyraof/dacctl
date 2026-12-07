@@ -26,7 +26,7 @@ import {
 import { type ActionControl, type Control, createAction, createControl, reasonSentence, sharedReason } from "./controls.ts";
 import { actionLabel, choiceLabel, confirmText, coreText, sectionLabel, unsupportedText, warningText } from "./core-text.ts";
 import { createDeviceList, deviceImage, verifiedMark } from "./devices.ts";
-import { createEqPanel, EQ_PANEL_SETTINGS, type EqPanel } from "./eq.ts";
+import { createEqPanel, EQ_PANEL_SETTINGS, type EqPanel, eqPanelActions } from "./eq.ts";
 import { lang, t, tNodes } from "./i18n.ts";
 import { setTip } from "./icons.ts";
 import { type HidLink, WebHidLink } from "./link.ts";
@@ -471,6 +471,9 @@ async function change(key: string, value: number): Promise<void> {
       // A device whose driver reads nothing back after choosing a preset (TOPPING) shows the new preset's
       // EQ from what the driver already knows.
       if (key === "eq_preset") current.eq?.show(current.session.driver.eq());
+      // TOPPING PEQ: choosing a preset can turn the EQ on (the official selector, `EqEditing.presetTurnsOn`); the driver
+      // takes that as known, so the panel reads it here.
+      if (key === "eq_preset") current.eq?.showSetting("eq_enabled", current.session.driver.value("eq_enabled"));
       refreshLocks(current);
     }
   }
@@ -585,6 +588,8 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
           createPreset: driver.createsEqPresets()
             ? { unavailable: () => driver.createEqPresetUnavailable(), create: () => session.createEqPreset() }
             : undefined,
+          // TOPPING PEQ: two channels, writes as the user edits, deleting a preset.
+          ...eqPanelActions(session),
         },
         { enabled: setting("eq_enabled"), preset: setting("eq_preset") },
       )
@@ -655,6 +660,8 @@ async function stop(): Promise<void> {
   active = null;
   showReconnecting(false);
   showLockStatus(null);
+  // TOPPING PEQ: an EQ written as the user edits stores what is still waiting, as its official editor does on leaving.
+  await current.eq?.flush().catch(() => undefined);
   await current.session.close().catch(() => undefined);
   ui.device.hidden = true;
   ui.eqSlot.replaceChildren();
