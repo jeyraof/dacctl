@@ -1,8 +1,8 @@
 import type { HidLink, InputListener } from "../link.ts";
 
-// Simulated TOPPING DX5 II (docs/protocols/topping/dx5-ii.md). Self-contained: `topping.ts` imports it (its
-// simulator list, and the DX9 Discrete simulator still extends it), so it imports nothing from there; the frame
-// helpers below are the same as `topping.ts`'s.
+// Simulated TOPPING DX5 II (docs/protocols/topping/dx5-ii.md). Self-contained, like the E50 II and DX9 Discrete
+// simulators: `topping.ts` imports it for its simulator list, so it imports nothing from there; the frame helpers
+// below are the same as `topping.ts`'s.
 
 const READ_ACK = 0x11;
 const WRITE_NACK = 0x20;
@@ -63,7 +63,7 @@ function parseToppingFrame(bytes: ArrayLike<number>): ToppingFrame | undefined {
   return { type: bytes[2], total: bytes[3], cur: bytes[4], cmd: (bytes[5] << 8) | bytes[6], data };
 }
 
-/** Settings block words written by these commands, as the simulator kept them before the DX5 II's full set. */
+/** Every settings block word a DX5 II setting writes (official parser `ac`). */
 const DX5II_FIELDS: Readonly<Record<number, number>> = {
   0x7103: 10, // mute
   0x7117: 13, // headphone gain
@@ -75,11 +75,6 @@ const DX5II_FIELDS: Readonly<Record<number, number>> = {
   0x7119: 26, // language
   0x711d: 33, // polarity
   0x713a: 48, // auto screen-off time
-};
-
-/** Every settings block word a DX5 II setting writes (official parser `ac`). */
-const DX5II_ALL_FIELDS: Readonly<Record<number, number>> = {
-  ...DX5II_FIELDS,
   0x7102: 9, // volume
   0x7104: 11, // input
   0x7105: 12, // output
@@ -280,11 +275,6 @@ export class MockDx5IiLink implements HidLink {
   private incoming: number[] = [];
   private renaming: number | null = null;
 
-  /** The DX5 II's own reactions; off for the DX9 Discrete simulator, which still extends this class. */
-  private get own(): boolean {
-    return this.constructor === MockDx5IiLink;
-  }
-
   async sendReport(reportId: number, data: Uint8Array<ArrayBuffer>): Promise<void> {
     if (reportId !== 0) throw new Error("TOPPING devices use unnumbered reports");
     if (!this.present) throw new Error("device is disconnected");
@@ -313,24 +303,24 @@ export class MockDx5IiLink implements HidLink {
   }
 
   /** Sends one device frame (protocol type `11`, assumed). */
-  protected reply(cmd: number, data: number, total = 1, cur = 0): void {
+  private reply(cmd: number, data: number, total = 1, cur = 0): void {
     this.emit(toppingFrame({ type: READ_ACK, total, cur, cmd, data }));
   }
 
   /** Sends one input report. */
-  protected emit(bytes: readonly number[]): void {
+  private emit(bytes: readonly number[]): void {
     const data = Uint8Array.from(bytes);
     for (const listener of this.listeners) listener(0, data);
   }
 
   /** Sends a multi-frame value, numbered from 0. */
-  protected replyWords(cmd: number, words: readonly number[]): void {
+  private replyWords(cmd: number, words: readonly number[]): void {
     words.forEach((word, i) => this.reply(cmd, word >>> 0, words.length, i));
   }
 
-  protected handle(f: ToppingFrame): void {
+  private handle(f: ToppingFrame): void {
     if (f.type === WRITE_NACK) this.writes.push([f.cmd, f.data]);
-    if (this.own && this.handleOwn(f)) return;
+    if (this.handleOwn(f)) return;
     const current = this.configs[this.current];
     switch (f.cmd) {
       case SOFTWARE_VERSION:
@@ -339,10 +329,8 @@ export class MockDx5IiLink implements HidLink {
       case DX5II.getSettings:
         this.replyWords(DX5II.getSettings, this.words);
         this.reply(DX5II.peqState, this.peqOn);
-        if (this.own) {
-          this.reply(DX5II.bluetoothState, this.bluetoothConnected);
-          [DX5II.remoteMuteMode, DX5II.peqOptionMask, DX5II.pcmOptionMask, DX5II.crossfeedOptionMask].forEach((cmd, i) => this.reply(cmd, this.v243[i]));
-        }
+        this.reply(DX5II.bluetoothState, this.bluetoothConnected);
+        [DX5II.remoteMuteMode, DX5II.peqOptionMask, DX5II.pcmOptionMask, DX5II.crossfeedOptionMask].forEach((cmd, i) => this.reply(cmd, this.v243[i]));
         if (this.passiveUpload && this.words[0] === 1) this.upload();
         return;
       case DX5II.getSampling:
@@ -400,7 +388,7 @@ export class MockDx5IiLink implements HidLink {
       }
       return;
     }
-    const word = (this.own ? DX5II_ALL_FIELDS : DX5II_FIELDS)[f.cmd];
+    const word = DX5II_FIELDS[f.cmd];
     if (word !== undefined && f.type === WRITE_NACK) this.words[word] = f.data;
   }
 

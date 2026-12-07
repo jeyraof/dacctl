@@ -1,9 +1,9 @@
 import type { HidLink, InputListener } from "../link.ts";
 import type { Simulators } from "./index.ts";
-// DX5 II: its simulator has a file of its own; the DX9 Discrete simulator below still extends it.
+// DX5 II: its simulator has a file of its own.
 import { MockDx5IiLink } from "./topping-dx5-ii.ts";
-
-export { MockDx5IiLink };
+import { MockDx9DiscreteLink } from "./topping-dx9-discrete.ts";
+import { MockE50IiLink } from "./topping-e50-ii.ts";
 
 /** TOPPING simulators, by model id. Each model adds one line. */
 export const SIMULATORS: Simulators = {
@@ -114,9 +114,9 @@ export abstract class MockToppingLink implements HidLink {
   protected abstract handle(frame: ToppingFrame): void;
 }
 
-// PEQ configs as the E50 II, D900, DX9 Discrete and DX1 II simulators keep them.
+// PEQ configs as the D900 and DX1 II simulators keep them.
 
-/** One band of one channel, as a DX5 II stores it. */
+/** One band of one channel, as a TOPPING device stores it. */
 interface RawBand {
   enabled: boolean;
   /** 1 peaking, 2 low pass, 3 high pass, 4 low shelf, 5 high shelf. */
@@ -137,9 +137,6 @@ interface Config {
   bandsL: RawBand[];
   bandsR: RawBand[];
 }
-
-/** Preamp values for 0 dB and the few levels the invented configs use (official table). */
-const PREAMP = { "0": 0x2000000, "-2.5": 0x17ff21b, "-4": 0x1430ccb } as const;
 
 /** Invented: the flat bands of the simulated configs are spread over the range (a real device's empty band sits at 632 Hz). */
 const FLAT_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 12000, 16000];
@@ -164,162 +161,6 @@ function configWords(c: Config, bandCount = 11): number[] {
     for (const b of bands) words.push((Number(b.enabled) | (b.type << 8) | ((b.gain & 0xff) << 16)) >>> 0, b.freq, b.q);
   }
   return [...words, 0, 0, 0, 0];
-}
-
-// E50 II (docs/protocols/topping/e50-ii.md).
-
-const E50II = {
-  getSettings: 0x710c,
-  systemStatus: 0x7134,
-  screenState: 0x7135,
-  heartbeat: 0x7136,
-  mcuEqEnableState: 0x1204,
-} as const;
-
-/** Settings block words written by these commands (the settings dacctl exposes). */
-const E50II_FIELDS: Readonly<Record<number, number>> = {
-  0x7103: 10, // mute
-  0x7104: 11, // input
-  0x710a: 20, // screen brightness
-  0x710d: 23, // PCM filter
-  0x711a: 24, // DSD filter
-  0x711d: 26, // auto standby
-  0x7117: 29, // output level
-  0x7118: 33, // balance
-  0x7119: 34, // polarity
-  0x711b: 35, // auto screen-off
-  0x711c: 36, // resident display
-};
-
-/**
- * Simulated TOPPING E50 II. It answers the reads in docs/protocols/topping/e50-ii.md in the layouts the
- * official app parses, applies the writes dacctl sends and echoes setting writes with the same command and
- * value (what the official app waits for). Its settings and PEQ configs are invented.
- */
-export class MockE50IiLink extends MockToppingLink {
-  /** The settings block (49 words). Invented values; MCU firmware V1.56. */
-  readonly words: number[] = (() => {
-    const w = Array<number>(49).fill(0);
-    w[0] = 1; // on
-    w[9] = 100; // volume −50 dB (not exposed)
-    w[11] = 0; // input USB
-    w[12] = 2; // RCA + TRS (not exposed)
-    w[13] = 1; // PEQ on
-    w[14] = 1; // config EQ2
-    w[19] = 0; // UAC 2.0
-    w[20] = 1; // medium brightness
-    w[23] = 0; // F-1
-    w[24] = 0; // DSD F-1
-    w[26] = 10; // auto standby 10 min
-    w[27] = 6; // 192 kHz PCM
-    w[28] = 2; // PEQ on, EQ2
-    w[29] = 0; // low output level
-    w[31] = 0x0156; // MCU V1.56
-    w[35] = 10; // auto screen-off 10 s
-    w[43] = 15; // cycle ranges: every item
-    w[44] = 7;
-    w[45] = 63;
-    w[46] = 3;
-    w[47] = 15;
-    w[48] = 7;
-    return w;
-  })();
-  /** Invented configs; the 11th band (not shown for the E50 II) is off. */
-  readonly configs: Config[] = [
-    config("devconfig1", PREAMP["0"], {}),
-    config("Speakers", PREAMP["-4"], {
-      0: { enabled: true, type: 1, gain: 40, freq: 60, q: 7070 },
-      3: { enabled: true, type: 1, gain: -30, freq: 250, q: 14000 },
-      8: { enabled: true, type: 1, gain: 15, freq: 8000, q: 10000 },
-    }),
-    config("Headphones", PREAMP["-2.5"], { 6: { enabled: true, type: 1, gain: 25, freq: 2500, q: 12000 } }),
-  ];
-  heartbeats = 0;
-  /** Every write frame received: command and value. */
-  readonly writes: [number, number][] = [];
-
-  get current(): number {
-    return this.words[14];
-  }
-
-  protected handle(f: ToppingFrame): void {
-    if (f.type === WRITE_NACK) this.writes.push([f.cmd, f.data]);
-    const current = this.configs[this.current];
-    switch (f.cmd) {
-      case E50II.mcuEqEnableState:
-        this.reply(E50II.mcuEqEnableState, this.words[28] > 0 ? 1 : 0);
-        return;
-      case E50II.getSettings:
-        this.replyWords(E50II.getSettings, this.words);
-        this.reply(E50II.systemStatus, 0);
-        this.reply(E50II.screenState, 0);
-        return;
-      case UPLOAD:
-        if (f.type === READ_NACK) this.upload();
-        return;
-      case E50II.heartbeat:
-        this.heartbeats++;
-        return;
-      case SWITCH_MCU_CONFIG:
-        if (f.data === 0xffffffff) {
-          this.words[28] = 0;
-          this.words[13] = 0;
-        } else if (f.data < this.configs.length) {
-          this.words[14] = f.data;
-          this.words[28] = f.data + 1;
-          this.words[13] = 1;
-        }
-        this.reply(SWITCH_MCU_CONFIG, f.data);
-        return;
-      case 0x9c01:
-        current.preampL = f.data;
-        return;
-      case 0x9c02:
-        current.enabledL = f.data === 1;
-        return;
-      case 0x9c03:
-        current.preampR = f.data;
-        return;
-      case 0x9c04:
-        current.enabledR = f.data === 1;
-        return;
-    }
-    if (f.cmd >= 0x9101 && f.cmd <= 0x9b0a && f.type === WRITE_NACK) {
-      const band = ((f.cmd >> 8) & 0x0f) - 1;
-      const param = f.cmd & 0xff;
-      const b = (param <= 5 ? current.bandsL : current.bandsR)[band];
-      const value = f.data | 0;
-      switch ((param - 1) % 5) {
-        case 0:
-          b.type = value;
-          break;
-        case 1:
-          b.freq = value;
-          break;
-        case 2:
-          b.gain = value;
-          break;
-        case 3:
-          b.q = value;
-          break;
-        default:
-          b.enabled = value === 1;
-      }
-      return;
-    }
-    const word = E50II_FIELDS[f.cmd];
-    if (word !== undefined && f.type === WRITE_NACK) {
-      this.words[word] = f.data;
-      this.reply(f.cmd, f.data);
-    }
-  }
-
-  /** The PEQ config upload: count, index in use, then 78 frames per config. */
-  private upload(): void {
-    this.reply(UPLOAD, this.configs.length, 2, 0);
-    this.reply(UPLOAD, this.current, 2, 1);
-    for (const c of this.configs) this.replyWords(UPLOAD, configWords(c));
-  }
 }
 
 // D900 (docs/protocols/topping/d900.md).
@@ -494,77 +335,6 @@ export class MockD900Link extends MockToppingLink {
     this.reply(UPLOAD, this.configs.length, 2, 0);
     this.reply(UPLOAD, 0, 2, 1);
     for (const c of this.configs) this.replyWords(UPLOAD, configWords(c));
-  }
-}
-
-// DX9 Discrete (docs/protocols/topping/dx9-discrete.md).
-
-const DX9D = {
-  getSettings: 0x710c,
-  peqState: 0x7132,
-  mcuEqEnableState: 0x1204,
-} as const;
-
-/** Settings block words written by the DX9 Discrete's own commands (the others sit where the DX5 II's do). */
-const DX9D_FIELDS: Readonly<Record<number, number>> = {
-  0x7104: 11, // input
-  0x712b: 42, // crossfeed kind
-  0x712c: 43, // convolution room
-  0x712d: 44, // simple variant
-  0x7127: 51, // ambient light
-};
-
-/**
- * Simulated TOPPING DX9 Discrete. It speaks like the simulated DX5 II (same frames, PEQ configs and writes)
- * with the DX9 Discrete's 56-word settings block, where the PEQ switch (word 54) and the config in use
- * (word 55) live, and its own commands. Its settings and PEQ configs are invented. It sends its PEQ configs
- * in answer to the connect sequence's `agreementConfig`.
- */
-export class MockDx9DiscreteLink extends MockDx5IiLink {
-  /** The settings block (56 words). Invented values. */
-  override readonly words: number[] = (() => {
-    const w = Array<number>(56).fill(0);
-    w[0] = 1; // on
-    w[9] = 60; // volume −30 dB in 0.5 dB steps (not exposed)
-    w[11] = 0; // input USB
-    w[12] = 0; // output All (not exposed)
-    w[13] = 0; // low gain
-    w[14] = 0; // home screen Normal
-    w[15] = 0; // theme Aurora
-    w[17] = 0; // balance centre
-    w[19] = 0; // preamp mode (not exposed)
-    w[24] = 1; // UAC 2.0
-    w[25] = 1; // medium brightness
-    w[26] = 0; // English
-    w[27] = 2; // 48 kHz (sample rate number)
-    w[30] = 0xff; // every input in the rotation
-    w[31] = 0x0f; // the official default output options
-    w[42] = 2; // crossfeed off
-    w[46] = 0x46; // MCU firmware 0.46
-    w[51] = 1; // ambient light medium
-    return w;
-  })();
-
-  protected override handle(f: ToppingFrame): void {
-    switch (f.cmd) {
-      case DX9D.getSettings:
-        this.words[54] = this.peqOn;
-        this.words[55] = this.current;
-        break;
-      case MCU_EQ_CURRENT_CONFIG:
-        if (f.type === READ_NACK) this.reply(MCU_EQ_CURRENT_CONFIG, this.current);
-        return;
-      case DX9D.mcuEqEnableState:
-        if (f.type === READ_NACK) this.reply(DX9D.mcuEqEnableState, this.peqOn);
-        return;
-    }
-    const word = DX9D_FIELDS[f.cmd];
-    if (word !== undefined && f.type === WRITE_NACK) {
-      this.writes.push([f.cmd, f.data]);
-      this.words[word] = f.data;
-      return;
-    }
-    super.handle(f);
   }
 }
 

@@ -136,43 +136,81 @@ pub enum SettingId {
     /// `1` mutes the device's microphone input (its recording level), unlike [`SettingId::MicInput`], which turns
     /// the recording interface on or off.
     MicMute,
-    // DX5 II
-    /// The steps the volume moves in, such as 0.5 or 1 dB. Choices are per model.
-    VolumeStep,
-    /// Whether the device picks its input by itself (auto detect) or the user does. Choices are per model.
-    InputSwitchMode,
-    /// The inputs the device's buttons cycle through: a [`SettingKind::Mask`].
-    InputOptions,
-    /// The crossfeed settings ([`SettingId::Crossfeed`]) the device's buttons cycle through.
-    CrossfeedOptions,
-    /// The Bluetooth receiver: off, on, or on for the Bluetooth input only. Choices are per model.
-    BluetoothMode,
-    /// `1` lets the Bluetooth receiver use aptX.
-    BluetoothAptx,
-    /// Read only: `1` while a Bluetooth source is connected.
-    BluetoothConnected,
-    /// USB Audio Class the device enumerates as (1.0 or 2.0). Changing it makes the device reconnect.
+    // E50 II
+    /// The USB audio class the device enumerates as (UAC 2.0 or 1.0). Changing it makes the device drop off USB
+    /// and come back (TOPPING E50 II; dacctl expects the same of the DX5 II). Choices are per model.
     UacMode,
-    /// The level a classic VU meter shows as 0 dB. Choices are per model.
+    /// When the device's Bluetooth receiver is on, such as always, only on the Bluetooth input, or never (or just
+    /// off and on, or the TOPPING DX5 II's off, on, and on for the Bluetooth input only). Choices are per model.
+    BluetoothMode,
+    /// `1` allows the aptX codec on the device's Bluetooth receiver (the E50 II's: aptX Adaptive; the DX5 II's:
+    /// aptX).
+    BluetoothAptx,
+    /// Read only: whether a Bluetooth source is connected. Codes are per model ([`SettingKind::Status`]).
+    BluetoothConnected,
+    /// The ADAT sample-rate mode of the optical input (channels per frame). Choices are per model.
+    AdatRate,
+    /// The channel pair the optical input takes from an ADAT stream. Choices are per model.
+    AdatChannel,
+    /// What one press of the device's key does (TOPPING E50 II: SEL). Choices are per model.
+    KeyAction,
+    /// What a double press of the device's key does. Choices are per model.
+    KeyDoubleAction,
+    /// What the remote's first custom button (C1) does. Choices are per model.
+    RemoteC1Action,
+    /// What the remote's second custom button (C2) does. Choices are per model.
+    RemoteC2Action,
+    /// The inputs ([`SettingId::Input`]) the device's buttons (and its automatic input switching) cycle through: a
+    /// [`SettingKind::Mask`].
+    InputOptions,
+    /// The screen brightness levels the device's buttons cycle through.
+    BrightnessOptions,
+    /// The DSD filters ([`SettingId::DsdFilter`]) the device's buttons cycle through.
+    DsdFilterOptions,
+    // DX9 Discrete
+    /// How far one step of the device's volume knob goes, such as 0.5 dB or 1 dB. Choices are per model.
+    VolumeStep,
+    /// Whether the device switches inputs by itself when a signal comes (auto) or only when told (manual).
+    /// Choices are per model.
+    InputSwitchMode,
+    /// Phase of the I²S (IIS) input. Choices are per model (standard, inverted).
+    I2sPhase,
+    /// Channel order of DSD on the I²S (IIS) input. Choices are per model (standard, swapped).
+    I2sDsdChannel,
+    /// Polarity of the I²S (IIS) input's DSD mute signal. Choices are per model.
+    I2sDsdMute,
+    /// `1` lets DSD pass without the device's DSP.
+    DsdBypass,
+    /// The output level a classic VU meter's 0 dB stands for, such as +4 dBu. Choices are per model.
     VuMeterReference,
-    /// Where the device's screen shows its level meter. Choices are per model.
+    /// The look of the device's VU meter. Choices are per model.
+    VuMeterStyle,
+    /// The level meter (bar) the device's screen shows, or where it shows it (TOPPING DX5 II: VU Bar). Choices
+    /// are per model.
     LevelMeter,
-    /// What the screen shows once it turns itself off. Choices are per model.
-    ScreenOffDisplay,
-    /// What turns the device on and off: a signal, a 12 V trigger input, or nothing. Choices are per model.
+    /// Orientation or arrangement of the device's screen, such as normal or inverted. Choices are per model.
+    ScreenMode,
+    /// The device's power trigger: what switches it, and the equipment on its 12 V trigger, on and off, such as
+    /// an audio signal, a 12 V trigger input, or nothing (TOPPING DX9 Discrete, DX5 II: Signal, 12V, Off).
+    /// Choices are per model.
     PowerTrigger,
-    /// What the device's 12 V trigger output follows, such as its power or its line output. Choices are per model.
-    TriggerOutput,
     /// Whether the device keeps a volume per input, per output, or one for all. Choices are per model.
     VolumeMemory,
     /// Whether the device keeps an EQ choice per input, per output, or one for all. Choices are per model.
     EqMemory,
+    /// What the remote control's button A does. Choices are per model.
+    RemoteButtonA,
+    /// What the remote control's button B does. Choices are per model.
+    RemoteButtonB,
+    // DX5 II
+    /// The crossfeed settings ([`SettingId::Crossfeed`]) the device's buttons cycle through.
+    CrossfeedOptions,
+    /// What the screen shows once it turns itself off. Choices are per model.
+    ScreenOffDisplay,
+    /// What the device's 12 V trigger output follows, such as its power or its line output. Choices are per model.
+    TriggerOutput,
     /// Whether the device keeps a crossfeed choice per input, per output, or one for all. Choices are per model.
     CrossfeedMemory,
-    /// What the remote's A button does. Choices are per model.
-    RemoteButtonA,
-    /// What the remote's B button does. Choices are per model.
-    RemoteButtonB,
     /// Mode of the S/PDIF (optical and coaxial) receiver. Choices are per model.
     SpdifMode,
     /// How readily the device's DC protection trips. Choices are per model.
@@ -180,7 +218,7 @@ pub enum SettingId {
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 82] = [
+    pub const ALL: [SettingId; 96] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -243,25 +281,41 @@ impl SettingId {
         SettingId::RemoteLrMode,
         SettingId::RemoteMuteMode,
         SettingId::MicMute,
-        // DX5 II
-        SettingId::VolumeStep,
-        SettingId::InputSwitchMode,
-        SettingId::InputOptions,
-        SettingId::CrossfeedOptions,
+        // E50 II
+        SettingId::UacMode,
         SettingId::BluetoothMode,
         SettingId::BluetoothAptx,
         SettingId::BluetoothConnected,
-        SettingId::UacMode,
+        SettingId::AdatRate,
+        SettingId::AdatChannel,
+        SettingId::KeyAction,
+        SettingId::KeyDoubleAction,
+        SettingId::RemoteC1Action,
+        SettingId::RemoteC2Action,
+        SettingId::InputOptions,
+        SettingId::BrightnessOptions,
+        SettingId::DsdFilterOptions,
+        // DX9 Discrete
+        SettingId::VolumeStep,
+        SettingId::InputSwitchMode,
+        SettingId::I2sPhase,
+        SettingId::I2sDsdChannel,
+        SettingId::I2sDsdMute,
+        SettingId::DsdBypass,
         SettingId::VuMeterReference,
+        SettingId::VuMeterStyle,
         SettingId::LevelMeter,
-        SettingId::ScreenOffDisplay,
+        SettingId::ScreenMode,
         SettingId::PowerTrigger,
-        SettingId::TriggerOutput,
         SettingId::VolumeMemory,
         SettingId::EqMemory,
-        SettingId::CrossfeedMemory,
         SettingId::RemoteButtonA,
         SettingId::RemoteButtonB,
+        // DX5 II
+        SettingId::CrossfeedOptions,
+        SettingId::ScreenOffDisplay,
+        SettingId::TriggerOutput,
+        SettingId::CrossfeedMemory,
         SettingId::SpdifMode,
         SettingId::DcDetectSensitivity,
     ];
@@ -331,25 +385,41 @@ impl SettingId {
             SettingId::RemoteLrMode => "remote_lr_mode",
             SettingId::RemoteMuteMode => "remote_mute_mode",
             SettingId::MicMute => "mic_mute",
-            // DX5 II
-            SettingId::VolumeStep => "volume_step",
-            SettingId::InputSwitchMode => "input_switch_mode",
-            SettingId::InputOptions => "input_options",
-            SettingId::CrossfeedOptions => "crossfeed_options",
+            // E50 II
+            SettingId::UacMode => "uac_mode",
             SettingId::BluetoothMode => "bluetooth_mode",
             SettingId::BluetoothAptx => "bluetooth_aptx",
             SettingId::BluetoothConnected => "bluetooth_connected",
-            SettingId::UacMode => "uac_mode",
+            SettingId::AdatRate => "adat_rate",
+            SettingId::AdatChannel => "adat_channel",
+            SettingId::KeyAction => "key_action",
+            SettingId::KeyDoubleAction => "key_double_action",
+            SettingId::RemoteC1Action => "remote_c1_action",
+            SettingId::RemoteC2Action => "remote_c2_action",
+            SettingId::InputOptions => "input_options",
+            SettingId::BrightnessOptions => "brightness_options",
+            SettingId::DsdFilterOptions => "dsd_filter_options",
+            // DX9 Discrete
+            SettingId::VolumeStep => "volume_step",
+            SettingId::InputSwitchMode => "input_switch_mode",
+            SettingId::I2sPhase => "i2s_phase",
+            SettingId::I2sDsdChannel => "i2s_dsd_channel",
+            SettingId::I2sDsdMute => "i2s_dsd_mute",
+            SettingId::DsdBypass => "dsd_bypass",
             SettingId::VuMeterReference => "vu_meter_reference",
+            SettingId::VuMeterStyle => "vu_meter_style",
             SettingId::LevelMeter => "level_meter",
-            SettingId::ScreenOffDisplay => "screen_off_display",
+            SettingId::ScreenMode => "screen_mode",
             SettingId::PowerTrigger => "power_trigger",
-            SettingId::TriggerOutput => "trigger_output",
             SettingId::VolumeMemory => "volume_memory",
             SettingId::EqMemory => "eq_memory",
-            SettingId::CrossfeedMemory => "crossfeed_memory",
             SettingId::RemoteButtonA => "remote_button_a",
             SettingId::RemoteButtonB => "remote_button_b",
+            // DX5 II
+            SettingId::CrossfeedOptions => "crossfeed_options",
+            SettingId::ScreenOffDisplay => "screen_off_display",
+            SettingId::TriggerOutput => "trigger_output",
+            SettingId::CrossfeedMemory => "crossfeed_memory",
             SettingId::SpdifMode => "spdif_mode",
             SettingId::DcDetectSensitivity => "dc_detect_sensitivity",
         }
@@ -456,16 +526,20 @@ pub enum ActionId {
     SceneRecall,
     /// Stores the current state as a scene, in the device's flash. The value picks the scene.
     SceneSave,
-    // DX5 II
-    /// Forgets the Bluetooth sources the device has paired with. They must pair again.
+    // E50 II
+    /// Presses the device's key as a finger would (TOPPING E50 II: SEL), running whatever is assigned to it. The
+    /// value picks the press (one or two clicks).
+    SelPress,
+    /// Clears every Bluetooth pairing the device remembers (TOPPING E50 II, DX5 II). Cannot be taken back.
     BtPairingClear,
 }
 
 impl ActionId {
-    pub const ALL: [ActionId; 3] = [
+    pub const ALL: [ActionId; 4] = [
         ActionId::SceneRecall,
         ActionId::SceneSave,
-        // DX5 II
+        // E50 II
+        ActionId::SelPress,
         ActionId::BtPairingClear,
     ];
 
@@ -474,7 +548,8 @@ impl ActionId {
         match self {
             ActionId::SceneRecall => "scene_recall",
             ActionId::SceneSave => "scene_save",
-            // DX5 II
+            // E50 II
+            ActionId::SelPress => "sel_press",
             ActionId::BtPairingClear => "bt_pairing_clear",
         }
     }
