@@ -100,6 +100,7 @@ devices/
   moondrop/ mod.rs     MODELS, UNSUPPORTED, VENDOR_ID
             hid.rs     MOONDROP HID 프로토콜 (드라이버 `MoondropDriver`, 모델별 `Profile`)
             dha15.rs   모델 정의 (MOONDROP `Profile`)
+            ktmicro.rs MOONDROP KTMicro 레지스터 프로토콜 (드라이버 `KtmicroDriver`, 모델별 `Profile`. CHU II DSP, OLD FASHIONED)
 ```
 
 모델마다 `DeviceModel.verified`가 있습니다. 실기기 검증(L3)을 마친 모델만 `true`입니다 ([장비 지원 단계](#장비-지원-단계)).

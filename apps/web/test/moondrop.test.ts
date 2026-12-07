@@ -1,7 +1,7 @@
-import { beforeAll, describe, expect, it } from "vitest";
-import { Driver, models, type Update } from "../wasm/dacctl_wasm.js";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { Driver, hidFilters, identify, models, type Update } from "../wasm/dacctl_wasm.js";
 import { findSimulator } from "../src/mocks/index.ts";
-import { MockMoondropLink, MockMoondropParamLink, type MoondropParamSimOptions, type MoondropSimOptions } from "../src/mocks/moondrop.ts";
+import { MockKtmicroLink, MockMoondropLink, MockMoondropParamLink, type MoondropParamSimOptions, type MoondropSimOptions } from "../src/mocks/moondrop.ts";
 import { warningText } from "../src/core-text.ts";
 import { hex, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
@@ -133,7 +133,8 @@ describe("Session with a MOONDROP HID device", () => {
     expect(updates).toEqual([]);
   });
 
-  it("has a simulator for every MOONDROP model, each of which connects", async () => {
+  // KTMicro devices settle 200 ms after each of their ten reads.
+  it("has a simulator for every MOONDROP model, each of which connects", { timeout: 20_000 }, async () => {
     const ids = models()
       .filter((m) => m.vendor === "MOONDROP")
       .map((m) => m.id);
@@ -143,6 +144,12 @@ describe("Session with a MOONDROP HID device", () => {
       "moondrop.freedsp-pro",
       "moondrop.freedsp-mini",
       "moondrop.dha15",
+      "moondrop.rays",
+      "moondrop.marigold",
+      "moondrop.position",
+      "moondrop.es-combo",
+      "moondrop.chu-ii-dsp",
+      "moondrop.old-fashioned",
       "moondrop.mm3a",
       "moondrop.gm01-pro",
       "moondrop.gm01",
@@ -153,6 +160,230 @@ describe("Session with a MOONDROP HID device", () => {
       expect(await session.init(), id).toBe(0);
       expect(session.driver.eq(), id).toBeDefined();
     }
+  });
+});
+
+describe("Session with a MOONDROP gaming IEM (RAYS, Marigold, POSITION, E.S. combo)", () => {
+  const GAMING = ["moondrop.rays", "moondrop.marigold", "moondrop.position", "moondrop.es-combo"];
+
+  it("offers no shelves, as the official editor, and the official presets plus the PEQ slot", () => {
+    const byId = new Map(models().map((m) => [m.id, m]));
+    for (const id of GAMING) expect(byId.get(id)!.eq!.filterTypes, id).toEqual(["peaking", "low_pass", "high_pass"]);
+    expect(byId.get("moondrop.rays")!.eq!.devicePresets).toEqual({ editable: [7] });
+    expect(byId.get("moondrop.es-combo")!.eq!.devicePresets).toEqual({ editable: [4] });
+    const presets = (id: string) => {
+      const kind = byId.get(id)!.settings.find((s) => s.key === "eq_preset")!.kind;
+      return kind.type === "choice" ? kind.choices.map((c) => [c.value, c.label]) : [];
+    };
+    expect(presets("moondrop.rays")).toEqual([
+      [0, "Default"],
+      [3, "FPS1"],
+      [4, "FPS2"],
+      [1, "Music game"],
+      [2, "Triple A game"],
+      [7, "Custom"],
+    ]);
+    expect(presets("moondrop.marigold")).toEqual([
+      [0, "Default"],
+      [1, "Triple A game"],
+      [2, "FPS"],
+      [7, "Custom"],
+    ]);
+    expect(presets("moondrop.position")).toEqual([
+      [0, "Default"],
+      [7, "Custom"],
+    ]);
+    expect(presets("moondrop.es-combo")).toEqual([
+      [0, "FPS1"],
+      [1, "FPS2"],
+      [2, "Movie and 3A game"],
+      [3, "Music game"],
+      [4, "Custom"],
+    ]);
+  });
+
+  it("reads a RAYS like the official app and chooses its presets", async () => {
+    const { link, session, sent } = connect("moondrop.rays", { index: 0, indexes: [0, 1, 2, 3, 4, 7] });
+    expect(await session.init()).toBe(0);
+    expect(sent()).toEqual(["80 0C 00", "80 0F 00", ...BAND_READS, "80 23 00", "80 03 00"].map(padded));
+    expect(session.driver.value("eq_preset")).toBe(0);
+    const before = sent().length;
+    await session.set("eq_preset", 3);
+    expect(sent().slice(before, before + 4)).toEqual(["01 0F 01 03", "01 23 02 00 00", "01 03 02 00 00", "01 01 00"].map(padded));
+    expect(link.index).toBe(3);
+  });
+
+  it("leaves the pre-gain alone on a RAYS before firmware 0.2", async () => {
+    const { session, sent } = connect("moondrop.rays", { firmware: "0.1", indexes: [0, 1, 2, 3, 4, 7] });
+    await session.init();
+    await session.setEq(session.driver.eq()!);
+    await session.set("eq_preset", 4);
+    expect(sent().filter((f) => f.startsWith("80 23") || f.startsWith("01 23"))).toEqual([]);
+  });
+
+  it("applies an E.S. combo EQ into PEQ slot 4, and chooses its presets and Custom", async () => {
+    const { link, session, sent } = connect("moondrop.es-combo", { peqIndex: 4, index: 0, indexes: [0, 1, 2, 3, 4] });
+    await session.init();
+    expect(session.driver.eq()!.preset).toBe(0);
+    let before = sent().length;
+    const eq = session.driver.eq()!;
+    eq.bands[0] = { freqHz: 25, q: 0.5, gainDb: 0, filter: "high_pass" };
+    eq.bands[1] = { freqHz: 250, q: 1.41, gainDb: -3.2, filter: "peaking" };
+    eq.preampDb = -2.5;
+    await session.setEq(eq);
+    const frames = sent().slice(before);
+    expect(frames[0]).toBe(padded("01 0F 01 04"));
+    // Every band frame names slot 4 in byte 35. High pass 25 Hz, Q 0.5; peaking 250 Hz, Q 1.41, -3.2 dB: the official app's bytes.
+    expect(frames.slice(1, 9).every((f) => f.split(" ")[35] === "04")).toBe(true);
+    expect(frames[1]).toBe(
+      padded("01 09 21 00 00 00 00 7F 39 E5 3F 01 8D 35 80 7F 39 E5 3F 64 6D CA 7F 66 87 35 C0 19 00 80 00 00 00 05 00 04"),
+    );
+    expect(frames[2]).toBe(
+      padded("01 09 21 00 01 00 00 25 06 DD 3F 2C 59 E7 80 D3 FB 3F 3F D4 A6 18 7F 08 FE E2 C0 FA 00 69 01 CD FC 02 00 04"),
+    );
+    // No band boosts: pre-gain 0.
+    expect(frames.slice(9, 13)).toEqual(["01 0A 04 00 00 FF FF", "01 23 02 00 00", "01 03 02 80 FD", "01 01 00"].map(padded));
+    expect(link.index).toBe(4);
+    expect(session.driver.eq()!.preset).toBe(4);
+
+    before = sent().length;
+    await session.set("eq_preset", 2);
+    expect(sent().slice(before, before + 4)).toEqual(["01 0F 01 02", "01 23 02 00 00", "01 03 02 00 00", "01 01 00"].map(padded));
+    expect(link.index).toBe(2);
+    before = sent().length;
+    await session.set("eq_preset", 4);
+    expect(sent()[before]).toBe(padded("01 0F 01 04"));
+    expect(link.index).toBe(4);
+  });
+
+  it("refuses shelves, sending nothing", async () => {
+    for (const id of GAMING) {
+      const { session, sent } = connect(id, id === "moondrop.es-combo" ? { peqIndex: 4 } : {});
+      await session.init();
+      const before = sent().length;
+      const eq = session.driver.eq()!;
+      eq.bands[0] = { freqHz: 105, q: 0.7, gainDb: 4.5, filter: "low_shelf" };
+      await expect(session.setEq(eq), id).rejects.toThrow(/no low shelf filter/);
+      expect(sent(), id).toHaveLength(before);
+    }
+  });
+});
+
+/** A KTMicro register frame as listed in docs/protocols/moondrop/ktmicro.md, zero-padded to the 63-byte output report. */
+const KT_READS = Array.from({ length: 10 }, (_, i) => `${(0x26 + i).toString(16).toUpperCase()} 00 00 00 52 00 00 00 00 00`);
+
+describe("Session with a MOONDROP KTMicro register device", () => {
+  // Every frame settles 200 ms and a reply may take 2 s: run them on a fake clock.
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** Waits for a session call, moving the fake clock along. */
+  async function run<T>(promise: Promise<T>): Promise<T> {
+    let done = false;
+    promise.then(
+      () => (done = true),
+      () => (done = true),
+    );
+    while (!done) await vi.advanceTimersByTimeAsync(20);
+    return promise;
+  }
+
+  function connectKt(modelId: string, echoAddress = true) {
+    const link = new MockKtmicroLink(echoAddress);
+    const session = new Session(link, new Driver(modelId));
+    return { link, session, sent: () => link.sent.map(hex) };
+  }
+
+  it("reads the ten band registers like the official app, every frame padded to the output report", async () => {
+    for (const id of ["moondrop.chu-ii-dsp", "moondrop.old-fashioned"]) {
+      const { session, sent } = connectKt(id);
+      expect(await run(session.init()), id).toBe(0);
+      expect(sent(), id).toEqual(KT_READS.map(padded));
+      const eq = session.driver.eq()!;
+      expect(eq.bands.map((b) => b.freqHz)).toEqual([20, 112, 632, 3557, 20000]);
+      expect(eq.bands.every((b) => b.q === 0.707 && b.gainDb === 0 && b.filter === "peaking")).toBe(true);
+      expect(eq.preampDb).toBe(0);
+      expect(session.driver.firmware).toBeUndefined();
+    }
+  });
+
+  it("applies an EQ with the official register writes and one save, then reads it back", async () => {
+    const { link, session, sent } = connectKt("moondrop.chu-ii-dsp");
+    await run(session.init());
+    const before = sent().length;
+    const eq = session.driver.eq()!;
+    eq.bands[0] = { freqHz: 105, q: 0.7, gainDb: 2.5, filter: "peaking" };
+    eq.bands[1] = { freqHz: 250, q: 1.41, gainDb: -3.2, filter: "peaking" };
+    await run(session.setEq(eq));
+    const frames = sent().slice(before);
+    expect(frames.slice(0, 11)).toEqual(
+      [
+        "26 00 00 00 57 00 19 00 69 00",
+        "27 00 00 00 57 00 BC 02 00 00",
+        "28 00 00 00 57 00 E0 FF FA 00",
+        "29 00 00 00 57 00 82 05 00 00",
+        "2A 00 00 00 57 00 00 00 78 02",
+        "2B 00 00 00 57 00 C3 02 00 00",
+        "2C 00 00 00 57 00 00 00 E5 0D",
+        "2D 00 00 00 57 00 C3 02 00 00",
+        "2E 00 00 00 57 00 00 00 20 4E",
+        "2F 00 00 00 57 00 C3 02 00 00",
+        "00 00 00 00 53 00 00 00 00 00",
+      ].map(padded),
+    );
+    expect(frames.slice(11)).toEqual(KT_READS.map(padded));
+    expect(link.saves).toBe(1);
+    expect([link.band(0), link.band(1)]).toEqual([
+      { gain: 25, freq: 105, q: 700 },
+      { gain: -32, freq: 250, q: 1410 },
+    ]);
+    // Read back from the device: the cut comes from byte 6 alone (the simulator leaves byte 7 at 00).
+    const read = session.driver.eq()!;
+    expect(read.bands[0]).toEqual({ freqHz: 105, q: 0.7, gainDb: 2.5, filter: "peaking" });
+    expect(read.bands[1]).toEqual({ freqHz: 250, q: 1.41, gainDb: -3.2, filter: "peaking" });
+  });
+
+  it("refuses an EQ outside the model's ranges, sending nothing", async () => {
+    const chu = connectKt("moondrop.chu-ii-dsp");
+    const old = connectKt("moondrop.old-fashioned");
+    await run(chu.session.init());
+    await run(old.session.init());
+    const before = chu.sent().length;
+    const lowQ = chu.session.driver.eq()!;
+    lowQ.bands[2].q = 0.15;
+    await expect(run(chu.session.setEq(lowQ))).rejects.toThrow(/Q must be 0.2 to 10/);
+    for (const change of [{ gainDb: 3.5 }, { gainDb: -12.5 }, { filter: "low_shelf" as const }]) {
+      const eq = chu.session.driver.eq()!;
+      Object.assign(eq.bands[1], change);
+      await expect(run(chu.session.setEq(eq))).rejects.toThrow(/band 2/);
+    }
+    const preamp = chu.session.driver.eq()!;
+    preamp.preampDb = -1;
+    await expect(run(chu.session.setEq(preamp))).rejects.toThrow(/preamp/);
+    expect(chu.sent()).toHaveLength(before);
+    // The OLD FASHIONED takes Q down to 0.1, the official app's default.
+    await run(old.session.setEq(lowQ));
+    expect(old.link.band(2).q).toBe(150);
+  });
+
+  it("leaves the EQ unknown and writes nothing when replies lack the register address", async () => {
+    const { link, session, sent } = connectKt("moondrop.old-fashioned", false);
+    expect(await run(session.init())).toBe(10);
+    // Each read sent twice (one retry), never written.
+    expect(sent()).toEqual(KT_READS.flatMap((f) => [f, f]).map(padded));
+    expect(session.driver.eq()).toBeUndefined();
+    const flat = { preampDb: 0, bands: [20, 112, 632, 3557, 20000].map((freqHz) => ({ freqHz, q: 0.707, gainDb: 0, filter: "peaking" as const })) };
+    await expect(run(session.setEq(flat))).rejects.toThrow(/not known yet/);
+    expect(link.saves).toBe(0);
+    expect(sent().every((f) => f.slice(12, 14) === "52")).toBe(true);
+  });
+
+  it("identifies the CHU II DSP only by its product string under the KTMicro id it shares", () => {
+    expect(identify(0x31b2, 0x0113, "Chu2 DSP")).toBe("moondrop.chu-ii-dsp");
+    expect(identify(0x31b2, 0x0113, "Kiwi Ears-Allegro Mini")).toBeUndefined();
+    expect(identify(0x31b2, 0x0113, "")).toBeUndefined();
+    expect(identify(0x35d8, 0x0122, "")).toBe("moondrop.old-fashioned");
+    expect(hidFilters()).toContainEqual({ vendorId: 0x31b2, productId: 0x0113 });
   });
 });
 

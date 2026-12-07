@@ -102,6 +102,9 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 ### MOONDROP
 
 프로토콜: [MOONDROP HID](moondrop/hid.md) (`hid.rs`, 리포트 `0x4B`, 공식 웹앱 MOONDROP HUB). 코어: `crates/dacctl-core/src/devices/moondrop/`.
+
+프로토콜: [MOONDROP KTMicro 레지스터](moondrop/ktmicro.md) (`ktmicro.rs`, 리포트 `0x4B`의 10바이트 레지스터 프레임, 같은 공식 웹앱): CHU II DSP, OLD FASHIONED.
+
 프로토콜: [MOONDROP 파라미터 HID](moondrop/param-hid.md) (`param_hid.rs`, 같은 리포트와 프레임, 밴드 값만 보내고 계수는 장치가 계산): MM3A, GM01 Pro, GM01.
 
 | 모델 | 전송 | 문서 | 단계 | 검증 |
@@ -111,6 +114,12 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | FREEDSP PRO | USB HID | [moondrop/freedsp-pro.md](moondrop/freedsp-pro.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 5개, 8밴드 PEQ와 필터 종류, 전체 게인, 펌웨어 0.6부터 자동 프리게인, 장치에 저장) | Unverified |
 | FreeDSP Mini | USB HID | [moondrop/freedsp-mini.md](moondrop/freedsp-mini.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 5개, 8밴드 PEQ와 필터 종류, 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
 | DHA15 | USB HID | [moondrop/dha15.md](moondrop/dha15.md) | L2 구현 (공식 웹앱 1.11.2 기준: 8밴드 PEQ와 필터 종류, 전체 게인, 자동 프리게인(쓰기만), 장치에 저장) | Unverified |
+| RAYS | USB HID | [moondrop/rays.md](moondrop/rays.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 5개, 8밴드 PEQ(셸프 없음), 전체 게인, 펌웨어 0.2부터 자동 프리게인, 장치에 저장) | Unverified |
+| Marigold | USB HID | [moondrop/marigold.md](moondrop/marigold.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 3개, 8밴드 PEQ(셸프 없음), 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| POSITION | USB HID | [moondrop/position.md](moondrop/position.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 1개, 8밴드 PEQ(셸프 없음), 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| E.S. combo | USB HID | [moondrop/es-combo.md](moondrop/es-combo.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 4개, PEQ 칸 4, 8밴드 PEQ(셸프 없음), 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| CHU II DSP | USB HID | [moondrop/chu-ii-dsp.md](moondrop/chu-ii-dsp.md) | L2 구현 (공식 웹앱 1.11.2 기준, KTMicro 레지스터: 5밴드 PEQ 피킹만, 장치에 저장. KTMicro 공용 id `0x31B2:0x0113`이면서 product string "Chu2 DSP"인 장치만) | Unverified |
+| OLD FASHIONED | USB HID | [moondrop/old-fashioned.md](moondrop/old-fashioned.md) | L2 구현 (공식 웹앱 1.11.2 기준, KTMicro 레지스터: 5밴드 PEQ 피킹만, 장치에 저장) | Unverified |
 | MM3A | USB HID | [moondrop/mm3a.md](moondrop/mm3a.md) | L2 구현 (공식 웹앱 1.11.2 기준: 액티브 스피커, 장치 프리셋 4개(PEQ 겹치기), 8밴드 PEQ와 필터 종류, 자동 프리게인, 장치에 저장. 펌웨어 1.2.3 미만이면 EQ 없음) | Unverified |
 | GM01 Pro | USB HID (2.4 GHz 수신기) | [moondrop/gm01-pro.md](moondrop/gm01-pro.md) | L2 구현 (공식 웹앱 1.11.2 기준: 무선 게이밍 헤드셋, 10밴드 PEQ와 필터 종류, 자동 프리게인, 장치에 저장, 단계마다 헤드셋 연결 확인) | Unverified |
 | GM01 | USB HID (2.4 GHz 수신기) | [moondrop/gm01.md](moondrop/gm01.md) | L2 구현 (GM01 Pro와 같음) | Unverified |
@@ -122,6 +131,7 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 - [WalkPlay HID](walkplay/hid.md): NiceHCK Octave 등 여러 브랜드의 DSP 동글이 쓰는 리포트 `0x4B` 프로토콜
 - [FiiO HID](fiio/hid.md): FiiO BTR25 등 FiiO·JadeAudio·SNOWSKY 장비가 쓰는 프로토콜 (`AA 0A` / `BB 0B` 프레임, CRC-8, 리포트 `0x07` 등). 장치는 product string으로 식별
 - [MOONDROP HID](moondrop/hid.md): MOONDROP HUB가 MOONRIVER3, DAWN PRO 2, FREEDSP PRO, FreeDSP Mini, DHA15 등에 쓰는 리포트 `0x4B` 프로토콜 (WalkPlay HID에서 갈라진 형태, 패딩한 프레임, EQ 번호와 자동 프리게인)
+- [MOONDROP KTMicro 레지스터](moondrop/ktmicro.md): MOONDROP HUB가 CHU II DSP, OLD FASHIONED에 쓰는 리포트 `0x4B`의 10바이트 레지스터 프레임 (밴드 레지스터 `0x26` ~ `0x2F` 읽기·쓰기와 저장만)
 - [MOONDROP 파라미터 HID](moondrop/param-hid.md): MOONDROP HUB가 MM3A 스피커와 Gaming Maestro 헤드셋(GM01 Pro, GM01)에 쓰는 같은 계열의 프로토콜 (밴드 값만 보내고 계수는 장치가 계산, 스피커의 펌웨어 조건, 헤드셋의 단계별 연결 확인)
 
 ## 작성 규칙
