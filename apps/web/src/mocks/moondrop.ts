@@ -12,6 +12,12 @@ export const SIMULATORS: Simulators = {
   "moondrop.freedsp-mini": { create: () => new MockMoondropLink({ indexes: FREEDSP_INDEXES }) },
   // No EQ index; the official app never reads its pre-gain.
   "moondrop.dha15": { create: () => new MockMoondropLink({ eqIndex: false }) },
+  // Starts on its built-in "Default" preset, firmware 0.6 (past its pre-gain gate, 0.2).
+  "moondrop.rays": { create: () => new MockMoondropLink({ index: 0, indexes: [0, 1, 2, 3, 4, 7] }) },
+  "moondrop.marigold": { create: () => new MockMoondropLink({ indexes: [0, 1, 2, 7] }) },
+  "moondrop.position": { create: () => new MockMoondropLink({ indexes: [0, 7] }) },
+  // PEQ in slot 4, after its four presets; starts on its built-in "FPS1" preset.
+  "moondrop.es-combo": { create: () => new MockMoondropLink({ peqIndex: 4, index: 0, indexes: [0, 1, 2, 3, 4] }) },
 };
 
 /** The FREEDSP PRO's and FreeDSP Mini's presets (0–4) and PEQ slot (7). */
@@ -26,8 +32,10 @@ export interface MoondropSimOptions {
   firmware?: string;
   /** Whether it has an EQ index (`0x0F`): without one it neither answers nor takes it (DHA15). */
   eqIndex?: boolean;
-  /** EQ index at start: the PEQ slot (7) unless given. */
+  /** EQ index at start: the PEQ slot unless given. */
   index?: number;
+  /** EQ index of the PEQ slot, also byte 35 of its band replies (made up: the official app does not read it): 7 unless given (E.S. combo: 4). */
+  peqIndex?: number;
   /** EQ indexes it takes; writes of others are ignored. Every index when left out. */
   indexes?: number[];
 }
@@ -69,7 +77,8 @@ export class MockMoondropLink implements HidLink {
   private listeners = new Set<InputListener>();
 
   constructor(options: MoondropSimOptions = {}) {
-    this.options = { firmware: "0.6", eqIndex: true, index: 7, indexes: [], ...options };
+    const peqIndex = options.peqIndex ?? 7;
+    this.options = { firmware: "0.6", eqIndex: true, index: peqIndex, indexes: [], peqIndex, ...options };
     this.index = this.options.index;
   }
 
@@ -129,7 +138,7 @@ export class MockMoondropLink implements HidLink {
         r.splice(0, 7, 0x80, 0x09, 0x02, 0x00, b4, 0, 0);
         r.splice(7, 20, ...band.coefficients);
         r.splice(27, 7, ...le16(band.freq), ...le16(band.q), ...le16(band.gain), band.type);
-        r[35] = 7;
+        r[35] = this.options.peqIndex;
         return this.emit(r);
       }
       case 0x23:

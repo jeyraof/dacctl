@@ -3,10 +3,14 @@
 
 pub mod dawn_pro_2;
 pub mod dha15;
+pub mod es_combo;
 pub mod freedsp_mini;
 pub mod freedsp_pro;
 pub mod hid;
+pub mod marigold;
 pub mod moonriver_3;
+pub mod position;
+pub mod rays;
 
 use crate::model::{DeviceModel, UnsupportedModel};
 
@@ -22,6 +26,10 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &freedsp_pro::FREEDSP_PRO,
     &freedsp_mini::FREEDSP_MINI,
     &dha15::DHA15,
+    &rays::RAYS,
+    &marigold::MARIGOLD,
+    &position::POSITION,
+    &es_combo::ES_COMBO,
 ];
 
 /// MOONDROP models dacctl does not support, with the reason, in the order the web app lists them. None yet;

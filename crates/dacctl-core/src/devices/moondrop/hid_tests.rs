@@ -541,3 +541,6 @@ fn values_are_rounded_as_in_the_official_app() {
     }
     assert_eq!(fixed_8_8(quantize(-128.0, PRE_GAIN_LIMITS)), -32768);
 }
+
+#[path = "gaming_iems_tests.rs"]
+mod gaming_iems;
