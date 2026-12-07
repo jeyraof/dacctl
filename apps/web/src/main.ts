@@ -10,6 +10,17 @@ import init, {
   unsupportedModels,
 } from "../wasm/dacctl_wasm.js";
 import { modelParams, track, unsupportedParams } from "./analytics.ts";
+import {
+  chosenLine,
+  connectErrorNotice,
+  connectFailedNotice,
+  count,
+  deviceText,
+  errorText,
+  hex4,
+  noDeviceNotice,
+  openFailedNotice,
+} from "./connect-text.ts";
 import { type Control, createControl } from "./controls.ts";
 import { unsupportedText, warningText } from "./core-text.ts";
 import { createDeviceList, deviceImage, verifiedMark } from "./devices.ts";
@@ -18,13 +29,14 @@ import { lang, t, tNodes } from "./i18n.ts";
 import { setTip } from "./icons.ts";
 import { type HidLink, WebHidLink } from "./link.ts";
 import { demoName, findSimulator } from "./mocks/index.ts";
+import { environmentLine, platformDetails, platformOf } from "./platform.ts";
 import { isPlainClick, startRouter } from "./router.ts";
 import { createSite, modelPath } from "./routes.ts";
 import { deviceTitle } from "./seo.ts";
 import { type LogEntry, Session, SessionError } from "./session.ts";
 import { setupShell } from "./shell.ts";
 import { reportUrl } from "./site-config.ts";
-import { type HidBlocker, hidBlocker, hidBlockerText } from "./support.ts";
+import { type HidBlocker, hidBlocker, hidBlockerLog, hidBlockerText } from "./support.ts";
 import { simulatorHref, type ViewContext } from "./view.ts";
 
 // The sidebar, language and theme buttons work while the wasm core is still loading.
@@ -64,8 +76,14 @@ const ui = {
 };
 
 const demo = new URLSearchParams(location.search).get("demo");
+/**
+ * The browser and system, only to word explanations and for the Protocol log (platform.ts). `details` adds
+ * the full versions, asked for now so they are there by the first attempt to connect.
+ */
+const platform = platformOf(navigator);
+const details = platformDetails(navigator);
 /** Why this page can't use WebHID (`null`: it can). Trying to connect then explains this instead. */
-const blocker = hidBlocker({ isSecureContext, navigator, document });
+const blocker = hidBlocker({ isSecureContext, navigator, document, android: platform.android });
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 interface Active {
@@ -149,14 +167,15 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** An error as the notices show it: the runner's own in the page's language, the browser's as it words them. */
+/**
+ * An error as the notices show it: the runner's own in the page's language, the browser's as it words them
+ * (by its name, if it has no words).
+ */
 function uiMessage(error: unknown): string {
-  if (!(error instanceof SessionError)) return message(error);
-  return error.code === "noReply" ? t("error.noReply", { bytes: error.bytes }) : t("error.disconnected");
-}
-
-function hex4(n: number): string {
-  return `0x${n.toString(16).toUpperCase().padStart(4, "0")}`;
+  if (error instanceof SessionError) {
+    return error.code === "noReply" ? t("error.noReply", { bytes: error.bytes }) : t("error.disconnected");
+  }
+  return error instanceof Error && !error.message ? error.name : message(error);
 }
 
 const unsupported = unsupportedModels();
@@ -413,22 +432,62 @@ function pickDevice(
   return writable ?? candidates[0] ?? null;
 }
 
-async function connectHid(device: HIDDevice, modelId: string): Promise<void> {
+/**
+ * Opens `device` as `modelId`. If it can't be opened, says so in the notice, revealing it when this
+ * `answers` something the user just tried (not for a reconnect at load or a device plugged in).
+ */
+async function connectHid(device: HIDDevice, modelId: string, answers = false): Promise<void> {
   if (active || connecting) return;
   connecting = true;
   showNotice(null);
   try {
     await start(await WebHidLink.open(device), modelId, device);
   } catch (error) {
-    const reason = uiMessage(error);
-    showNotice(
-      device.productName
-        ? t("notice.openFailed", { name: device.productName, error: reason })
-        : t("notice.openFailedUnnamed", { error: reason }),
-    );
+    logInfo("error", `could not open ${deviceText(device)}: ${errorText(error)}`);
+    const text = openFailedNotice(device.productName, uiMessage(error));
+    if (answers) answerAttempt(text);
+    else showNotice(text);
   } finally {
     connecting = false;
   }
+}
+
+// Each attempt to connect ends with a device opened, a notice, or at least its lines in the Protocol log,
+// which records every step (in English, like the rest of the log, and never sent anywhere). A browser whose
+// WebHID doesn't work, as on Android before Chrome 158 and Android 17, may fail at any of them, or show no
+// picker at all.
+
+let environmentLogged: Promise<void> | undefined;
+
+/** Logs the browser and system once per page load, before the first attempt's own lines. */
+function logEnvironment(): Promise<void> {
+  environmentLogged ??= details.then((info) => logInfo("info", environmentLine(info)));
+  return environmentLogged;
+}
+
+/** Logs the start of an attempt, after the environment line. */
+async function logAttempt(text: string): Promise<void> {
+  await logEnvironment();
+  logInfo("info", text);
+}
+
+/**
+ * Runs an attempt the user started. Its steps explain their own failures; anything else it throws is
+ * logged and shown too, rather than lost as an unhandled rejection.
+ */
+function attempt(run: () => Promise<void>): void {
+  run().catch((error: unknown) => {
+    logInfo("error", `connect failed: ${errorText(error)}`);
+    answerAttempt(connectFailedNotice(uiMessage(error)));
+  });
+}
+
+/** `step` of an attempt rejected: logged with the error's name, and explained in the notice. */
+async function stepFailed(step: "getDevices" | "requestDevice", error: unknown): Promise<void> {
+  logInfo("error", `${step} failed: ${errorText(error)}`);
+  // A permissions policy that `hidBlocker` could not see.
+  if (isSecurityError(error)) return explainBlocker("blocked");
+  answerAttempt(connectErrorNotice(step, uiMessage(error), await details));
 }
 
 /**
@@ -439,18 +498,23 @@ async function requestDevice(model?: ModelInfo): Promise<void> {
   const filters: HIDDeviceFilter[] = model
     ? [...model.hidIds.map(({ vendorId, productId }) => ({ vendorId, productId })), ...model.nameFilters]
     : hidFilters();
+  logInfo("info", `requestDevice: picker with ${count(filters.length, "filter")}`);
   let devices: HIDDevice[];
   try {
     devices = await navigator.hid.requestDevice({ filters });
   } catch (error) {
-    // A permissions policy that `hidBlocker` could not see.
-    if (isSecurityError(error)) explainBlocker("blocked");
-    else showNotice(t("notice.pickerFailed", { error: uiMessage(error) }));
+    return stepFailed("requestDevice", error);
+  }
+  logInfo("info", chosenLine(devices));
+  if (devices.length === 0) {
+    // Closing the picker is the user's choice; on Android, it may also not have shown at all.
+    const text = noDeviceNotice(await details);
+    if (text) answerAttempt(text);
     return;
   }
-  if (devices.length === 0) return;
   const picked = pickDevice(devices);
   if (!picked) {
+    logInfo("info", "requestDevice: not a supported model");
     // A model known not to work says why (the "Unsupported" list); any other is not supported yet.
     const known = devices.flatMap((device) => {
       const id = identifyUnsupported(device.vendorId, device.productId, device.productName);
@@ -464,7 +528,7 @@ async function requestDevice(model?: ModelInfo): Promise<void> {
       vid: hex4(d.vendorId),
       pid: hex4(d.productId),
     });
-    showNotice(
+    answerAttempt(
       known
         ? t("notice.unsupported", { device: what, reason: unsupportedText(known.model).reason })
         : t("notice.unsupportedYet", { device: what }),
@@ -472,33 +536,39 @@ async function requestDevice(model?: ModelInfo): Promise<void> {
     return;
   }
   await stop();
-  await connectHid(picked.device, picked.modelId);
+  await connectHid(picked.device, picked.modelId, true);
 }
 
 /**
- * A device picked in the sidebar: opens it if access was granted before, else asks for it. The open
- * device is closed only once another one is chosen. While simulating, switches to that simulator. Without
- * WebHID, says why it can't connect.
+ * A model's Connect, or a device picked in the sidebar: opens it if access was granted before, else asks
+ * for it. The open device is closed only once another one is chosen. While simulating, switches to that
+ * simulator. Without WebHID, says why it can't connect.
  */
 async function openModel(model: ModelInfo): Promise<void> {
-  if (active?.modelId === model.id || connecting) return;
+  const name = `${model.vendor} ${model.name}`;
+  if (active?.modelId === model.id) return logAttempt(`connect ${name}: already open`);
+  if (connecting) return logAttempt(`connect ${name}: another device is still opening`);
   const simulatorPage = simulatorHref(view, model.id);
   if (active && !active.hid && simulatorPage) {
     location.assign(simulatorPage);
     return;
   }
-  if (blocker) return explainBlocker(blocker);
+  if (blocker) {
+    explainBlocker(blocker);
+    return logAttempt(`connect ${name}: ${hidBlockerLog(blocker)}`);
+  }
+  await logAttempt(`connect ${name}`);
   let devices: HIDDevice[];
   try {
     devices = await navigator.hid.getDevices();
   } catch (error) {
-    if (!isSecurityError(error)) throw error;
-    return explainBlocker("blocked");
+    return stepFailed("getDevices", error);
   }
+  logInfo("info", `getDevices: ${count(devices.length, "granted device")}`);
   const granted = pickDevice(devices, model.id);
   if (!granted) return requestDevice(model);
   await stop();
-  await connectHid(granted.device, granted.modelId);
+  await connectHid(granted.device, granted.modelId, true);
 }
 
 // Page setup
@@ -512,7 +582,7 @@ const deviceList = createDeviceList({
   onPick: (model, event) => {
     if (!active || !isPlainClick(event)) return;
     event.preventDefault();
-    void openModel(model);
+    attempt(() => openModel(model));
   },
   reportUrl: reportUrl(),
 });
@@ -520,8 +590,14 @@ ui.deviceList.replaceChildren(deviceList.root);
 
 /** Connect device: Chrome's picker for every supported device. Without WebHID, says why it can't connect. */
 function connectDevice(): void {
-  if (blocker) explainBlocker(blocker);
-  else void requestDevice();
+  attempt(async () => {
+    if (blocker) {
+      explainBlocker(blocker);
+      return logAttempt(`connect any supported device: ${hidBlockerLog(blocker)}`);
+    }
+    await logAttempt("connect any supported device");
+    await requestDevice();
+  });
 }
 
 const simulator = demo === null ? undefined : findSimulator(demo);
@@ -534,7 +610,7 @@ const router = startRouter({
   scroller: ui.content,
   blocker: blocker && hidBlockerText(blocker),
   handlers: {
-    onConnect: (model) => (model ? void openModel(model) : connectDevice()),
+    onConnect: (model) => (model ? attempt(() => openModel(model)) : connectDevice()),
     onShowUnsupported: () => {
       shell.expandSidebar();
       deviceList.revealSection("unsupported");
@@ -582,12 +658,19 @@ if (blocker) {
 if (simulator) {
   void start(simulator.create(), simulator.modelId, null);
 } else if (!blocker) {
-  // Reconnect to a device the user already granted access to. A SecurityError (a permissions policy that
-  // `hidBlocker` could not see) is explained when the user tries to connect, not at load.
-  const devices = await navigator.hid.getDevices().catch((error: unknown) => {
-    if (isSecurityError(error)) return [];
-    throw error;
-  });
-  const picked = pickDevice(devices);
-  if (picked) await connectHid(picked.device, picked.modelId);
+  // Reconnect to a device the user already granted access to, logged once there is one. Nothing is said at
+  // load: a failure (such as a SecurityError from a permissions policy that `hidBlocker` could not see) is
+  // only logged, and explained when the user tries to connect.
+  try {
+    const devices = await navigator.hid.getDevices();
+    if (devices.length > 0) {
+      await logAttempt(`reconnect: ${count(devices.length, "granted device")}`);
+      const picked = pickDevice(devices);
+      if (picked) await connectHid(picked.device, picked.modelId);
+      else logInfo("info", "reconnect: none of them is a supported model");
+    }
+  } catch (error) {
+    await logEnvironment();
+    logInfo("error", `reconnect: getDevices failed: ${errorText(error)}`);
+  }
 }

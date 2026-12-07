@@ -247,9 +247,12 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성, 페이지 미리 그리
   한 번 허용한 장치는 페이지를 다시 열거나 다시 꽂으면 자동으로 연결합니다.
 - **연결할 수 없는 환경:** [`src/support.ts`](../apps/web/src/support.ts)의 `hidBlocker()`가 WebHID를 쓸 수 없는 이유를 이 순서로 정합니다.
   `insecure`(보안 컨텍스트가 아님, 곧 HTTPS도 `localhost`도 아님. Chrome은 이때 `navigator.hid`도 숨기므로 맨 먼저 봄),
-  `unsupported`(`navigator.hid`가 없음: Firefox, Safari, 모바일 브라우저),
+  `unsupported`(`navigator.hid`가 없음: Firefox, Safari, iPhone·iPad의 브라우저),
+  `unsupportedAndroid`(Android에서 `navigator.hid`가 없음. 문구만 달라서, Android에서는 Android 17 이상의 Chrome 158 이상이 필요하다고 말함. 아래 "전송 방식별 플랫폼 지원"),
   `blocked`(권한 정책이 `hid`를 막음: `allow="hid"` 없이 다른 출처의 iframe에 들어간 경우. `document.permissionsPolicy`, 없으면 `document.featurePolicy`로 확인).
-  사용자 에이전트 문자열은 보지 않습니다. 문구는 같은 파일의 `hidBlockerText(reason)`이 `i18n.ts`의 메시지(`blocker.*`)로 만듭니다.
+  지원 여부는 기능 검사로만 정합니다. 플랫폼 정보([`src/platform.ts`](../apps/web/src/platform.ts): `navigator.userAgentData`의 브랜드, 플랫폼, `mobile`과
+  `getHighEntropyValues(["platformVersion", "fullVersionList"])`, 없으면 `navigator.userAgent`)는 문구를 고르고 Protocol log에 적는 데만 씁니다.
+  버전 번호를 보고 막거나 시도를 건너뛰지 않으며, 사용 통계(`track()`)로 보내지 않습니다. 문구는 같은 파일의 `hidBlockerText(reason)`이 `i18n.ts`의 메시지(`blocker.*`)로 만듭니다.
   이때 "Connect device"는 `disabled`가 아니라 `aria-disabled="true"`로 흐리게 보이지만 눌립니다. Connect를 누르거나 목록에서 장비를 누를 때마다
   본문 맨 위 알림(`#notice`, `role="alert"`)에 이유와 시뮬레이터 안내를 보여 줍니다. 같은 알림이 이미 떠 있으면 알림이 화면에 다 보이게 스크롤한 뒤 잠깐 강조하고
   (`prefers-reduced-motion`이면 강조와 부드러운 스크롤 없음), 화면 낭독기가 다시 읽도록 문구 끝에 줄바꿈 없는 공백(U+00A0)을 번갈아 붙였다 뗍니다.
@@ -259,7 +262,21 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성, 페이지 미리 그리
   Unverified 타일은 사이드바 목록처럼 그대로 보이고, 누르면 알림을 띄웁니다.
   시뮬레이터(`?demo=`, 시작 화면의 "Try simulator", 시뮬레이터 중 목록에서 다른 시뮬레이터로 바꾸기)는 그대로 됩니다.
   WebHID가 있는 브라우저에서 `requestDevice`나 `getDevices`가 `SecurityError`로 거부되면(위 검사가 놓친 권한 정책) 오류 문구 대신 `blocked` 안내를 보여 줍니다.
-  그 밖의 오류는 전처럼 "Could not open the device picker: …"입니다.
+  그 밖의 오류는 브라우저의 오류 문구를 붙여 알립니다: `requestDevice`는 "Could not open the device picker: …", `getDevices`와 예상하지 못한 오류는 "Could not connect: …".
+- **연결 시도가 말없이 끝나지 않게:** 사용자가 시작한 연결 시도(사이드바의 "Connect device", 시작 화면과 모델 페이지·카드의 Connect, 장치가 열려 있을 때 사이드바의 다른 모델)는
+  장치가 열리거나, 알림이 뜨거나, 적어도 Protocol log에 줄이 남습니다. 모든 거부를 잡으므로 처리되지 않은 rejection이 없습니다.
+  그 알림은 WebHID가 없을 때의 알림처럼 화면에 다 보이게 스크롤하고 같은 알림이면 다시 강조합니다(`answerAttempt`). 좁은 화면에서는 알림이 사이드바 아래에 있어 누른 버튼에서 안 보일 수 있기 때문입니다.
+  선택 창이 돌려준 장치가 지원 모델이 아닐 때와, 고른 장치를 열지 못했을 때의 알림도 같습니다.
+  - **Protocol log:** 페이지를 연 뒤 첫 시도 앞에 환경 한 줄(`environment: Google Chrome 158.0.7400.50 on Android 16.0.0 (mobile)`. Client Hints가 없으면 `environment: userAgent "…"`),
+    그리고 단계마다 한 줄을 영어로 적습니다: 시도(`connect FiiO BTR25`, `connect any supported device`, WebHID를 쓸 수 없으면 그 이유), `getDevices: 1 granted device`,
+    `requestDevice: picker with 3 filters`, 선택 창의 결과(`requestDevice: no device chosen`, `requestDevice: 1 device chosen: "FIIO BTR25" (VID 0x2972, PID 0x0095)`),
+    오류는 `DOMException` 이름과 함께(`getDevices failed: NotSupportedError: …`), 열지 못한 장치(`could not open …`). 이 줄들은 이 브라우저 안에만 있고 어디로도 보내지 않습니다.
+  - **선택 창이 장치 없이 닫힘:** 컴퓨터에서는 사용자가 닫은 것이므로 알림 없이 로그 한 줄만 남깁니다.
+    Android(`Platform.android`)에서는 선택 창이 아예 뜨지 않았을 수도 있으므로, 고른 장치가 없다는 말과 함께 "선택 창이 뜨지 않았다면 이 휴대폰에서는 WebHID가 동작하지 않을 수 있고,
+    Android 17 이상과 Chrome 158 이상이 필요하다"고 알리고, 알 수 있으면 이 휴대폰의 버전("이 휴대폰: Android 16, Chrome 158")을 붙입니다.
+    Android에서 `getDevices`나 `requestDevice`가 거부될 때도 오류 문구 뒤에 같은 안내를 붙입니다. 버전이 조건을 넘어도 문구는 같고, 시도는 늘 그대로 합니다.
+    문구는 [`src/connect-text.ts`](../apps/web/src/connect-text.ts)(`noDeviceNotice`, `connectErrorNotice`, 로그 줄)에 있고 `test/connect-text.test.ts`가 확인합니다.
+  - **페이지를 열 때 다시 연결:** 이미 허용한 장치가 있을 때만 로그에 남기고(`reconnect: …`), `getDevices`가 거부되면 로그에만 적습니다. 처음 화면에서는 알림을 띄우지 않고, 사용자가 연결을 시도할 때 설명합니다.
 - **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 앱의 링크는 모델 페이지에 붙여 씁니다(`/ibasso/dc-tonfa/?demo=tonfa`). 어느 주소에 붙여도 되고, 예전 링크(`/?demo=tonfa`)와 줄임 이름
   `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`도 됩니다. 시뮬레이터 중에 사이드바에서 다른 모델을 누르면 그 모델의 시뮬레이터 주소로 갑니다.
   `?demo=` 주소는 `noindex`이고 canonical이 그 모델의 페이지라 검색 결과에 따로 올라가지 않습니다 (`router.ts`. 링크에는 `rel="nofollow"`).
@@ -281,7 +298,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성, 페이지 미리 그리
   그때 패널은 "Reading…" 대신 "On the device: <프리셋>"(꺼져 있으면 "EQ off")과 읽기 전용 안내를 보여 줍니다.
   안내에 나오는 편집할 수 있는 프리셋 이름("USER1–USER10")은 `editable` 선택지의 라벨에서 만듭니다.
 - **프로토콜 로그:** 본문 왼쪽 아래 "Protocol log (줄 수)"를 누르면 보내고 받은 모든 프레임이 위로 펼쳐집니다. Copy·Clear는 펼쳤을 때만 보입니다.
-  실기기 검증(L3) 기록에 씁니다.
+  실기기 검증(L3) 기록에 씁니다. 연결 과정의 단계와 첫 시도 앞의 환경 줄(브라우저와 플랫폼, 버전)도 적습니다(위 "연결 시도가 말없이 끝나지 않게").
   로그는 탭의 `sessionStorage`에 저장되므로 새로고침하거나 다시 연결해도 남습니다 (최근 1000줄).
 - **다시 읽기와 연결 끊기:** 사이드바의 연결된 장비 오른쪽에 아이콘으로 있습니다. 새로고침 아이콘("Re-read settings")은 연결을 유지한 채 초기 조회를 다시 보냅니다. 쓰기 뒤 장치 값을 확인할 때 씁니다.
 - **페이지와 주소 (검색엔진):** 홈, 제조사, 지원 모델마다 주소가 있고, 빌드가 각 주소의 HTML 파일을 미리 그려 둡니다. "FiiO BTR25 web control", "FiiO 웹 드라이버" 같은 검색에 맞는 페이지가 있게 하려는 것입니다.
@@ -319,7 +336,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성, 페이지 미리 그리
 
 | 전송 | Chrome (PC) | Chrome (Android) | 데스크톱 네이티브 | Android 앱 | iOS 앱 |
 | --- | --- | --- | --- | --- | --- |
-| USB HID | ✅ WebHID | ❌ WebHID 없음 | ✅ hidapi | ✅ `UsbManager` | ❌ (아래 참고) |
+| USB HID | ✅ WebHID | ⚠️ WebHID: Chrome 158 이상, Android 17 이상 (미확인, 아래 참고) | ✅ hidapi | ✅ `UsbManager` | ❌ (아래 참고) |
 | BLE GATT | ✅ Web Bluetooth (OS별 차이 확인 필요) | ✅ Web Bluetooth | ✅ btleplug | ✅ | ✅ CoreBluetooth |
 | USB 벤더 전송 (control/bulk) | ✅ WebUSB | ✅ WebUSB | ✅ rusb | ✅ `UsbManager` | ❌ |
 
@@ -328,8 +345,13 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성, 페이지 미리 그리
 - **iOS에서는 일반 앱이 USB HID 장치(DC-Tonfa, DC-Elite 같은 USB 동글)에 직접 접근할 수 없습니다.**
   External Accessory는 MFi 인증 장비 전용이고, DriverKit은 M 시리즈 iPad에서 Apple의 별도 entitlement가 있어야 합니다.
   그래서 iOS 앱은 BLE 장비에서만 현실적인 선택지입니다. 공식 iBasso 앱이 iOS판이 없는 것도 같은 이유로 보입니다.
-- **Android Chrome에는 WebHID가 없습니다.** WebUSB도 HID 인터페이스에는 접근할 수 없게 막혀 있습니다.
-  그래서 USB HID 장비를 Android에서 쓰려면 네이티브 앱이 필요합니다.
+- **Android Chrome의 WebHID는 Chrome 158 이상, Android 17(API 레벨 37) 이상에서만 있습니다.**
+  출처: Chrome 158 릴리스 노트(chromestatus.com/release-notes/158, 2026-11). 데스크톱과 같은 API를 그대로 열고, Android 17의 새 OS 기능에 기대며,
+  USB와 Bluetooth HID를 모두 다루고, WebView는 지원하지 않는다고 적혀 있습니다.
+  그보다 낮은 Android나 Chrome에서 `navigator.hid`가 아예 없는지, 있지만 `getDevices()`·`requestDevice()`가 거부하거나 빈 목록을 돌려주는지는 출처가 없습니다.
+  웹앱은 어느 쪽이든 기능 검사대로 시도하고, 실패하면 이 조건을 알립니다(위 "연결 시도가 말없이 끝나지 않게").
+  검증 상태: 미확인. Android에서 장비를 연결해 본 적이 아직 없습니다.
+- **WebUSB는 여전히 HID 인터페이스에 접근할 수 없게 막혀 있습니다.** 그래서 Android 17이나 Chrome 158보다 낮은 Android에서 USB HID 장비를 쓰려면 네이티브 앱이 필요합니다.
 - WebHID와 Web Bluetooth는 HTTPS(또는 `localhost`)에서만 동작하고, 장치 선택 창은 사용자 동작(클릭)으로만 열 수 있습니다.
 
 ## 장비 지원 단계

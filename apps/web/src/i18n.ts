@@ -64,6 +64,13 @@ const en = {
   "notice.openFailed": "Could not open {name}: {error}. Another tab or app (such as the vendor's web app) may be using it.",
   "notice.openFailedUnnamed": "Could not open the device: {error}. Another tab or app (such as the vendor's web app) may be using it.",
   "notice.pickerFailed": "Could not open the device picker: {error}",
+  "notice.connectFailed": "Could not connect: {error}.",
+  "notice.noDevice": "No device was chosen.",
+  // After an attempt on Android that opened no device (connect-text.ts). The versions are the phone's.
+  "notice.androidHint":
+    "If no device picker appeared, WebHID may not work on this phone: it needs Android 17 or later and Chrome 158 or later.",
+  "notice.androidHintVersions":
+    "If no device picker appeared, WebHID may not work on this phone: it needs Android 17 or later and Chrome 158 or later (this phone: {versions}).",
   "notice.deviceIds": "{name} (VID {vid}, PID {pid})",
   "notice.unnamedDevice": "This device",
   "notice.unsupported": "{device} is not supported. {reason}",
@@ -79,10 +86,15 @@ const en = {
     "USB devices can only be connected from a secure page; to use your DAC, open DACctl over HTTPS or on localhost.",
   "blocker.insecure.tip": "Connect device: needs HTTPS or localhost",
   "blocker.unsupported.notice":
-    "This browser can't connect to USB devices: it has no WebHID. Use Chrome or Edge on a computer (Windows, macOS, Linux or ChromeOS); Firefox, Safari and mobile browsers don't have it.",
+    "This browser can't connect to USB devices: it has no WebHID. Use Chrome or Edge on a computer (Windows, macOS, Linux or ChromeOS); Firefox, Safari and the browsers on iPhone and iPad don't have it.",
   "blocker.unsupported.intro":
     "This browser can't connect to USB devices; to use your DAC, open DACctl in Chrome or Edge on a computer.",
   "blocker.unsupported.tip": "Connect device: not available in this browser",
+  "blocker.unsupportedAndroid.notice":
+    "This browser can't connect to USB devices: it has no WebHID. On Android, WebHID needs Chrome 158 or later on Android 17 or later. Update Chrome and Android if you can, or use Chrome or Edge on a computer.",
+  "blocker.unsupportedAndroid.intro":
+    "This browser can't connect to USB devices; to use your DAC, open DACctl in Chrome 158 or later on Android 17 or later, or in Chrome or Edge on a computer.",
+  "blocker.unsupportedAndroid.tip": "Connect device: needs Chrome 158 or later on Android 17 or later",
   "blocker.blocked.notice": "This page is embedded in a way that blocks USB access. Open DACctl in its own tab to connect.",
   "blocker.blocked.intro":
     "USB access is blocked because DACctl is embedded in another page; to use your DAC, open it in its own tab.",
@@ -193,7 +205,7 @@ const en = {
     "No. DACctl isn't a driver or a desktop app: it's a web app, a control panel for your device that runs in the browser. Sound keeps playing through the USB audio driver built into Windows, macOS and Linux; DACctl only changes the device's settings.",
   "page.faqBrowserQ": "Does it work on a phone, or in Safari or Firefox?",
   "page.faqBrowserA":
-    "Not for connecting: those browsers have no WebHID, so they can't reach USB devices. The simulator works in any browser.",
+    "Not on iPhone or iPad, nor in Safari or Firefox: they have no WebHID, so they can't reach USB devices. On Android, Chrome has WebHID from version 158 on Android 17 or later, but DACctl hasn't been tried there yet. The simulator works in any browser.",
   "page.faqOfficialQ": "Is this {brand}'s official app?",
   "page.faqOfficialA": "No. DACctl is an unofficial, open-source project, not affiliated with or endorsed by {brand}.",
   "page.officialAlt": "{brand}'s own app for these devices is {app}; DACctl is an unofficial alternative that works with several brands in one place.",
@@ -353,6 +365,12 @@ const ko: Readonly<Record<MessageKey, Message>> = {
   "notice.openFailed": "{name} 장치를 열지 못했어요: {error}. 다른 탭이나 앱(제조사 웹앱 등)이 쓰고 있을 수 있어요.",
   "notice.openFailedUnnamed": "장치를 열지 못했어요: {error}. 다른 탭이나 앱(제조사 웹앱 등)이 쓰고 있을 수 있어요.",
   "notice.pickerFailed": "장치 선택 창을 열지 못했어요: {error}",
+  "notice.connectFailed": "연결하지 못했어요: {error}.",
+  "notice.noDevice": "고른 장치가 없어요.",
+  "notice.androidHint":
+    "장치 선택 창이 뜨지 않았다면 이 휴대폰에서는 WebHID가 동작하지 않을 수 있어요. Android 17 이상과 Chrome 158 이상이 필요해요.",
+  "notice.androidHintVersions":
+    "장치 선택 창이 뜨지 않았다면 이 휴대폰에서는 WebHID가 동작하지 않을 수 있어요. Android 17 이상과 Chrome 158 이상이 필요해요(이 휴대폰: {versions}).",
   "notice.deviceIds": "{name} (VID {vid}, PID {pid})",
   "notice.unnamedDevice": "이름 없는 장치",
   "notice.unsupported": "지원하지 않는 장치예요: {device}. {reason}",
@@ -365,9 +383,14 @@ const ko: Readonly<Record<MessageKey, Message>> = {
   "blocker.insecure.intro": "USB 장치는 보안 페이지에서만 연결할 수 있으니, DAC를 쓰려면 DACctl을 HTTPS나 localhost로 여세요.",
   "blocker.insecure.tip": "장치 연결: HTTPS나 localhost가 필요해요",
   "blocker.unsupported.notice":
-    "이 브라우저에는 WebHID가 없어서 USB 장치에 연결할 수 없어요. 컴퓨터(Windows, macOS, Linux, ChromeOS)의 Chrome이나 Edge를 쓰세요. Firefox, Safari와 모바일 브라우저에는 WebHID가 없어요.",
+    "이 브라우저에는 WebHID가 없어서 USB 장치에 연결할 수 없어요. 컴퓨터(Windows, macOS, Linux, ChromeOS)의 Chrome이나 Edge를 쓰세요. Firefox, Safari와 iPhone·iPad의 브라우저에는 WebHID가 없어요.",
   "blocker.unsupported.intro": "이 브라우저는 USB 장치에 연결할 수 없으니, DAC를 쓰려면 컴퓨터의 Chrome이나 Edge에서 DACctl을 여세요.",
   "blocker.unsupported.tip": "장치 연결: 이 브라우저에서는 쓸 수 없어요",
+  "blocker.unsupportedAndroid.notice":
+    "이 브라우저에는 WebHID가 없어서 USB 장치에 연결할 수 없어요. Android에서는 Android 17 이상의 Chrome 158 이상에 WebHID가 있어요. 할 수 있다면 Chrome과 Android를 업데이트하거나, 컴퓨터의 Chrome이나 Edge를 쓰세요.",
+  "blocker.unsupportedAndroid.intro":
+    "이 브라우저는 USB 장치에 연결할 수 없으니, DAC를 쓰려면 Android 17 이상의 Chrome 158 이상이나 컴퓨터의 Chrome·Edge에서 DACctl을 여세요.",
+  "blocker.unsupportedAndroid.tip": "장치 연결: Android 17 이상의 Chrome 158 이상이 필요해요",
   "blocker.blocked.notice": "이 페이지는 USB 접근을 막는 방식으로 다른 페이지 안에 들어 있어요. 연결하려면 DACctl을 새 탭에서 따로 여세요.",
   "blocker.blocked.intro": "DACctl이 다른 페이지 안에 들어 있어서 USB 접근이 막혔으니, DAC를 쓰려면 새 탭에서 따로 여세요.",
   "blocker.blocked.tip": "장치 연결: 다른 페이지 안에서는 막혀 있어요",
@@ -467,7 +490,8 @@ const ko: Readonly<Record<MessageKey, Message>> = {
   "page.faqDriverA":
     "아니요. DACctl은 웹 드라이버나 PC 프로그램이 아니라, 브라우저에서 여는 웹 앱(웹 콘솔)이에요. 소리는 Windows·macOS·Linux에 들어 있는 USB 오디오 드라이버로 그대로 나오고, DACctl은 장치 설정만 바꿔요.",
   "page.faqBrowserQ": "휴대폰이나 Safari, Firefox에서도 되나요?",
-  "page.faqBrowserA": "연결은 안 돼요: 이 브라우저들에는 WebHID가 없어서 USB 장치에 닿을 수 없어요. 시뮬레이터는 어느 브라우저에서나 열려요.",
+  "page.faqBrowserA":
+    "iPhone·iPad와 Safari, Firefox에서는 연결이 안 돼요: WebHID가 없어서 USB 장치에 닿을 수 없어요. Android에서는 Android 17 이상의 Chrome 158 이상에 WebHID가 있지만, DACctl로는 아직 써 보지 않았어요. 시뮬레이터는 어느 브라우저에서나 열려요.",
   "page.faqOfficialQ": "{brand} 공식 앱인가요?",
   "page.faqOfficialA": "아니요. DACctl은 비공식 오픈소스 프로젝트이고, 제조사({brand})와 제휴하거나 보증받지 않았어요.",
   "page.officialAlt": "{brand}의 공식 앱({app}) 대신 여러 브랜드를 한곳에서 쓰는 비공식 대안이에요.",
