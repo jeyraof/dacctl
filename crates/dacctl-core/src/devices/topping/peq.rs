@@ -319,6 +319,23 @@ impl PeqConfig {
     /// of 0 dB with the frequency and Q of an off band read from the device keeps that band exactly, type
     /// included. Errors are messages for the user; check the EQ's ranges first.
     pub fn with_eq(&self, eq: &Eq) -> Result<PeqConfig, String> {
+        self.with_eq_filters(eq, false)
+    }
+
+    /// [`PeqConfig::with_eq`] for a model whose filter types are confirmed (`any_filter`): every type of
+    /// [`FILTER_CODES`] may be set. Off bands left alone keep their stored values either way.
+    pub fn with_eq_filters(&self, eq: &Eq, any_filter: bool) -> Result<PeqConfig, String> {
+        if any_filter {
+            let mut config = PeqConfig::from_eq(&self.name, eq).ok_or("the device cannot store this EQ")?;
+            for (i, slot) in config.bands_l.iter_mut().enumerate().take(eq.bands.len()) {
+                let old = &self.bands_l[i];
+                if !slot.enabled && !old.enabled && (old.freq_hz, old.q) == (slot.freq_hz, slot.q) {
+                    *slot = *old;
+                }
+            }
+            config.bands_r = config.bands_l;
+            return Ok(config);
+        }
         let mut config = PeqConfig::from_eq(&self.name, eq).ok_or("the device cannot store this EQ")?;
         for (i, slot) in config.bands_l.iter_mut().enumerate().take(eq.bands.len()) {
             *slot = keep_read_band(i, &self.bands_l[i], *slot, eq.bands[i].filter)?;

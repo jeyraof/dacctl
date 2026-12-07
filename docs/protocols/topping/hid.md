@@ -95,7 +95,8 @@ PID가 같으므로 공식 앱은 `HIDDevice.productName`으로 모델 **프로�
 - **연결 덤프와 늦은 응답 (DX1 II 실기기 확인, 2026-12-07):** DX1 II는 `1101`을 받으면 상태 전체를 286프레임(16 ms마다, 약 4.6초)으로 보내고, 그동안 받은 읽기에는 덤프가 끝난 뒤 받은 차례대로 답합니다.
   같은 종류의 읽기라도 응답의 프로토콜 종류가 `10`, `20`, `21`로 다르고, 덤프의 프레임은 모두 `20`입니다. 보낼 것이 없으면 모두 0인 입력 리포트를 16 ms마다 보냅니다. 장치의 입력 리포트는 장치를 연 모든 앱에 가므로 다른 앱의 응답도 섞여 옵니다.
   다른 모델이 연결할 때 같은지는 미확인입니다 ([DX1 II](dx1-ii.md#연결-덤프-실기기-확인)).
-- **dacctl:** 응답을 기다려야 하는 요청(버전, 설정 블록, PEQ 업로드)만 밀린 배치의 명령 바이트(5–6)로 짝짓습니다 (`reply_to`). 응답이 밀린 배치로 오는 것은 DX1 II에서 확인했습니다. 쓰기는 응답을 기다리지 않습니다.
+- **dacctl:** 응답을 기다려야 하는 요청(버전, 설정 블록, PEQ 업로드)만 밀린 배치의 명령 바이트(5–6)로 짝짓습니다 (`reply_to`). 응답이 밀린 배치로 오는 것은 DX1 II에서 확인했습니다. 다른 모델의 쓰기는 응답을 기다리지 않습니다.
+  **DX1 II의 Next 쓰기는 공식 Next 컨트롤러처럼 장치의 되풀이를 기다립니다** (한 값은 같은 명령·값의 되풀이 `echo_of`, 묶음은 마지막 프레임 `frame_of`, 1.8초, 다시 보내지 않음. [DX1 II](dx1-ii.md#next-컨트롤러의-쓰기)).
   **DX1 II는 공식 앱처럼 모든 읽기를 보내기만 합니다** (`Sequence`): 응답을 1초씩 기다리면 덤프 동안 모두 시간 초과가 되고, 장치가 먼저 보낸 버전 프레임이 다음 읽기를 미리 꺼내 순서가 바뀌었습니다.
   다른 모델의 드라이버(DX5 II, E50 II, D900, DX9 Discrete)는 아직 연결 때 응답을 기다리는 요청(`query`)을 씁니다. 그 장비도 연결 덤프를 보낸다면 같은 문제가 생길 수 있습니다.
 
@@ -188,11 +189,13 @@ dacctl은 빠진 프레임이 있는 설정을 "모름"으로 둡니다 (`Config
 읽을 때는 표에서 같은 값을 찾고, 두 값 사이면 0 dB 쪽 칸으로 읽습니다. `0x016A77E5`(수식의 −3 dB)도 −3 dB로 읽습니다. D900은 표 대신 수식을 씁니다.
 dacctl은 음수 쪽 표를 그대로 갖고(`peq::PREAMP_TABLE`) −12 ~ 0 dB만 씁니다. 0 dB보다 큰 값은 수식으로 읽습니다.
 
-### 필터 종류 번호 (미해결)
+### 필터 종류 번호 (공식 PEQ 편집기로 확인)
 
-공식 앱 안에서 두 해석이 다릅니다.
+**공식 PEQ 편집기의 코드로 확인했습니다** (편집기 청크 `1wiyw18q651v2.js`, `/peq`·`/device/peq` 페이지, 빌드 `azkria2TtBhpB5E-6bgIZ`, 2026-12-07; 메인 세션이 받은 사본을 prettier로 정리한 `editor.js` 기준):
+장치 번호 → 편집기 종류 `tH`는 1 PK(피킹), 2 LP(로우 패스), 3 HP(하이 패스), 4 LSC(로우 셸프), 5 HSC(하이 셸프), 0·그 밖은 PK이고, `tB`가 그 반대입니다 (`editor.js:3035–3062`).
+편집기의 종류 목록 `tm`은 PK, LSC, HSC, LP, HP 순서입니다 (`editor.js:2847`). 새 밴드는 켬, PK, 0 dB, 632 Hz, Q 0.707입니다 (`editor.js:6011–6056`).
 
-| 번호 | 장치 설정 ↔ 곡선·클라우드 형식 변환 (`49560`) | 자동 헤드룸 계산 (`48978`) |
+| 번호 | 공식 편집기 (`tH`), 장치 설정 ↔ 곡선·클라우드 형식 변환 (`49560`) | 자동 헤드룸 계산 (`85759`) |
 | --- | --- | --- |
 | 1 | 피킹 | 피킹 |
 | 2 | 로우 패스 | 로우 셸프 |
@@ -200,11 +203,10 @@ dacctl은 음수 쪽 표를 그대로 갖고(`peq::PREAMP_TABLE`) −12 ~ 0 dB�
 | 4 | 로우 셸프 | 로우 패스 |
 | 5 | 하이 셸프 | 하이 패스 |
 
-장치에 쓰는 경로(클라우드 프리셋 → 장치)와 장치 설정의 곡선 그리기는 왼쪽 해석을 쓰지만, PEQ 편집기 화면의 종류 목록은 번들 사본에서 찾지 못했습니다.
-**실기기 근거 (DX1 II, 2026-12-07):** 장치에 저장된 "Bass 1"(종류 4, 150 Hz, +3 dB), "Airy"(종류 5, 4 kHz, +2 dB), "Dynamic"(둘 다)은 왼쪽 해석(4 로우 셸프, 5 하이 셸프)으로 읽어야 이름과 맞고, 게인이 있어 패스 필터로는 맞지 않습니다.
-4·5에 대한 강한 근거이지만 공식 편집 화면으로는 확인하지 않았고, 2·3은 근거가 없습니다 ([DX1 II](dx1-ii.md#개요)).
-**dacctl:** 왼쪽 해석으로 보여 주고, 사용자는 **피킹만** 고를 수 있습니다 (`EDITABLE_FILTER_TYPES`). 장치에서 읽은 2–5번 밴드는 종류를 그대로 두고 게인·주파수·Q만 바꿀 수 있으며,
-꺼진 밴드는 손대지 않으면 종류까지 그대로 씁니다 (`PeqConfig::with_eq`). 실기기에서 번호를 확인하면 종류 선택을 엽니다.
+오른쪽 해석(모듈 `85759`, 이 문서의 예전 판은 `48978`로 잘못 적음)은 AutoEQ 헤드룸 추정에만 쓰이고 장치에 쓰는 값을 만들지 않습니다.
+**실기기 근거 (DX1 II, 2026-12-07):** 장치에 저장된 "Bass 1"(종류 4, 150 Hz, +3 dB), "Airy"(종류 5, 4 kHz, +2 dB), "Dynamic"(둘 다)이 편집기의 번호와 맞습니다 ([DX1 II](dx1-ii.md#개요)).
+**dacctl:** 공통 표 `FILTER_CODES`가 편집기와 같습니다. DX1 II는 다섯 종류를 모두 고를 수 있습니다 (`FILTER_TYPES`, `PeqConfig::with_eq_filters`).
+다른 모델(DX5 II, E50 II, D900, DX9 Discrete)은 아직 피킹만 고르게 두었습니다 (`EDITABLE_FILTER_TYPES`, 장치에서 읽은 2–5번은 그대로 되씀). 같은 코덱을 쓰므로 그 모델의 작업에서 엽니다.
 
 ### 설정 고르기와 쓰기 (DX5 II, `27215`)
 
@@ -252,8 +254,8 @@ dacctl은 음수 쪽 표를 그대로 갖고(`peq::PREAMP_TABLE`) −12 ~ 0 dB�
 | 파일 | 내용 |
 | --- | --- |
 | `mod.rs` | `VENDOR_ID`, `PRODUCT_ID`, `APP_FILTER`, `MODELS`, `UNSUPPORTED`, `identify_by_name` (product string 규칙) |
-| `hid.rs` | `Frame`(필드, `write`/`read`/`at`, `bytes`/`report`/`packet`), `Layout::{Shifted, Full}`, `crc16`, `parse`, `reply_to`, `send`/`query`(요청 만들기), `Sequence`(보내기만 하는 요청을 `take_requests`로 하나씩 내주고, 하트비트 뒤의 호출을 시계로 셈), `Words`/`Start`(여러 프레임 값), `text_from_words`, `nibble_version`, `product_key`/`alnum_key`/`key_matches`, 공통 명령 `cmd::*`, 프로토콜 종류 상수 |
-| `peq.rs` | `PeqConfig`(78개 값 형식, `parse`/`words`, `linked_eq`, `from_eq`, `with_eq`), `RawBand`, `PREAMP_TABLE`과 `preamp_value`/`preamp_db`, `FILTER_CODES`, `EDITABLE_FILTER_TYPES`, `as_peaking`, `runtime_writes`(DX5 II 저장 순서), `ConfigUpload`/`Upload`, `band_cmd` |
+| `hid.rs` | `Frame`(필드, `write`/`read`/`at`, `bytes`/`report`/`packet`), `Layout::{Shifted, Full}`, `crc16`, `crc_ok`(받은 프레임의 CRC 검사, DX1 II 마이크), `parse`, `reply_to`, `send`/`send_crc`/`query`/`confirmed`(요청 만들기), `echo_of`/`frame_of`(되풀이·묶음을 기다리는 응답 규칙), `Sequence`(보내기만 하는 요청을 `take_requests`로 하나씩 내주고, 하트비트 뒤의 호출을 시계로 셈), `Words`/`Start`(여러 프레임 값), `text_from_words`, `nibble_version`, `product_key`/`alnum_key`/`key_matches`, 공통 명령 `cmd::*`, 프로토콜 종류 상수 |
+| `peq.rs` | `PeqConfig`(78개 값 형식, `parse`/`words`, `linked_eq`, `from_eq`, `with_eq`, `with_eq_filters`), `RawBand`, `PREAMP_TABLE`과 `preamp_value`/`preamp_db`, `FILTER_CODES`, `FILTER_TYPES`, `EDITABLE_FILTER_TYPES`, `as_peaking`, `runtime_writes`(DX5 II 저장 순서), `ConfigUpload`/`Upload`, `band_cmd` |
 | `dx5_ii.rs` | DX5 II 모델과 드라이버 ([DX5 II](dx5-ii.md)) |
 | `e50_ii.rs` | E50 II 모델과 드라이버 ([E50 II](e50-ii.md)) |
 | `d900.rs` | D900 모델과 드라이버 ([D900](d900.md)) |
@@ -268,7 +270,7 @@ dacctl은 음수 쪽 표를 그대로 갖고(`peq::PREAMP_TABLE`) −12 ~ 0 dB�
 ## 미해결 항목
 
 - DX1 II 말고 다른 모델의 실제 product string, 응답의 프로토콜 종류, 응답이 밀린 배치로 오는지, 연결할 때 상태를 한꺼번에 보내는지 (실기기 확인 필요. DX1 II는 확인됨).
-- 필터 종류 번호 2–5의 뜻 (위 표). 4·5는 DX1 II 실기기에 강한 근거가 있음.
+- ~~필터 종류 번호 2–5의 뜻~~ → 공식 PEQ 편집기 코드로 확인 (위 표). 실기기로 로우·하이 패스의 게인 무시, 셸프의 Q 해석은 아직 확인하지 않음.
 - `1111` shutdownState가 장치에서 하는 일.
 - DX5 II 저장 쓰기(`9xxx`)가 플래시에 남는지, 별도 저장이 필요한지.
 - 쓰기 에코: E50 II는 같은 명령과 값을 되돌려 보내고 공식 앱이 그것으로 확인하며(5초), D900은 결과 프레임 `7145`(3개: 명령, 상태 0–4, 값)로 확인합니다.

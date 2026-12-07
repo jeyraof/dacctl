@@ -219,6 +219,7 @@ mod tests {
                     min
                 }
             }
+            SettingKind::Mask { .. } | SettingKind::Status(_) => unreachable!("no mask or status settings"),
             SettingKind::Toggle => i32::from(!last),
             SettingKind::Choice(choices) => choices[if last { choices.len() - 1 } else { 0 }].value,
         }

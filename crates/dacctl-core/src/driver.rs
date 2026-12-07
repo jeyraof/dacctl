@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::eq::Eq;
-use crate::model::{DeviceModel, SettingId};
+use crate::model::{ActionId, ActionSpec, Confirm, DeviceModel, Section, SettingId};
 use crate::transport::Request;
 
 /// A state change learned from the device.
@@ -42,6 +42,13 @@ pub enum Error {
         id: SettingId,
         reason: &'static str,
     },
+    /// The device has no such action.
+    UnsupportedAction(ActionId),
+    /// The device would not take this action in its current state.
+    ActionNotAllowed {
+        id: ActionId,
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -57,7 +64,8 @@ impl fmt::Display for Error {
             Error::NoEq => write!(f, "device has no EQ"),
             Error::EqNotReady => write!(f, "current EQ state is not known yet"),
             Error::InvalidEq(reason) => write!(f, "invalid EQ: {reason}"),
-            Error::NotAllowed { reason, .. } => f.write_str(reason),
+            Error::NotAllowed { reason, .. } | Error::ActionNotAllowed { reason, .. } => f.write_str(reason),
+            Error::UnsupportedAction(id) => write!(f, "device has no `{}` action", id.key()),
         }
     }
 }
@@ -116,6 +124,91 @@ pub trait Driver: Send {
     /// nothing (yet, or any more). Requests the driver queues meanwhile ([`Driver::take_requests`]) go
     /// out after a keepalive like after any other request.
     fn keepalive(&self) -> Option<Keepalive> {
+        None
+    }
+
+    /// The name a device stores with one of its numbered EQ presets ([`crate::eq::DevicePresets`]), once
+    /// read. `None` for devices whose presets have no stored name.
+    fn eq_preset_name(&self, _preset: u8) -> Option<String> {
+        None
+    }
+
+    /// The longest name the device stores for an EQ preset, in bytes of printable ASCII, for devices whose
+    /// presets can be renamed ([`Driver::rename_eq_preset`]). `None`: no renaming.
+    fn eq_preset_name_max(&self) -> Option<usize> {
+        None
+    }
+
+    /// Builds the requests that rename an EQ preset. The driver cleans the name up as the official app does
+    /// (and reports the name it keeps with [`Driver::eq_preset_name`]).
+    fn rename_eq_preset(&mut self, _preset: u8, _name: &str) -> Result<Vec<Request>, Error> {
+        Err(Error::NoEq)
+    }
+
+    /// Whether the device can create EQ presets at all ([`Driver::create_eq_preset`]).
+    fn creates_eq_presets(&self) -> bool {
+        false
+    }
+
+    /// Why a new EQ preset cannot be created now, `None` when it can ([`Driver::create_eq_preset`]).
+    fn create_eq_preset_unavailable(&self) -> Option<&'static str> {
+        Some("this device does not create EQ presets")
+    }
+
+    /// Builds the requests that create a new EQ preset on the device, a copy of the selected one, and select
+    /// it.
+    fn create_eq_preset(&mut self) -> Result<Vec<Request>, Error> {
+        Err(Error::NoEq)
+    }
+
+    /// One-shot commands the device offers, such as recalling a scene. Empty for most devices.
+    fn actions(&self) -> &'static [ActionSpec] {
+        &[]
+    }
+
+    /// Builds the requests of an action ([`Driver::actions`]) with one of its values.
+    fn act(&mut self, id: ActionId, _value: i32) -> Result<Vec<Request>, Error> {
+        Err(Error::UnsupportedAction(id))
+    }
+
+    /// The settings and actions grouped as the official app groups them, in its order. Empty: one list, in the
+    /// model's settings order. Settings no section names follow in a last, untitled group.
+    fn sections(&self) -> &'static [Section] {
+        &[]
+    }
+
+    /// A question to ask before using an action with `value`: its spec's, unless the device's state words it
+    /// otherwise.
+    fn action_confirmation(&self, id: ActionId, _value: i32) -> Option<&'static Confirm> {
+        self.actions().iter().find(|a| a.id == id).and_then(|a| a.confirm.as_ref())
+    }
+
+    /// A question to ask before setting `id` to `value` (a risky change), or `None`.
+    fn confirmation(&self, _id: SettingId, _value: i32) -> Option<&'static Confirm> {
+        None
+    }
+
+    /// Why a setting cannot be changed now (the official app greys it out), or `None` when it can, as far as the
+    /// driver knows. [`Driver::set`] refuses the same. A value the device has not reported is a separate matter
+    /// ([`Driver::value`]).
+    fn unavailable(&self, _id: SettingId) -> Option<&'static str> {
+        None
+    }
+
+    /// Whether one choice of a setting cannot be chosen now, while the others can (such as the outputs that
+    /// include the headphones while the line outputs are fixed at full level).
+    fn choice_unavailable(&self, _id: SettingId, _value: i32) -> bool {
+        false
+    }
+
+    /// Why an action cannot be used now, or `None` when it can.
+    fn action_unavailable(&self, _id: ActionId) -> Option<&'static str> {
+        None
+    }
+
+    /// The value one step up or down from `value`, as the device's own −/+ steps go, for settings whose steps
+    /// are not even (a volume in 1 dB steps below −10 dB and 0.5 dB above). `None`: the setting's own `step`.
+    fn step(&self, _id: SettingId, _value: i32, _up: bool) -> Option<i32> {
         None
     }
 }

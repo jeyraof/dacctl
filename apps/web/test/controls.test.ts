@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { segmentedFit } from "../src/controls.ts";
+import { sampleRateText, segmentedFit } from "../src/controls.ts";
 
 /** A setting card's horizontal padding and border (style.css `.setting`: 18 px and 1 px a side). */
 const INSET = 38;
@@ -51,5 +51,19 @@ describe("segmentedFit", () => {
   it("treats anything but a laid-out grid as one column", () => {
     expect(segmentedFit(300, { tracks: "none", width: 400, gap: 0 }, INSET)).toBe(1);
     expect(segmentedFit(380, { tracks: "none", width: 400, gap: 0 }, INSET)).toBe("wrap");
+  });
+});
+
+describe("sampleRateText", () => {
+  it("shows a sample rate as the official TOPPING app does, DSD above 768 kHz", () => {
+    expect([0, 44_100, 48_000, 192_000, 768_000, 2_822_400, 11_289_600].map(sampleRateText)).toEqual([
+      "—",
+      "PCM 44.1 kHz",
+      "PCM 48.0 kHz",
+      "PCM 192.0 kHz",
+      "PCM 768.0 kHz",
+      "DSD 2.82 MHz",
+      "DSD 11.28 MHz",
+    ]);
   });
 });

@@ -23,6 +23,11 @@ pub fn hex(s: &str) -> Vec<u8> {
     s.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()).collect()
 }
 
+/// Bytes as hex pairs separated by spaces, as in the docs and logs.
+pub fn hex_string(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")
+}
+
 /// A device frame in the shifted layout.
 pub fn device_frame(cmd: u16, total: u8, cur: u8, data: u32) -> Vec<u8> {
     Frame { protocol_type: REPLY_TYPE, total, cur, cmd, data }.report(Layout::Shifted, false).to_vec()
@@ -295,10 +300,5 @@ impl<D: Device> Wire<D> {
     /// The fields of every frame sent, in order.
     pub fn frames(&self) -> Vec<Frame> {
         self.sent.iter().map(|(_, r)| sent(r)).collect()
-    }
-
-    /// Command and value of every frame sent except those of `cmd` (a heartbeat), in order.
-    pub fn frames_without(&self, cmd: u16) -> Vec<(u16, u32)> {
-        self.frames().into_iter().filter(|f| f.cmd != cmd).map(|f| (f.cmd, f.data)).collect()
     }
 }

@@ -194,6 +194,7 @@ mod tests {
         for spec in UA7.settings {
             let value = match spec.kind {
                 SettingKind::Range { min, .. } => min,
+                SettingKind::Mask { .. } | SettingKind::Status(_) => unreachable!("no mask or status settings"),
                 SettingKind::Toggle => 0,
                 SettingKind::Choice(choices) => choices[0].value,
             };

@@ -1,5 +1,5 @@
-import type { Choice, SettingSpec } from "../wasm/dacctl_wasm.js";
-import { choiceLabel, settingLabel } from "./core-text.ts";
+import type { ActionSpec, Choice, SettingSpec } from "../wasm/dacctl_wasm.js";
+import { actionLabel, choiceLabel, settingLabel } from "./core-text.ts";
 import { t } from "./i18n.ts";
 
 /** One setting row. The control stays disabled until the device has reported a value. */
@@ -8,9 +8,23 @@ export interface Control {
   readonly root: HTMLElement;
   /** Shows a value from the device. `undefined` means unknown. */
   show(value: number | undefined): void;
+  /**
+   * Greys the control out while the device would not take a change (`reason`, shown as its tooltip), and the
+   * choices `choiceUnavailable` names. `undefined`: available.
+   */
+  lock(reason: string | undefined, choiceUnavailable?: (value: number) => boolean): void;
 }
 
 type OnChange = (value: number) => void;
+
+/** Options of a control that the driver decides. */
+export interface ControlOptions {
+  /**
+   * The value one −/+ step from `value` as the device steps it (`Driver.step`), or `undefined` for the setting's
+   * own step. Ranges with this get −/+ buttons.
+   */
+  step?(value: number, up: boolean): number | undefined;
+}
 
 /** Minimum gap between writes while a slider is being dragged (docs/protocols/ibasso/hid8.md). */
 const SLIDER_INTERVAL_MS = 100;
@@ -36,17 +50,28 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-export function createControl(spec: SettingSpec, onChange: OnChange): Control {
+export function createControl(spec: SettingSpec, onChange: OnChange, options: ControlOptions = {}): Control {
   switch (spec.kind.type) {
     case "range":
-      return rangeControl(spec, spec.kind, onChange);
+      return rangeControl(spec, spec.kind, onChange, options);
     case "toggle":
       return toggleControl(spec, onChange);
     case "choice":
       return spec.kind.choices.reduce((n, c) => n + c.label.length, 0) <= SEGMENTED_MAX_CHARS
         ? segmentedControl(spec, spec.kind.choices, onChange)
         : selectControl(spec, spec.kind.choices, onChange);
+    case "mask":
+      return maskControl(spec, spec.kind.bits, spec.kind.minSet, onChange);
+    case "status":
+      return statusControl(spec);
   }
+}
+
+/** Marks a control's card as locked, with the reason as its tooltip. */
+function markLocked(root: HTMLElement, reason: string | undefined): void {
+  root.classList.toggle("locked", reason !== undefined);
+  if (reason === undefined) root.removeAttribute("title");
+  else root.title = reason;
 }
 
 function row(spec: SettingSpec, id: string, wide = false): HTMLElement {
@@ -60,7 +85,7 @@ function row(spec: SettingSpec, id: string, wide = false): HTMLElement {
 function formatRange(spec: SettingSpec, value: number): string {
   const { symbol, decimals } = spec.unit;
   const shown = (v: number) => `${Number((v / 10 ** decimals).toFixed(decimals))}${symbol ? ` ${symbol}` : ""}`;
-  if (spec.key === "balance") {
+  if (spec.key === "balance" || spec.key === "opt_balance") {
     return value === 0 ? t("setting.centre") : t(value < 0 ? "setting.left" : "setting.right", { value: shown(Math.abs(value)) });
   }
   const signed = spec.kind.type === "range" && spec.kind.min < 0 && value > 0;
@@ -71,13 +96,32 @@ function rangeControl(
   spec: SettingSpec,
   { min, max, step }: { min: number; max: number; step: number },
   onChange: OnChange,
+  options: ControlOptions,
 ): Control {
   const id = `setting-${nextId++}`;
   const root = row(spec, id, true);
   const input = el("input", { id, type: "range", min: String(min), max: String(max), step: String(step) });
   const output = el("output", { className: "range-value" });
   output.setAttribute("for", id);
-  root.append(el("div", { className: "range" }, input, output));
+  const range = el("div", { className: "range" }, input, output);
+  root.append(range);
+  let locked = false;
+  let known: number | undefined;
+  // −/+ buttons that step as the device's own buttons do (`Driver.step`).
+  const steppers = options.step
+    ? ([false, true] as const).map((up) => {
+        const button = el("button", { type: "button", className: "range-step", textContent: up ? "+" : "−" });
+        button.setAttribute("aria-label", t(up ? "setting.stepUp" : "setting.stepDown", { setting: settingLabel(spec) }));
+        button.addEventListener("click", () => {
+          if (known === undefined) return;
+          const next = Math.min(max, Math.max(min, options.step?.(known, up) ?? known + (up ? step : -step)));
+          if (next !== known) onChange(next);
+        });
+        return button;
+      })
+    : [];
+  if (steppers.length > 0) range.prepend(steppers[0]);
+  if (steppers.length > 1) input.after(steppers[1]);
 
   // Trailing throttle: at most one write per interval while dragging, and always the final value.
   let dragging = false;
@@ -104,11 +148,18 @@ function rangeControl(
     flush();
   });
 
+  const enable = () => {
+    input.disabled = known === undefined || locked;
+    for (const [i, button] of steppers.entries()) {
+      button.disabled = input.disabled || known === (i === 0 ? min : max);
+    }
+  };
   return {
     key: spec.key,
     root,
     show(value) {
-      input.disabled = value === undefined;
+      known = value;
+      enable();
       if (value === undefined) {
         output.value = "—";
       } else if (!dragging) {
@@ -116,6 +167,11 @@ function rangeControl(
         input.value = String(value);
         output.value = formatRange(spec, value);
       }
+    },
+    lock(reason) {
+      locked = reason !== undefined;
+      markLocked(root, reason);
+      enable();
     },
   };
 }
@@ -127,12 +183,20 @@ function toggleControl(spec: SettingSpec, onChange: OnChange): Control {
   input.setAttribute("role", "switch");
   input.addEventListener("change", () => onChange(input.checked ? 1 : 0));
   root.append(input);
+  let known: number | undefined;
+  let locked = false;
   return {
     key: spec.key,
     root,
     show(value) {
-      input.disabled = value === undefined;
+      known = value;
+      input.disabled = value === undefined || locked;
       input.checked = value === 1;
+    },
+    lock(reason) {
+      locked = reason !== undefined;
+      markLocked(root, reason);
+      input.disabled = known === undefined || locked;
     },
   };
 }
@@ -150,14 +214,25 @@ function segmentedControl(spec: SettingSpec, choices: Choice[], onChange: OnChan
   });
   root.append(group);
   keepPlaced(root, group);
+  let known: number | undefined;
+  let locked = false;
+  let off: (value: number) => boolean = () => false;
+  const enable = () => {
+    for (const [i, input] of inputs.entries()) input.disabled = known === undefined || locked || off(choices[i].value);
+  };
   return {
     key: spec.key,
     root,
     show(value) {
-      for (const input of inputs) {
-        input.disabled = value === undefined;
-        input.checked = input.value === String(value);
-      }
+      known = value;
+      for (const input of inputs) input.checked = input.value === String(value);
+      enable();
+    },
+    lock(reason, choiceUnavailable) {
+      locked = reason !== undefined;
+      off = choiceUnavailable ?? (() => false);
+      markLocked(root, reason);
+      enable();
     },
   };
 }
@@ -263,12 +338,131 @@ function selectControl(spec: SettingSpec, choices: Choice[], onChange: OnChange)
   select.append(unknown, ...choices.map((c) => el("option", { value: String(c.value), textContent: choiceLabel(spec.key, c) })));
   select.addEventListener("change", () => onChange(Number(select.value)));
   root.append(select);
+  let known: number | undefined;
+  let locked = false;
   return {
     key: spec.key,
     root,
     show(value) {
-      select.disabled = value === undefined;
+      known = value;
+      select.disabled = value === undefined || locked;
       select.value = value === undefined ? "" : String(value);
+    },
+    lock(reason, choiceUnavailable) {
+      locked = reason !== undefined;
+      markLocked(root, reason);
+      select.disabled = known === undefined || locked;
+      for (const option of select.options) {
+        if (option.value !== "") option.disabled = choiceUnavailable?.(Number(option.value)) ?? false;
+      }
+    },
+  };
+}
+
+/**
+ * A set of items (a bit mask): one check button per item. The last `minSet` checked items cannot be unchecked,
+ * as the official app keeps at least one item in each set.
+ */
+function maskControl(spec: SettingSpec, bits: Choice[], minSet: number, onChange: OnChange): Control {
+  const id = `setting-${nextId++}`;
+  const root = row(spec, id, true);
+  const group = el("div", { className: "mask", id });
+  group.setAttribute("role", "group");
+  let value: number | undefined;
+  let locked = false;
+  const count = (mask: number) => bits.filter((b) => (mask & b.value) !== 0).length;
+  const buttons = bits.map((bit) => {
+    const button = el("button", { type: "button", className: "mask-item" }, el("span", {}, choiceLabel(spec.key, bit)));
+    button.addEventListener("click", () => {
+      if (value === undefined) return;
+      const next = value ^ bit.value;
+      if (count(next) >= minSet) onChange(next);
+    });
+    group.append(button);
+    return button;
+  });
+  root.append(group);
+  const render = () => {
+    const last = value !== undefined && count(value) <= minSet;
+    for (const [i, button] of buttons.entries()) {
+      const on = value !== undefined && (value & bits[i].value) !== 0;
+      button.setAttribute("aria-pressed", String(on));
+      button.disabled = value === undefined || locked || (on && last);
+      button.title = on && last ? t("setting.keepOne") : "";
+    }
+  };
+  return {
+    key: spec.key,
+    root,
+    show(v) {
+      value = v;
+      render();
+    },
+    lock(reason) {
+      locked = reason !== undefined;
+      markLocked(root, reason);
+      render();
+    },
+  };
+}
+
+/** A sample rate as the official TOPPING app shows one: "PCM 44.1 kHz", "DSD 2.82 MHz". */
+export function sampleRateText(hz: number): string {
+  if (!(hz > 0)) return "—";
+  const format = hz > 768_000 ? "DSD" : "PCM";
+  // MHz cut to two decimals, as the official table has them (11.28 MHz for 11 289 600 Hz).
+  const rate = hz >= 1_000_000 ? `${(Math.floor(hz / 10_000) / 100).toFixed(2)} MHz` : `${(hz / 1000).toFixed(1)} kHz`;
+  return `${format} ${rate}`;
+}
+
+/** A value the device reports and dacctl only shows. */
+function statusControl(spec: SettingSpec): Control {
+  const id = `setting-${nextId++}`;
+  const root = row(spec, id);
+  const output = el("output", { id, className: "status-value", value: "—" });
+  root.append(output);
+  return {
+    key: spec.key,
+    root,
+    show(value) {
+      if (value === undefined || spec.kind.type !== "status") {
+        output.value = "—";
+        return;
+      }
+      const status = spec.kind.status;
+      if (status.type === "sample_rate") output.value = sampleRateText(value);
+      else output.value = ((c) => (c ? choiceLabel(spec.key, c) : String(value)))(status.choices.find((c) => c.value === value));
+    },
+    lock() {},
+  };
+}
+
+/** One action: a row of buttons, one per choice (or one button). */
+export interface ActionControl {
+  readonly key: string;
+  readonly root: HTMLElement;
+  lock(reason: string | undefined): void;
+}
+
+export function createAction(spec: ActionSpec, onAct: (value: number) => void): ActionControl {
+  const root = el("div", { className: "setting action" });
+  root.dataset.action = spec.key;
+  root.append(el("span", { className: "setting-label" }, actionLabel(spec)));
+  const group = el("div", { className: "action-buttons" });
+  const choices = spec.choices.length > 0 ? spec.choices : [{ value: 0, key: "", label: actionLabel(spec) }];
+  const buttons = choices.map((choice) => {
+    const button = el("button", { type: "button", textContent: choice.key ? choiceLabel(spec.key, choice) : choice.label });
+    button.addEventListener("click", () => onAct(choice.value));
+    group.append(button);
+    return button;
+  });
+  root.append(group);
+  return {
+    key: spec.key,
+    root,
+    lock(reason) {
+      markLocked(root, reason);
+      for (const button of buttons) button.disabled = reason !== undefined;
     },
   };
 }

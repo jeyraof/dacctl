@@ -43,6 +43,13 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | `DeviceModel.eq`, `Driver::eq()`, `Driver::set_eq(eq)` | 파라메트릭 EQ가 있는 장비의 범위, 현재 값, 적용 요청. 밴드 계산과 응답 곡선은 `eq` 모듈 |
 | `Request` | 보낼 바이트, 응답 판별 규칙(입력 리포트, 또는 보낸 뒤 읽는 기능 리포트), 타임아웃, 재시도 횟수, 다음 요청까지 기다릴 시간(`settle_ms`) |
 | `Driver::keepalive()` | 연결해 있는 동안 주기적으로 보낼 요청과 주기(`Keepalive`). 공식 앱이 하트비트를 보내는 장비(TOPPING)만. 코어는 타이머가 없으므로 러너가 보냄 |
+| `SettingKind::Mask`, `SettingKind::Status` | 여러 항목을 고르는 설정(값 = 비트 마스크, `min_set`개 이상 남김. 예: TOPPING DX1 II 전환 항목)과 읽기만 하는 값(`Status::SampleRate`, 코드표 `Status::Choices`). 웹앱은 체크 버튼 묶음과 표시 칸으로 그림 |
+| `Driver::actions()`, `Driver::act(id, value)` | 설정이 아닌 한 번짜리 동작(`ActionSpec`: 씬 불러오기·저장 등, 값마다 버튼, 확인 문구 `Confirm`, 뒤에 할 일 `AfterAction`) |
+| `Driver::sections()` | 공식 앱의 화면 묶음과 순서(`Section`: 제목, 안내 문구, 설정·동작). 비어 있으면 한 묶음 |
+| `Driver::confirmation(id, value)`, `Driver::action_confirmation(id, value)` | 위험한 변경 전에 물을 문구 (공식 앱의 경고 문구, 예: 고정 0 dB). 웹앱은 `confirm()`으로 묻고, 볼륨을 한 번에 10 dB 넘게 올릴 때도 따로 묻습니다 (안전 추가) |
+| `Driver::unavailable(id)`, `Driver::choice_unavailable(id, value)`, `Driver::action_unavailable(id)` | 지금 바꿀 수 없는 설정·선택지·동작과 그 이유 (공식 앱의 잠금: 대기, 장치 메뉴, 고정 0 dB, HP 꺼짐 등). `set`도 같은 이유로 거절. 웹앱은 업데이트·변경마다 다시 물어 회색으로 표시 |
+| `Driver::step(id, value, up)` | 장치의 −/+ 단계가 고르지 않은 설정(DX1 II 볼륨: −10 dB까지 1 dB, 그 위 0.5 dB)의 다음 값. 있으면 웹앱이 −/+ 버튼을 그림 |
+| `Driver::eq_preset_name`, `rename_eq_preset`, `create_eq_preset` (+ `eq_preset_name_max`, `creates_eq_presets`, `create_eq_preset_unavailable`) | 장치가 저장하는 EQ 프리셋의 이름(EQ 패널 선택지에 "EQ1: 이름"), 이름 바꾸기, 새 프리셋 만들기 |
 
 설정은 제조사와 상관없이 같은 `SettingId`(예: `volume`, `digital_filter`, `balance`)로 표현합니다.
 그래서 UI 컴포넌트와 프리셋을 장비 사이에서 공유할 수 있습니다.

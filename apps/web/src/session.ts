@@ -146,6 +146,36 @@ export class Session {
     });
   }
 
+  /** Renames one of the device's EQ presets. */
+  renameEqPreset(preset: number, name: string): Promise<void> {
+    return this.enqueue(async () => {
+      const requests = this.driver.renameEqPreset(preset, name);
+      this.log("info", `rename EQ preset ${preset}`);
+      await this.runAll(requests, (request) => this.runOrThrow(request));
+    });
+  }
+
+  /** Creates a new EQ preset on the device (a copy of the selected one) and selects it. */
+  createEqPreset(): Promise<void> {
+    return this.enqueue(async () => {
+      const requests = this.driver.createEqPreset();
+      this.log("info", `create EQ preset (${requests.length} frames)`);
+      await this.runAll(requests, (request) => this.runOrThrow(request));
+    });
+  }
+
+  /**
+   * Runs one of the driver's actions (`Driver.actions`), such as recalling a scene, with one of its values. The
+   * driver builds the frames when its turn comes.
+   */
+  act(key: string, value: number): Promise<void> {
+    return this.enqueue(async () => {
+      const requests = this.driver.act(key, value);
+      this.log("info", `act ${key} = ${value}`);
+      await this.runAll(requests, (request) => this.runOrThrow(request));
+    });
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;

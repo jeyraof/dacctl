@@ -22,8 +22,8 @@ import {
   noDeviceNotice,
   openFailedNotice,
 } from "./connect-text.ts";
-import { type Control, createControl } from "./controls.ts";
-import { unsupportedText, warningText } from "./core-text.ts";
+import { type ActionControl, type Control, createAction, createControl } from "./controls.ts";
+import { actionLabel, choiceLabel, confirmText, coreText, sectionLabel, unsupportedText, warningText } from "./core-text.ts";
 import { createDeviceList, deviceImage, verifiedMark } from "./devices.ts";
 import { createEqPanel, EQ_PANEL_SETTINGS, type EqPanel } from "./eq.ts";
 import { lang, t, tNodes } from "./i18n.ts";
@@ -93,6 +93,7 @@ interface Active {
   /** `null` for a simulated device. */
   hid: HIDDevice | null;
   controls: Map<string, Control>;
+  actions: Map<string, ActionControl>;
   eq: EqPanel | null;
 }
 
@@ -278,6 +279,22 @@ ui.logToggle.addEventListener("click", () => showLog(!logOpen));
 
 // Session lifecycle
 
+/**
+ * Greys out what the device would not take now (`Driver.unavailable` and its kin), as the official apps do:
+ * after every update and every change, since any of them can change what is locked.
+ */
+function refreshLocks(current: Active): void {
+  const driver = current.session.driver;
+  for (const [key, control] of current.controls) {
+    const reason = driver.unavailable(key);
+    control.lock(reason === undefined ? undefined : coreText(reason), (value) => driver.choiceUnavailable(key, value));
+  }
+  for (const [key, action] of current.actions) {
+    const reason = driver.actionUnavailable(key);
+    action.lock(reason === undefined ? undefined : coreText(reason));
+  }
+}
+
 function applyUpdates(updates: Update[]): void {
   if (!active) return;
   for (const update of updates) {
@@ -295,11 +312,41 @@ function applyUpdates(updates: Update[]): void {
     }
     else active.eq?.show(active.session.driver.eq());
   }
+  refreshLocks(active);
+}
+
+/** A volume rise worth a question first: more than 10 dB, or a tenth of the range for volumes not in dB. */
+function volumeJump(current: Active, key: string, value: number): string | null {
+  if (key !== "volume") return null;
+  const spec = current.session.driver.model.settings.find((s) => s.key === key);
+  const now = current.session.driver.value(key);
+  if (!spec || spec.kind.type !== "range" || now === undefined) return null;
+  const limit = spec.unit.symbol === "dB" ? 10 * 10 ** spec.unit.decimals : (spec.kind.max - spec.kind.min) / 10;
+  if (value - now <= limit) return null;
+  const shown = (v: number) => `${Number((v / 10 ** spec.unit.decimals).toFixed(spec.unit.decimals))}${spec.unit.symbol ? ` ${spec.unit.symbol}` : ""}`;
+  return t("setting.volumeJump", { from: shown(now), to: shown(value) });
+}
+
+/** Asks before a risky change: the core's confirmation (with its official warning), or a big volume rise. */
+function confirmed(current: Active, key: string, value: number): boolean {
+  const ask = current.session.driver.confirmation(key, value);
+  if (ask) {
+    const spec = current.session.driver.model.settings.find((s) => s.key === key);
+    const choice = spec?.kind.type === "choice" ? spec.kind.choices.find((c) => c.value === value) : undefined;
+    const text = confirmText(ask, choice ? choiceLabel(key, choice) : "");
+    if (!confirm(`${text.title}\n\n${text.body}`)) return false;
+  }
+  const jump = volumeJump(current, key, value);
+  return jump === null || confirm(jump);
 }
 
 async function change(key: string, value: number): Promise<void> {
   const current = active;
   if (!current) return;
+  if (!confirmed(current, key, value)) {
+    current.controls.get(key)?.show(current.session.driver.value(key));
+    return;
+  }
   try {
     await current.session.set(key, value);
   } catch (error) {
@@ -313,8 +360,91 @@ async function change(key: string, value: number): Promise<void> {
       // A device whose driver reads nothing back after choosing a preset (TOPPING) shows the new preset's
       // EQ from what the driver already knows.
       if (key === "eq_preset") current.eq?.show(current.session.driver.eq());
+      refreshLocks(current);
     }
   }
+}
+
+/** Runs one of the device's actions, asking first when it has a confirmation. */
+async function act(key: string, value: number): Promise<void> {
+  const current = active;
+  if (!current) return;
+  const driver = current.session.driver;
+  const spec = driver.actions().find((a) => a.key === key);
+  const ask = driver.actionConfirmation(key, value);
+  if (spec && ask) {
+    const choice = spec.choices.find((c) => c.value === value);
+    const text = confirmText(ask, choice ? choiceLabel(key, choice) : actionLabel(spec));
+    if (!confirm(`${text.title}\n\n${text.body}`)) return;
+  }
+  try {
+    await current.session.act(key, value);
+    if (spec?.after === "reread" && active === current) await readSettings(current);
+  } catch (error) {
+    logInfo("error", `act ${key} = ${value}: ${message(error)}`);
+    showNotice(t("notice.actionFailed", { error: uiMessage(error) }));
+  } finally {
+    if (active === current) refreshLocks(current);
+  }
+}
+
+/**
+ * The settings (but those in the EQ panel) and actions as controls: in the driver's sections (the official
+ * app's groups and order), each under its title, then any setting no section names; or one grid.
+ */
+function settingsView(current: Active, inEqPanel: ReadonlySet<string>): HTMLElement[] {
+  const { driver } = current.session;
+  const model = driver.model;
+  const control = (key: string) => {
+    const spec = model.settings.find((s) => s.key === key);
+    if (!spec || inEqPanel.has(key)) return null;
+    // −/+ buttons for ranges the device steps unevenly (`Driver.step`).
+    const steps = spec.kind.type === "range" && driver.step(spec.key, spec.kind.min, true) !== undefined;
+    const made = createControl(
+      spec,
+      (value) => void change(spec.key, value),
+      steps ? { step: (value, up) => driver.step(spec.key, value, up) } : {},
+    );
+    made.show(undefined);
+    current.controls.set(spec.key, made);
+    return made.root;
+  };
+  const actions = driver.actions();
+  const action = (key: string) => {
+    const spec = actions.find((a) => a.key === key);
+    if (!spec) return null;
+    const made = createAction(spec, (value) => void act(spec.key, value));
+    current.actions.set(spec.key, made);
+    return made.root;
+  };
+  const grid = (children: (HTMLElement | null)[]) => {
+    const node = document.createElement("div");
+    node.className = "settings";
+    node.append(...children.filter((c): c is HTMLElement => c !== null));
+    return node;
+  };
+  const sections = driver.sections();
+  if (sections.length === 0) return [grid(model.settings.map((s) => control(s.key)))];
+  const out = sections.map((section) => {
+    const node = document.createElement("section");
+    node.className = "settings-section";
+    node.dataset.section = section.key;
+    const title = document.createElement("h2");
+    title.className = "settings-section-title";
+    title.textContent = sectionLabel(section);
+    node.append(title);
+    if (section.note) {
+      const note = document.createElement("p");
+      note.className = "settings-section-note muted";
+      note.textContent = coreText(section.note);
+      node.append(note);
+    }
+    node.append(grid(section.items.map((item) => (item.type === "setting" ? control(item.key) : action(item.key)))));
+    return node;
+  });
+  const rest = model.settings.filter((s) => !current.controls.has(s.key) && !inEqPanel.has(s.key)).map((s) => control(s.key));
+  if (rest.length > 0) out.push(grid(rest));
+  return out;
 }
 
 async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Promise<void> {
@@ -332,11 +462,17 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
         {
           apply: (value) => session.setEq(value),
           setSetting: (key, value) => change(key, value),
+          presetName: (preset) => driver.eqPresetName(preset),
+          renamePreset: ((max) =>
+            max === undefined ? undefined : { max, rename: (preset: number, name: string) => session.renameEqPreset(preset, name) })(driver.eqPresetNameMax()),
+          createPreset: driver.createsEqPresets()
+            ? { unavailable: () => driver.createEqPresetUnavailable(), create: () => session.createEqPreset() }
+            : undefined,
         },
         { enabled: setting("eq_enabled"), preset: setting("eq_preset") },
       )
     : null;
-  const current: Active = { modelId: model.id, session, hid, controls, eq };
+  const current: Active = { modelId: model.id, session, hid, controls, actions: new Map(), eq };
   active = current;
 
   const image = deviceImage(model.id);
@@ -349,14 +485,8 @@ async function start(link: HidLink, modelId: string, hid: HIDDevice | null): Pro
   ui.reportLink.href = reportUrl(model.id);
   ui.firmware.textContent = "";
   deviceList.setActive(model.id, t(hid ? "device.connected" : "device.simulated"));
-  ui.settings.replaceChildren(
-    ...model.settings.filter((spec) => !inEqPanel.has(spec.key)).map((spec) => {
-      const control = createControl(spec, (value) => void change(spec.key, value));
-      control.show(undefined);
-      controls.set(spec.key, control);
-      return control.root;
-    }),
-  );
+  ui.settings.replaceChildren(...settingsView(current, inEqPanel));
+  refreshLocks(current);
   ui.eqSlot.replaceChildren(...(eq ? [eq.root] : []));
   ui.page.hidden = true;
   ui.device.hidden = false;

@@ -729,6 +729,12 @@ const DX1II = {
   cycleRange: 0x810d,
   remoteArrow: 0x810e,
   remoteMute: 0x810f,
+  sceneSave: 0x7700,
+  sceneRecall: 0x7800,
+  input: 0x7b00,
+  micVolume: 0x8110,
+  micMute: 0x8111,
+  micState: 0x8112,
 } as const;
 
 /** What the user's DX1 II reported (firmware 16.19.23.19, 2026-12-07). */
@@ -741,6 +747,11 @@ const DX1II_REAL = {
   uploadMark: 0x5450445a,
   /** The `0x8400` answer: both knob presses. */
   knobEvents: 3,
+  /**
+   * The microphone state the real one sent to another app's session (2026-12-07): version 1, capabilities
+   * `0x7F`, volume 30, not muted, gain ready, saved, sequence 2, saved volume 30.
+   */
+  mic: [0x0001007f, 0x0001021e, 2, 0x1e],
 } as const;
 
 /** Single values in the order the real one's connect dump sends them, with the user's values (2026-12-07). */
@@ -788,8 +799,10 @@ const DX1II_PREAMP = { "-3": 0x016a77e5, "-2": 0x0196b228 } as const;
  * docs/protocols/topping/dx1-ii.md): `0x1101` makes it send its whole state (the connect dump, in the logged
  * order); it answers reads only after what it is sending, in order, with the protocol types the real one used;
  * a `0x1106` read makes it send its PEQ configs again; and it fills the time between frames with all-zero
- * reports. Every frame carries the CRC. Its values and PEQ configs ("Bass 1", "Airy", "Dynamic") are the real
- * one's. That it echoes setting writes is assumed (the official Next controller waits for an echo).
+ * reports. Every frame carries the CRC. Its values, PEQ configs ("Bass 1", "Airy", "Dynamic") and microphone
+ * state are the real one's. How it answers writes is assumed (the official Next controller waits for what it
+ * sends): it echoes single values, sends the 12 output frames or the 7 cycle range frames again, and the
+ * microphone state after a microphone write; it keeps scenes and the fixed 0 dB snapshot.
  *
  * The real one sends a report every 16 ms; this one sends its queued frames every `pollMs` (4 ms), so that a
  * demo connect takes about 2 s instead of 9, and its all-zero reports at the real rate.
@@ -822,9 +835,16 @@ export class MockDx1IiLink extends MockToppingLink {
   heartbeats = 0;
   /** Every write frame received: command, frame number and value. */
   readonly writes: [number, number, number][] = [];
+  /** The microphone state's 4 words, as the real one sent them; `null` answers no microphone read. */
+  mic: number[] | null = [...DX1II_REAL.mic];
+  /** A rename (`0x110C`, `0x110D`) or a new config (`0x110B`) on its way: its slot and words. */
+  private incoming: { slot: number; words: number[] } | null = null;
+  /** Scenes saved with `0x7700` (assumed behaviour): the output state and the input. */
+  readonly scenes: ({ output: number[]; input: number } | null)[] = [null, null, null];
   private readonly outbox: number[][] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
   private idleMs = 0;
+  private samplingAfterHeartbeat = false;
 
   onInput(listener: InputListener): () => void {
     this.timer ??= setInterval(() => this.poll(), this.pollMs);
@@ -909,6 +929,8 @@ export class MockDx1IiLink extends MockToppingLink {
       case DX1II.remoteArrow:
       case DX1II.remoteMute:
         return reply(READ_NACK, this.settings.get(f.cmd) ?? 0);
+      case DX1II.micState:
+        return this.micFrames();
       default: {
         const value = this.settings.get(f.cmd);
         return value === undefined ? [] : reply(WRITE_NACK, value);
@@ -922,22 +944,72 @@ export class MockDx1IiLink extends MockToppingLink {
     const current = this.configs[this.current];
     switch (f.cmd) {
       case CONNECT_STATE:
+        this.samplingAfterHeartbeat = true;
         return [echo, ...(this.dumps ? this.dump() : [])];
       case AGREEMENT_CONFIG:
         return [];
-      case DX1II.heartbeat:
-        // The echo, then the sample rate, as the real one answered a heartbeat.
+      case DX1II.heartbeat: {
+        // The echo; after the first heartbeat of a connect, then the sample rate (as the real one, twice).
         this.heartbeats++;
-        return [echo, this.own(DX1II.sampling, 0)];
+        const sampling = this.samplingAfterHeartbeat ? [this.own(DX1II.sampling, 0)] : [];
+        this.samplingAfterHeartbeat = false;
+        return [echo, ...sampling];
+      }
       case SWITCH_MCU_CONFIG:
       case MCU_EQ_CURRENT_CONFIG:
         if (f.data === 0xffffffff) this.peqOn = false;
         else if (f.data < this.configs.length) [this.current, this.peqOn] = [f.data, true];
         return [echo];
       case DX1II.outputState:
-        if (f.total !== 12 || f.cur < 1 || f.cur > 12) return [];
-        this.output[f.cur - 1] = f.data;
-        return this.group(WRITE_NACK, f.cmd, this.output, 1);
+        return this.writeOutput(f);
+      case DX1II.cycleRange:
+        if (f.total !== 7 || f.cur < 2 || f.cur > 7) return [];
+        this.cycle[f.cur - 1] = f.data;
+        return this.group(WRITE_NACK, f.cmd, this.cycle, 1);
+      case DX1II.state:
+        if (f.data !== 1 && f.data !== 2) return [];
+        this.state = f.data;
+        return [echo];
+      // Scenes (assumed): saving keeps the outputs and the input; recalling restores them and sends the input.
+      case DX1II.sceneSave:
+        if (f.data < 1 || f.data > 3) return [];
+        this.scenes[f.data - 1] = { output: [...this.output], input: this.settings.get(DX1II.input) ?? 0 };
+        return [echo];
+      case DX1II.sceneRecall: {
+        const scene = this.scenes[f.data - 1];
+        if (!scene) return f.data >= 1 && f.data <= 3 ? [echo] : [];
+        this.output.splice(0, 12, ...scene.output);
+        this.settings.set(DX1II.input, scene.input);
+        return [echo, this.own(DX1II.input, scene.input)];
+      }
+      // Renaming and creating configs (assumed: the names and the copy are stored as written, nothing is sent).
+      case 0x110c:
+        this.incoming = { slot: f.data, words: [] };
+        return [];
+      case 0x110d:
+        if (this.incoming && f.total === 4 && f.cur === this.incoming.words.length) this.incoming.words.push(f.data);
+        if (this.incoming?.words.length === 4 && this.configs[this.incoming.slot]) {
+          const bytes = this.incoming.words.flatMap((w) => [w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff]);
+          this.configs[this.incoming.slot].name = String.fromCharCode(...bytes.slice(0, bytes.indexOf(0) < 0 ? 16 : bytes.indexOf(0)));
+          this.incoming = null;
+        }
+        return [];
+      case 0x110b:
+        if (f.cur === 0) this.incoming = { slot: this.configs.length, words: [] };
+        if (this.incoming && f.cur === this.incoming.words.length) this.incoming.words.push(f.data);
+        if (this.incoming?.words.length === f.total && this.configs.length < 3) {
+          const copy = this.configs[this.current];
+          this.configs.push({ ...copy, bandsL: copy.bandsL.map((b) => ({ ...b })), bandsR: copy.bandsR.map((b) => ({ ...b })) });
+          this.incoming = null;
+        }
+        return [];
+      // The microphone (assumed): the value applies and the state comes again.
+      case DX1II.micVolume:
+      case DX1II.micMute:
+        if (!this.mic) return [];
+        this.mic[1] = f.cmd === DX1II.micVolume ? (this.mic[1] & ~0x1ff) | Math.min(100, f.data) : (this.mic[1] & ~0x100) | ((f.data & 1) << 8);
+        this.mic[2]++;
+        return this.micFrames();
     }
     if (this.settings.has(f.cmd)) {
       this.settings.set(f.cmd, f.data);
@@ -970,6 +1042,36 @@ export class MockDx1IiLink extends MockToppingLink {
       }
     }
     return [];
+  }
+
+  /**
+   * An output state frame (assumed behaviour, not seen on the real one): it applies and the 12 frames come again
+   * (the official app waits for them). At fixed 0 dB it keeps a snapshot of the outputs, volumes, link and
+   * target, and restores it when fixed 0 dB goes off; with a link the OPT volume moves by the analog step.
+   */
+  private writeOutput(f: ToppingFrame): number[][] {
+    const o = this.output;
+    if (f.total !== 12 || f.cur < 2 || f.cur > 7) return [];
+    if (f.cur === 2) {
+      const wasFixed = (o[1] & 8) !== 0;
+      const fixed = (f.data & 8) !== 0;
+      if (fixed && !wasFixed) {
+        o[7] = 1 | ((o[1] & 7) << 1) | (((o[1] >> 4) & 1) << 4) | (((o[1] >> 5) & 1) << 5) | ((o[6] & 3) << 6);
+        o.splice(8, 4, ...o.slice(2, 6));
+      } else if (!fixed && wasFixed && (o[7] & 1) === 1) {
+        o.splice(2, 4, ...o.slice(8, 12));
+      }
+      o[1] = f.data;
+    } else {
+      if (f.cur <= 5 && (o[1] & 16) !== 0) o[5] = Math.max(0, Math.min(990, o[5] + f.data - o[f.cur - 1]));
+      o[f.cur - 1] = f.data;
+    }
+    return this.group(WRITE_NACK, f.cmd, o, 1);
+  }
+
+  /** The microphone state: 4 frames numbered from 1, with the CRC. */
+  private micFrames(): number[][] {
+    return this.mic ? this.group(READ_NACK, DX1II.micState, this.mic, 1) : [];
   }
 
   /** `0x1204` as a read answers it: bit 2 says bit 1 (on) is valid; bit 0 running. */

@@ -428,6 +428,8 @@ describe("TOPPING identification", () => {
 });
 
 const DX1_HEARTBEAT = 0x111a;
+/** The microphone state read, which goes out with the heartbeats once the device has answered one. */
+const DX1_MIC_STATE = 0x8112;
 
 /**
  * What the user's DX1 II (firmware 16.19.23.19) sent after dacctl's `0x1101`, from its Protocol log of 2026-12-07
@@ -441,8 +443,8 @@ function connectDx1Ii(setup: (link: MockDx1IiLink) => void = () => undefined) {
   const updates: Update[] = [];
   const log: LogEntry[] = [];
   const session = new Session(link, new Driver("topping.dx1-ii"), { onUpdates: (u) => updates.push(...u), onLog: (e) => log.push(e) });
-  /** What was sent, without the heartbeats that go out while time advances. */
-  const sent = () => link.sent.filter((data) => parseToppingFrame(data)?.cmd !== DX1_HEARTBEAT);
+  /** What was sent, without the heartbeats (and microphone reads) that go out while time advances. */
+  const sent = () => link.sent.filter((data) => ![DX1_HEARTBEAT, DX1_MIC_STATE].includes(parseToppingFrame(data)?.cmd ?? 0));
   const commands = () => sent().map((data) => parseToppingFrame(data)?.cmd);
   return { link, session, updates, log, commands, sent };
 }
@@ -499,7 +501,11 @@ describe("Session with a TOPPING DX1 II", () => {
     const before = link.heartbeats;
     await vi.advanceTimersByTimeAsync(3_000);
     expect(link.heartbeats - before).toBe(3);
-    expect(hex(link.sent.at(-1)!)).toBe("22 33 20 01 01 11 1A 00 00 00 01 00 00 66 77 00");
+    // Each heartbeat, then the microphone state read (with its CRC), as the official microphone session reads it.
+    expect(link.sent.slice(-2).map((data) => hex(data))).toEqual([
+      "22 33 20 01 01 11 1A 00 00 00 01 00 00 66 77 00",
+      "22 33 10 01 01 81 12 00 00 00 00 2E B0 66 77 00",
+    ]);
     await session.close();
     await vi.advanceTimersByTimeAsync(3_000);
     expect(link.heartbeats - before).toBe(3);
@@ -534,6 +540,7 @@ describe("Session with a TOPPING DX1 II", () => {
       .slice(sentBefore)
       .map((data) => parseToppingFrame(data)!);
     expect(frames).toHaveLength(1 + 4 + 110);
+    expect(frames.every((f) => f.cmd === 0x110e || f.cmd >= 0x9101)).toBe(true);
     expect([frames[0].cmd, frames[0].data]).toEqual([0x110e, 0]);
     const stored = link.configs[0];
     expect(stored.bandsL[1]).toEqual({ enabled: true, type: 1, gain: -35, freq: 800, q: 20000 });
@@ -542,6 +549,106 @@ describe("Session with a TOPPING DX1 II", () => {
     expect(stored.bandsL[0]).toEqual({ enabled: true, type: 4, gain: 30, freq: 150, q: 7070 });
     expect(stored.bandsL[10]).toEqual({ enabled: false, type: 1, gain: 0, freq: 632, q: 7070 });
     expect(stored.preampL).toBe(0x1009b95);
+  });
+
+  it("sets the volume, outputs, fixed 0 dB, cycle ranges, power, scenes and microphone as the official app does", async () => {
+    const { link, session, sent } = connectDx1Ii();
+    await settle(session.init());
+    const d = session.driver;
+    const last = () => hex(sent().at(-1)!);
+    // The volume of the control target (LO + HP, −40 dB), 1 dB steps below −10 dB.
+    expect(d.value("volume")).toBe(-400);
+    expect([d.step("volume", -400, true), d.step("volume", -100, true)]).toEqual([-390, -95]);
+    await settle(session.set("volume", -355));
+    expect(last()).toBe("22 33 20 0C 05 81 0A 00 00 02 80 00 00 66 77 00");
+    expect(link.output[4]).toBe(640);
+    // Output selection: the state word, then the official read of the 12 frames.
+    await settle(session.set("output", 6));
+    expect(sent().slice(-2).map((data) => hex(data))).toEqual([
+      "22 33 20 0C 02 81 0A 00 00 00 86 00 00 66 77 00",
+      "22 33 10 01 01 81 0A 00 00 00 00 00 00 66 77 00",
+    ]);
+    expect(d.value("output")).toBe(6);
+    // Fixed 0 dB, with the official warning; HP is then off, and so is the volume.
+    expect(d.confirmation("line_out_mode", 1)?.title).toBe("Enable fixed 0 dB?");
+    await settle(session.set("line_out_mode", 1));
+    expect(link.output[1]).toBe(0x8d);
+    expect([d.value("line_out_mode"), d.value("output"), d.value("volume")]).toEqual([1, 5, 0]);
+    expect(d.unavailable("volume")).toMatch(/fixed at 0 dB/);
+    expect(d.choiceUnavailable("output", 2)).toBe(true);
+    await settle(session.set("line_out_mode", 0));
+    expect(link.output[1]).toBe(0x86);
+    expect(d.value("volume")).toBe(-320);
+    // A cycle range: one of the 7 frames.
+    await settle(session.set("output_options", 0x71));
+    expect(last()).toBe("22 33 20 07 02 81 0D 00 00 00 71 00 00 66 77 00");
+    expect(link.cycle[1]).toBe(0x71);
+    await expect(settle(session.set("output_options", 0))).rejects.toThrow();
+    // Scenes: save C2 (asked first in the UI), recall it.
+    expect(d.actions().map((a) => a.key)).toEqual(["scene_recall", "scene_save"]);
+    expect(d.actionConfirmation("scene_save", 1)?.title).toBe("Save to {choice}");
+    await settle(session.act("scene_save", 1));
+    expect(last()).toBe("22 33 20 01 01 77 00 00 00 00 02 00 00 66 77 00");
+    await settle(session.act("scene_recall", 1));
+    expect(sent().slice(-2).map((data) => hex(data))).toEqual([
+      "22 33 20 01 01 78 00 00 00 00 02 00 00 66 77 00",
+      "22 33 10 01 01 81 0A 00 00 00 00 00 00 66 77 00",
+    ]);
+    // The microphone: CRC frames, then its state read back.
+    expect([d.value("mic_volume"), d.value("mic_mute")]).toEqual([30, 0]);
+    await settle(session.set("mic_volume", 45));
+    expect(sent().slice(-1).map((data) => hex(data))).toEqual(["22 33 20 01 01 81 10 00 00 00 2D F2 5D 66 77 00"]);
+    expect(d.value("mic_volume")).toBe(45);
+    // Standby: everything but the power button is locked.
+    await settle(session.set("power", 0));
+    expect(last()).toBe("22 33 20 01 01 71 00 00 00 00 02 00 00 66 77 00");
+    expect(d.unavailable("digital_filter")).toMatch(/standby/);
+    expect(d.actionUnavailable("scene_recall")).toMatch(/standby/);
+    expect(d.unavailable("power")).toBeUndefined();
+    await expect(settle(session.set("digital_filter", 1))).rejects.toThrow(/standby/);
+    await settle(session.set("power", 1));
+    expect(link.state).toBe(1);
+    // The sample rate shows while the selected input is locked.
+    expect(d.value("sample_rate")).toBe(0);
+  });
+
+  it("shows, renames and (with fewer than three) creates PEQ configs as the official app does", async () => {
+    const { link, session, sent } = connectDx1Ii();
+    await settle(session.init());
+    const d = session.driver;
+    expect([0, 1, 2].map((n) => d.eqPresetName(n))).toEqual(["Bass 1", "Airy", "Dynamic"]);
+    expect(d.eqPresetNameMax()).toBe(14);
+    await settle(session.renameEqPreset(1, "  Airy Wide  "));
+    expect(sent().slice(-5).map((data) => hex(data))).toEqual([
+      "22 33 20 01 01 11 0C 00 00 00 01 00 00 66 77 00",
+      "22 33 20 04 00 11 0D 79 72 69 41 00 00 66 77 00",
+      "22 33 20 04 01 11 0D 64 69 57 20 00 00 66 77 00",
+      "22 33 20 04 02 11 0D 00 00 00 65 00 00 66 77 00",
+      "22 33 20 04 03 11 0D 00 00 00 00 00 00 66 77 00",
+    ]);
+    expect([d.eqPresetName(1), link.configs[1].name]).toEqual(["Airy Wide", "Airy Wide"]);
+    expect(d.createsEqPresets()).toBe(true);
+    expect(d.createEqPresetUnavailable()).toMatch(/up to 3/);
+  });
+
+  it("groups the settings as the official Next screen does", () => {
+    const d = new Driver("topping.dx1-ii");
+    const sections = d.sections();
+    expect(sections.map((s) => s.key)).toEqual([
+      "volume",
+      "input_settings",
+      "output_settings",
+      "display_settings",
+      "advanced_settings",
+      "cycle_range",
+      "scenes",
+      "microphone",
+    ]);
+    const named = new Set(sections.flatMap((s) => s.items.filter((i) => i.type === "setting").map((i) => i.key)));
+    // Every setting is in a section but the PEQ switch and slot, which are in the EQ panel.
+    expect(d.model.settings.map((s) => s.key).filter((k) => !named.has(k))).toEqual(["eq_enabled", "eq_preset"]);
+    const kinds = Object.fromEntries(d.model.settings.map((s) => [s.key, s.kind.type]));
+    expect([kinds.output_options, kinds.sample_rate, kinds.volume]).toEqual(["mask", "status", "range"]);
   });
 
   it("switches the PEQ slot with the Next selector and turns the PEQ off", async () => {

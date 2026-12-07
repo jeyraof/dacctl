@@ -94,10 +94,52 @@ pub enum SettingId {
     PowerOnVolume,
     /// Idle time after which a battery-powered device switches itself off. Choice values are per model.
     AutoPowerOff,
+    /// `1` runs the device, `0` puts it in standby (its power button). In standby a device takes no other
+    /// change.
+    Power,
+    /// How the line outputs follow the volume: `0` variable (preamp), `1` fixed at full level (DAC mode, "fixed
+    /// 0 dB"). A toggle on models whose official app shows a switch.
+    LineOutMode,
+    /// Read only: the incoming sample rate in Hz, `0` when there is no signal ([`Status::SampleRate`]).
+    SampleRate,
+    /// `1` makes the digital (optical) output's volume follow the analog volume.
+    VolumeLink,
+    /// Which output the volume control adjusts, on devices that keep separate volumes. Choices are per model.
+    VolumeTarget,
+    /// Channel balance of the optical output, on devices that set it apart from the analog outputs'
+    /// [`SettingId::Balance`]. Same values as that one.
+    OptBalance,
+    /// Mode of the optical input receiver. Choices are per model.
+    OptInputMode,
+    /// Which outputs the parametric EQ acts on. Choices are per model.
+    PeqOutputRoute,
+    /// The outputs (or output combinations) the device's buttons cycle through: a [`SettingKind::Mask`].
+    OutputOptions,
+    /// [`SettingId::OutputOptions`] while the line outputs are fixed at full level ([`SettingId::LineOutMode`]).
+    FixedOutputOptions,
+    /// The [`SettingId::PeqOutputRoute`] choices the device's buttons cycle through.
+    PeqOutputRouteOptions,
+    /// The PCM filters ([`SettingId::DigitalFilter`]) the device's buttons cycle through.
+    PcmFilterOptions,
+    /// The PEQ states (off, then each preset) the device's buttons cycle through.
+    PeqOptions,
+    /// The scenes the device's buttons cycle through.
+    SceneOptions,
+    /// What one press of the device's knob does. Choices are per model.
+    KnobFunction,
+    /// What a double press of the device's knob does. Choices are per model.
+    KnobDoubleFunction,
+    /// What the remote's left and right buttons do. Choices are per model.
+    RemoteLrMode,
+    /// What the remote's mute button does. Choices are per model.
+    RemoteMuteMode,
+    /// `1` mutes the device's microphone input (its recording level), unlike [`SettingId::MicInput`], which turns
+    /// the recording interface on or off.
+    MicMute,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 43] = [
+    pub const ALL: [SettingId; 62] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -141,6 +183,25 @@ impl SettingId {
         SettingId::ButtonFunction,
         SettingId::PowerOnVolume,
         SettingId::AutoPowerOff,
+        SettingId::Power,
+        SettingId::LineOutMode,
+        SettingId::SampleRate,
+        SettingId::VolumeLink,
+        SettingId::VolumeTarget,
+        SettingId::OptBalance,
+        SettingId::OptInputMode,
+        SettingId::PeqOutputRoute,
+        SettingId::OutputOptions,
+        SettingId::FixedOutputOptions,
+        SettingId::PeqOutputRouteOptions,
+        SettingId::PcmFilterOptions,
+        SettingId::PeqOptions,
+        SettingId::SceneOptions,
+        SettingId::KnobFunction,
+        SettingId::KnobDoubleFunction,
+        SettingId::RemoteLrMode,
+        SettingId::RemoteMuteMode,
+        SettingId::MicMute,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -189,6 +250,25 @@ impl SettingId {
             SettingId::ButtonFunction => "button_function",
             SettingId::PowerOnVolume => "power_on_volume",
             SettingId::AutoPowerOff => "auto_power_off",
+            SettingId::Power => "power",
+            SettingId::LineOutMode => "line_out_mode",
+            SettingId::SampleRate => "sample_rate",
+            SettingId::VolumeLink => "volume_link",
+            SettingId::VolumeTarget => "volume_target",
+            SettingId::OptBalance => "opt_balance",
+            SettingId::OptInputMode => "opt_input_mode",
+            SettingId::PeqOutputRoute => "peq_output_route",
+            SettingId::OutputOptions => "output_options",
+            SettingId::FixedOutputOptions => "fixed_output_options",
+            SettingId::PeqOutputRouteOptions => "peq_output_route_options",
+            SettingId::PcmFilterOptions => "pcm_filter_options",
+            SettingId::PeqOptions => "peq_options",
+            SettingId::SceneOptions => "scene_options",
+            SettingId::KnobFunction => "knob_function",
+            SettingId::KnobDoubleFunction => "knob_double_function",
+            SettingId::RemoteLrMode => "remote_lr_mode",
+            SettingId::RemoteMuteMode => "remote_mute_mode",
+            SettingId::MicMute => "mic_mute",
         }
     }
 
@@ -217,6 +297,33 @@ pub enum SettingKind {
     /// `0` is off, `1` is on.
     Toggle,
     Choice(&'static [Choice]),
+    /// A set of items: the value is a bit mask, and each of `bits` names one bit (its `value` is that bit, such
+    /// as `1 << 3`). At least `min_set` bits stay set; a UI keeps the last ones from being cleared.
+    Mask {
+        bits: &'static [Choice],
+        min_set: u8,
+    },
+    /// Read only: a value the device reports and only shows. Writing it is refused.
+    Status(Status),
+}
+
+/// How to show a [`SettingKind::Status`] value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// A sample rate in Hz, `0` when there is no signal. Rates above 768 kHz are DSD rates.
+    SampleRate,
+    /// A code, shown by its choice's label.
+    Choices(&'static [Choice]),
+}
+
+impl SettingKind {
+    /// The bits a [`SettingKind::Mask`] defines (0 for the other kinds).
+    pub fn mask_bits(&self) -> u32 {
+        match self {
+            SettingKind::Mask { bits, .. } => bits.iter().fold(0, |all, c| all | c.value as u32),
+            _ => 0,
+        }
+    }
 }
 
 /// How to show a [`SettingKind::Range`] value: `value / 10^decimals`, followed by `symbol`.
@@ -250,8 +357,88 @@ impl SettingSpec {
             SettingKind::Range { min, max, step } => (min..=max).contains(&value) && (value - min) % step == 0,
             SettingKind::Toggle => matches!(value, 0 | 1),
             SettingKind::Choice(choices) => choices.iter().any(|c| c.value == value),
+            SettingKind::Mask { min_set, .. } => {
+                let bits = value as u32;
+                value >= 0 && bits & !self.kind.mask_bits() == 0 && bits.count_ones() >= u32::from(min_set)
+            }
+            SettingKind::Status(_) => false,
         }
     }
+}
+
+/// A one-shot command that is not a setting: recalling or saving a scene. Vendor-neutral, like [`SettingId`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ActionId {
+    /// Recalls a stored scene (input, outputs, volume, EQ choice …). The value picks the scene.
+    SceneRecall,
+    /// Stores the current state as a scene, in the device's flash. The value picks the scene.
+    SceneSave,
+}
+
+impl ActionId {
+    pub const ALL: [ActionId; 2] = [ActionId::SceneRecall, ActionId::SceneSave];
+
+    /// Stable string key for i18n lookups.
+    pub const fn key(self) -> &'static str {
+        match self {
+            ActionId::SceneRecall => "scene_recall",
+            ActionId::SceneSave => "scene_save",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<ActionId> {
+        ActionId::ALL.into_iter().find(|id| id.key() == key)
+    }
+}
+
+/// A question a UI asks before a change that cannot be taken back or that is risky (such as fixing the line
+/// outputs at full level), in English. The official app's wording where it has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Confirm {
+    pub title: &'static str,
+    pub body: &'static str,
+    /// The label of the button that goes ahead.
+    pub button: &'static str,
+}
+
+/// What a platform does once an action's requests are sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterAction {
+    Nothing,
+    /// Reads the settings again ([`Driver::init_requests`](crate::Driver::init_requests)).
+    Reread,
+}
+
+/// An action a device offers ([`Driver::actions`](crate::Driver::actions)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActionSpec {
+    pub id: ActionId,
+    /// Default English label.
+    pub label: &'static str,
+    /// The values to act with, such as the scenes C1–C3, each a button. Empty: one button, value 0.
+    pub choices: &'static [Choice],
+    /// Asked before every use.
+    pub confirm: Option<Confirm>,
+    pub after: AfterAction,
+}
+
+/// One entry of a [`Section`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionItem {
+    Setting(SettingId),
+    Action(ActionId),
+}
+
+/// A titled group of settings and actions, in the official app's order ([`Driver::sections`](crate::Driver::sections)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Section {
+    /// Stable key for i18n lookups.
+    pub key: &'static str,
+    /// Default English title.
+    pub label: &'static str,
+    /// A note shown under the title, such as the official app's hint for the group. Empty for none.
+    pub note: &'static str,
+    pub items: &'static [SectionItem],
 }
 
 /// Static description of a supported device model.

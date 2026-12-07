@@ -2275,6 +2275,8 @@ button.primary[aria-disabled="true"] {
 
 .range input {
   flex: 1;
+  /* A range input's own minimum width would push the value out of narrow cards. */
+  min-width: 0;
   accent-color: var(--accent);
 }
 
@@ -2356,6 +2358,116 @@ select {
   border-top: 1px solid var(--line);
   border-left: 1px solid var(--line);
   text-align: center;
+}
+
+/* The settings of a device page: one grid, or titled sections (`Driver.sections`) of grids. */
+.settings-view {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.settings-section-title {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.settings-section-note {
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+
+.settings-section-title + .settings {
+  margin-top: 8px;
+}
+
+/* A control the device would not take a change of now (`Driver.unavailable`); its reason is the tooltip. */
+.setting.locked .setting-label {
+  opacity: 0.6;
+}
+
+/* −/+ buttons beside a range that steps as the device does (`Driver.step`). */
+.range:has(.range-step) {
+  gap: 8px;
+}
+
+.range:has(.range-step) .range-value {
+  min-width: 52px;
+}
+
+.range-step {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--card);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.range-step:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* A set of items (a bit mask): check buttons. */
+.mask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mask-item {
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  cursor: pointer;
+}
+
+.mask-item[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.mask-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.mask-item[aria-pressed="true"]:disabled {
+  opacity: 0.85;
+}
+
+/* A value the device only reports. */
+.status-value {
+  font-variant-numeric: tabular-nums;
+}
+
+/* An action: one button per value. */
+.action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.action-buttons button {
+  min-width: 48px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  cursor: pointer;
+}
+
+.action-buttons button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .switch {

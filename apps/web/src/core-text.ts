@@ -1,4 +1,4 @@
-import type { Choice, SettingSpec, UnsupportedModelInfo } from "../wasm/dacctl_wasm.js";
+import type { ActionSpec, Choice, Confirm, Section, SettingSpec, UnsupportedModelInfo } from "../wasm/dacctl_wasm.js";
 import { type Lang, lang } from "./i18n.ts";
 
 /**
@@ -19,10 +19,10 @@ type Label = string | Readonly<Record<string, string>>;
 /** Settings by key (`SettingSpec.key`). */
 const SETTINGS_KO: Readonly<Record<string, Label>> = {
   volume: "볼륨",
-  balance: "채널 밸런스",
+  balance: { "Channel Balance": "채널 밸런스", "LO / HP Balance": "LO / HP 밸런스" },
   gain: { Gain: "게인", "Gain Level": "게인 레벨", "AMP Gain": "앰프 게인", "Headphone Gain": "헤드폰 게인", "Output Level": "출력 레벨", "RCA Gain": "RCA 게인" },
   dac_gain: "DAC 게인",
-  digital_filter: "디지털 필터",
+  digital_filter: { "Digital Filter": "디지털 필터", "PCM Filter": "PCM 필터" },
   dsd_filter: "DSD 필터",
   hp_filter: "HP 필터",
   pcm_trim: "PCM 트림",
@@ -39,7 +39,7 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   home_screen: "기본 화면",
   ambient_light: "앰비언트 조명",
   input: "입력",
-  output: "출력",
+  output: { Output: "출력", "Output Selection": "출력 선택" },
   mute: "음소거",
   polarity: "극성",
   crossfeed: "크로스피드",
@@ -61,10 +61,44 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   button_function: "버튼 기능",
   power_on_volume: "전원을 켤 때 볼륨",
   auto_power_off: "자동 전원 끄기",
+  // TOPPING DX1 II, in the official app's Korean words where it has them.
+  power: "전원",
+  line_out_mode: { "LO / OPT Fixed 0 dB": "LO / OPT 고정 0 dB" },
+  sample_rate: "샘플레이트",
+  volume_link: "볼륨 연동",
+  volume_target: "볼륨 조절 대상",
+  opt_balance: "OPT 밸런스",
+  opt_input_mode: "OPT 입력 모드",
+  peq_output_route: "PEQ 출력 라우팅",
+  output_options: { "Output Selection (Normal)": "출력 선택(일반 모드)" },
+  fixed_output_options: { "Output Selection (Fixed 0 dB)": "출력 선택(고정 0 dB)" },
+  peq_output_route_options: "PEQ 출력 라우팅",
+  pcm_filter_options: "PCM 필터",
+  peq_options: "로컬 PEQ",
+  scene_options: "씬 불러오기",
+  knob_function: { "Knob Single-click": "기기 노브 한 번 누르기 기능" },
+  knob_double_function: { "Knob Double-click": "기기 노브 두 번 누르기 기능" },
+  remote_lr_mode: "리모컨 좌우 버튼 기능",
+  remote_mute_mode: "리모컨 음소거 버튼",
+  mic_mute: "마이크 음소거",
 };
 
 /** Settings whose choices are names, shown as the core labels them in every language. */
-export const NAMED_CHOICES: ReadonlySet<string> = new Set(["digital_filter", "dsd_filter", "dac_mode", "pcm_trim", "eq_preset"]);
+export const NAMED_CHOICES: ReadonlySet<string> = new Set([
+  "digital_filter",
+  "dsd_filter",
+  "dac_mode",
+  "pcm_trim",
+  "eq_preset",
+  "pcm_filter_options",
+  "peq_options",
+  "scene_options",
+  "scene_recall",
+  "scene_save",
+]);
+
+/** Choices that are names in every setting that offers them (output names such as "LO + HP"). */
+export const NAMED_CHOICE_KEYS: ReadonlySet<string> = new Set(["lo_out", "hp_out", "opt_out", "lo_hp", "lo_opt", "hp_opt", "lo_hp_opt", "opt"]);
 
 /**
  * Choices of the other settings by choice key (`Choice.key`), shared by the settings that offer the same
@@ -179,6 +213,92 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   "15min": "15분",
   "1h": "1시간",
   "2h": "2시간",
+  // TOPPING DX1 II (official app's Korean).
+  analog: "아날로그",
+  analog_lo_hp: "아날로그 (LO / HP)",
+  digital_opt: "디지털 (OPT)",
+  analog_digital: "아날로그 + 디지털",
+  mode_1: "모드 1",
+  mode_2: "모드 2",
+  input: "입력 전환",
+  "remote_lr_mode.prev_next_track": "이전 트랙 / 다음 트랙",
+  mute: "음소거",
+  adaptive: "미디어 제어 / 음소거 자동 전환",
+  brightness: "밝기 전환",
+  filter: "PCM 필터 전환",
+  output: "출력 선택",
+  eq: "로컬 PEQ 전환",
+  gain: "게인 전환",
+  scene: "씬 불러오기",
+  display_mode: "상시 표시 전환",
+  peq_route: "PEQ 출력 라우팅",
+  volume_link: "볼륨 연동",
+  control_target: "볼륨 조절 대상",
+  display_off: "화면 끄기",
+  play_pause: "재생 / 일시정지",
+  previous_track: "이전 트랙",
+  next_track: "다음 트랙",
+  none: "기능 없음",
+};
+
+/** Actions by key (`ActionSpec.key`). */
+const ACTIONS_KO: Readonly<Record<string, Label>> = {
+  scene_recall: "씬 불러오기",
+  scene_save: "씬 저장",
+};
+
+/** Section titles by key, and section notes by the core's English. */
+const SECTIONS_KO: Readonly<Record<string, string>> = {
+  volume: "볼륨",
+  input_settings: "입력 설정",
+  output_settings: "출력 설정",
+  display_settings: "디스플레이 설정",
+  advanced_settings: "고급 설정",
+  cycle_range: "전환 항목",
+  scenes: "씬",
+  microphone: "마이크",
+};
+
+/**
+ * Longer texts of the core by their English: section notes, confirmations and why a control is locked. The
+ * official app's Korean where it has them.
+ */
+const TEXTS_KO: Readonly<Record<string, string>> = {
+  "Keep at least one item in each cycle range. Output switching cycles only through the selections for the active mode.":
+    "각 전환 항목에서 항목을 하나 이상 선택하세요. 출력 전환 기능을 사용하면 현재 모드에서 선택한 출력이 순서대로 전환됩니다.",
+  "Save up to three presets for quick switching between different listening scenarios. Each preset stores the input, output, volume, and local EQ selection. Note: Cloud EQ settings are not stored.":
+    "최대 3개의 프리셋을 저장하여 다양한 사용 환경에서 빠르게 전환할 수 있습니다. 각 프리셋에는 입력 채널, 출력 채널, 볼륨 및 로컬 EQ 선택이 저장됩니다. (단, 클라우드 EQ는 저장되지 않습니다.)",
+  "Enable fixed 0 dB?": "고정 0 dB를 활성화할까요?",
+  "Enabling this mode disables headphone output and fixes the line and OPT output volumes at 0 dB. Volume cannot be adjusted on this device. Lower the volume on downstream equipment before confirming.":
+    "활성화하면 헤드폰 출력을 사용할 수 없으며 라인 및 OPT 출력 볼륨이 0 dB로 고정되어 이 기기에서 볼륨을 조절할 수 없습니다. 먼저 후단 기기의 볼륨을 낮춘 후 활성화를 확인하세요.",
+  Enable: "활성화",
+  "Disable fixed 0 dB?": "고정 0 dB를 비활성화할까요?",
+  "Disabling this mode restores the output combination, volume levels, and volume linking state from before it was enabled, which may re-enable headphone output. The current mute state remains unchanged.":
+    "비활성화하면 활성화 전의 출력 조합, 볼륨 및 볼륨 연동 상태가 복원되며 헤드폰 출력이 다시 활성화될 수 있습니다. 현재 음소거 상태는 유지됩니다.",
+  Disable: "비활성화",
+  "Save to {choice}": "{choice}에 저장",
+  "The current device state will overwrite this scene. Mute state is not saved.": "현재 기기 상태로 이 씬을 덮어씁니다. 음소거 상태는 저장되지 않습니다.",
+  "Fixed 0 dB is active. Recalling this scene will restore full-volume output immediately. Mute state is not saved.":
+    "고정 0 dB가 활성화되어 있습니다. 이 씬을 불러오면 즉시 최대 볼륨으로 출력됩니다. 음소거 상태는 저장되지 않습니다.",
+  Save: "저장",
+  "the DX1 II has not said yet which commands it speaks": "DX1 II가 아직 명령 체계를 알려 주지 않았어요",
+  "the DX1 II's PEQ configs have not arrived yet": "DX1 II의 PEQ 설정을 아직 받지 못했어요",
+  "the DX1 II keeps up to 3 PEQ configs and cannot delete one; overwrite one of them instead": "DX1 II는 PEQ 설정을 3개까지 두고 지울 수 없어요. 대신 그중 하나를 덮어쓰세요",
+  "the DX1 II has not reported its PEQ config yet": "DX1 II가 아직 PEQ 설정을 알려 주지 않았어요",
+  "this device does not create EQ presets": "이 장치는 EQ 프리셋을 만들지 않아요",
+  "this DX1 II firmware uses the older command set, which has no scenes in dacctl": "이 DX1 II 펌웨어는 이전 명령 체계를 써서 dacctl에서는 씬을 쓸 수 없어요",
+  "the DX1 II is in standby; power it on first": "DX1 II가 대기 중이에요. 먼저 전원을 켜 주세요",
+  "Device is busy, controls are temporarily locked": "장치가 사용 중입니다. 제어가 일시적으로 잠겼습니다",
+  "this DX1 II firmware uses the older command set, where dacctl changes only the input, PCM filter, headphone gain and PEQ":
+    "이 DX1 II 펌웨어는 이전 명령 체계를 써서 dacctl은 입력, PCM 필터, 헤드폰 게인, PEQ만 바꿔요",
+  "Gain cannot be changed while HP output is off": "HP 출력이 꺼져 있으면 게인을 변경할 수 없습니다",
+  "the LO and OPT outputs are fixed at 0 dB; turn fixed 0 dB off to change the volume": "LO와 OPT 출력이 0 dB로 고정되어 있어요. 볼륨을 바꾸려면 고정 0 dB를 끄세요",
+  "the volume control target is fixed while volume link or fixed 0 dB is on": "볼륨 연동이나 고정 0 dB가 켜져 있으면 볼륨 조절 대상을 바꿀 수 없어요",
+  "Linking requires analog and OPT outputs with fixed 0 dB off":
+    "볼륨 연동은 아날로그와 OPT 출력이 모두 활성화되고 고정 0 dB가 꺼진 경우에만 사용할 수 있습니다",
+  "this DX1 II firmware's microphone is set through the official helper app": "이 DX1 II 펌웨어의 마이크는 공식 도우미 앱으로 설정해요",
+  "the microphone is off on the OPT input": "OPT 입력에서는 마이크를 쓸 수 없어요",
+  "the microphone is not ready; wait for the DX1 II to report it again": "마이크가 준비되지 않았어요. DX1 II가 다시 알려 줄 때까지 기다려 주세요",
 };
 
 /**
@@ -418,7 +538,7 @@ export function koreanSettingLabel(spec: Pick<SettingSpec, "key" | "label">): st
 
 /** A choice's label in Korean (a name stays as it is), or `undefined` if it has none. */
 export function koreanChoiceLabel(settingKey: string, choice: Pick<Choice, "key" | "label">): string | undefined {
-  if (NAMED_CHOICES.has(settingKey)) return choice.label;
+  if (NAMED_CHOICES.has(settingKey) || NAMED_CHOICE_KEYS.has(choice.key)) return choice.label;
   return lookup(CHOICES_KO[`${settingKey}.${choice.key}`] ?? CHOICES_KO[choice.key], choice.label);
 }
 
@@ -426,6 +546,37 @@ export function koreanChoiceLabel(settingKey: string, choice: Pick<Choice, "key"
 export function koreanUnsupported(model: Pick<UnsupportedModelInfo, "summary" | "reason">): { summary: string; reason: string } | undefined {
   const found = UNSUPPORTED_KO[model.summary];
   return found && found.from === model.reason ? { summary: found.summary, reason: found.reason } : undefined;
+}
+
+/** An action's label in Korean, or `undefined` if it has none. */
+export function koreanActionLabel(spec: Pick<ActionSpec, "key" | "label">): string | undefined {
+  return lookup(ACTIONS_KO[spec.key], spec.label);
+}
+
+/** An action's label in the page's language. */
+export function actionLabel(spec: Pick<ActionSpec, "key" | "label">, language: Lang = lang): string {
+  return (language === "ko" && koreanActionLabel(spec)) || spec.label;
+}
+
+/** A section's title in the page's language. */
+export function sectionLabel(section: Pick<Section, "key" | "label">, language: Lang = lang): string {
+  return (language === "ko" && SECTIONS_KO[section.key]) || section.label;
+}
+
+/** A longer text of the core (a section note, a confirmation, a lock reason) in the page's language. */
+export function coreText(text: string, language: Lang = lang): string {
+  return (language === "ko" && TEXTS_KO[text]) || text;
+}
+
+/** Whether a longer text of the core has Korean. */
+export function hasKoreanText(text: string): boolean {
+  return TEXTS_KO[text] !== undefined;
+}
+
+/** A confirmation in the page's language, with `{choice}` filled in. */
+export function confirmText(confirm: Confirm, choice = "", language: Lang = lang): Confirm {
+  const fill = (text: string) => coreText(text, language).replaceAll("{choice}", choice);
+  return { title: fill(confirm.title), body: fill(confirm.body), button: fill(confirm.button) };
 }
 
 /** A setting's label in the page's language. */
