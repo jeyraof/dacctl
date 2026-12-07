@@ -70,17 +70,38 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   opt_balance: "OPT 밸런스",
   opt_input_mode: "OPT 입력 모드",
   peq_output_route: "PEQ 출력 라우팅",
-  output_options: { "Output Selection (Normal)": "출력 선택(일반 모드)" },
+  output_options: { "Output Selection (Normal)": "출력 선택(일반 모드)", "Output Options": "출력 옵션" },
   fixed_output_options: { "Output Selection (Fixed 0 dB)": "출력 선택(고정 0 dB)" },
   peq_output_route_options: "PEQ 출력 라우팅",
   pcm_filter_options: "PCM 필터",
   peq_options: "로컬 PEQ",
   scene_options: "씬 불러오기",
-  knob_function: { "Knob Single-click": "기기 노브 한 번 누르기 기능" },
+  knob_function: { "Knob Single-click": "기기 노브 한 번 누르기 기능", "Knob Press": "노브 누르기 기능" },
   knob_double_function: { "Knob Double-click": "기기 노브 두 번 누르기 기능" },
   remote_lr_mode: "리모컨 좌우 버튼 기능",
   remote_mute_mode: "리모컨 음소거 버튼",
   mic_mute: "마이크 음소거",
+  // D900, in the official app's Korean words where it has them.
+  screen_awake: "장치 디스플레이",
+  input_switch_mode: "입력 전환 방식",
+  input_options: "입력 옵션",
+  usb_select: "USB 선택",
+  uac_mode: "UAC 모드",
+  bluetooth_mode: "블루투스",
+  bluetooth_aptx: "블루투스 aptX",
+  i2s_phase: "IIS 위상",
+  i2s_dsd_channel: "IIS DSD 채널",
+  i2s_dsd_mute: "DSD 뮤트",
+  volume_step: "볼륨 단계",
+  vu_meter_reference: "클래식 VU 0dB 레벨",
+  level_meter: "레벨 미터",
+  power_trigger: "전원 트리거",
+  dsd_bypass: "DSD 바이패스",
+  volume_memory: "볼륨 메모리",
+  eq_memory: "PEQ 메모리",
+  crossfeed_memory: "Xfeed 메모리",
+  remote_button_a: "버튼 A",
+  remote_button_b: "버튼 B",
 };
 
 /** Settings whose choices are names, shown as the core labels them in every language. */
@@ -95,10 +116,14 @@ export const NAMED_CHOICES: ReadonlySet<string> = new Set([
   "scene_options",
   "scene_recall",
   "scene_save",
+  // D900: mode codes and levels.
+  "uac_mode",
+  "volume_step",
+  "vu_meter_reference",
 ]);
 
 /** Choices that are names in every setting that offers them (output names such as "LO + HP"). */
-export const NAMED_CHOICE_KEYS: ReadonlySet<string> = new Set(["lo_out", "hp_out", "opt_out", "lo_hp", "lo_opt", "hp_opt", "lo_hp_opt", "opt"]);
+export const NAMED_CHOICE_KEYS: ReadonlySet<string> = new Set(["lo_out", "hp_out", "opt_out", "lo_hp", "lo_opt", "hp_opt", "lo_hp_opt", "opt", "12v"]);
 
 /**
  * Choices of the other settings by choice key (`Choice.key`), shared by the settings that offer the same
@@ -239,6 +264,33 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   previous_track: "이전 트랙",
   next_track: "다음 트랙",
   none: "기능 없음",
+  // D900 (official app's Korean).
+  line_out: "라인 출력",
+  preamp: "프리앰프",
+  all_outputs: "전체",
+  manual: "수동",
+  usb_b: "USB-B 포트",
+  usb_c: "USB-C 포트",
+  standard: "표준",
+  swapped: "교체됨",
+  high_level: "상위 레벨 액티브",
+  low_level: "저수준 액티브",
+  "i2s_dsd_mute.off": "사용 안 함",
+  all_off: "모두 꺼짐",
+  all_on: "모두 켬",
+  normal_page: "일반 페이지",
+  fft_page: "FFT 페이지",
+  signal: "신호",
+  follow_input: "입력 내용 팔로우",
+  follow_output: "출력 팔로우",
+  no_memory: "없음",
+  home: "홈 화면 전환",
+  dim_screen: "화면 꺼짐",
+  peq_select: "PEQ 선택",
+  trigger: "전원 트리거",
+  peq_on_off: "PEQ 켜기/끄기",
+  crossfeed_type: "크로스피드 유형",
+  crossfeed_config: "크로스피드 설정",
 };
 
 /** Actions by key (`ActionSpec.key`). */
@@ -257,6 +309,9 @@ const SECTIONS_KO: Readonly<Record<string, string>> = {
   cycle_range: "전환 항목",
   scenes: "씬",
   microphone: "마이크",
+  // D900
+  input: "입력",
+  output: "출력",
 };
 
 /**
@@ -300,6 +355,36 @@ const TEXTS_KO: Readonly<Record<string, string>> = {
   "this DX1 II firmware's microphone is set through the official helper app": "이 DX1 II 펌웨어의 마이크는 공식 도우미 앱으로 설정해요",
   "the microphone is off on the OPT input": "OPT 입력에서는 마이크를 쓸 수 없어요",
   "the microphone is not ready; wait for the DX1 II to report it again": "마이크가 준비되지 않았어요. DX1 II가 다시 알려 줄 때까지 기다려 주세요",
+  // D900: dacctl's safety questions, and the official app's words where it has them.
+  "Switch to Line Out?": "라인 출력으로 바꿀까요?",
+  "DAC mode is fixed at 0 dB. Volume is locked, but mute remains available. Lower the volume on downstream equipment first.":
+    "DAC 모드는 0 dB로 고정됩니다. 볼륨은 조절할 수 없지만 음소거는 사용할 수 있습니다. 먼저 후단 기기의 볼륨을 낮추세요.",
+  Switch: "바꾸기",
+  "Switch to {choice}?": "{choice}(으)로 바꿀까요?",
+  "The D900 restarts its USB connection to change the USB audio mode: playback stops for a moment, and dacctl waits up to 60 s for it to come back. Crossfeed is unavailable in UAC1.0 mode.":
+    "USB 오디오 모드를 바꾸려고 D900이 USB 연결을 다시 시작해요. 재생이 잠시 멈추고, dacctl은 최대 60초 동안 다시 연결되기를 기다려요. UAC1.0 모드에서는 Crossfeed 기능을 사용할 수 없습니다.",
+  "Switch USB selection to {choice}?": "USB 선택을 {choice}(으)로 바꿀까요?",
+  "The D900 may restart its USB connection: playback stops for a moment, and dacctl waits up to 60 s for it to come back.":
+    "D900이 USB 연결을 다시 시작할 수 있어요. 재생이 잠시 멈추고, dacctl은 최대 60초 동안 다시 연결되기를 기다려요.",
+  "Use only {choice}?": "{choice}만 쓸까요?",
+  "The D900 then turns its other USB port off. dacctl cannot tell which port this PC is connected to: if it is the other one, the D900 drops off and dacctl loses it until you set USB selection back on the D900 itself.":
+    "그러면 D900이 다른 USB 포트를 꺼요. dacctl은 이 PC가 어느 포트에 연결되어 있는지 알 수 없어요. 다른 포트라면 D900이 연결에서 빠지고, D900 본체에서 USB 선택을 되돌릴 때까지 dacctl이 장치를 잃어요.",
+  "Change the power trigger?": "전원 트리거를 바꿀까요?",
+  "The power trigger switches equipment connected to the D900's 12V trigger output on and off. Changing it may turn that equipment on or off now.":
+    "전원 트리거는 D900의 12V 트리거 출력에 연결된 기기를 켜고 꺼요. 바꾸면 그 기기가 지금 켜지거나 꺼질 수 있어요.",
+  Change: "바꾸기",
+  "Current D900 settings will be saved to the selected scene. Power and mute states are not saved.":
+    "현재 D900 설정을 선택한 장면에 저장합니다. 전원 및 음소거 상태는 저장되지 않습니다.",
+  "the D900 is in standby; power it on first": "D900이 대기 중이에요. 먼저 전원을 켜 주세요",
+  "the D900 is not ready yet": "D900이 아직 준비되지 않았어요",
+  "the D900's firmware does not support web control; update it to V1.52 or later first": "D900 펌웨어가 웹 제어를 지원하지 않아요. 먼저 V1.52 이상으로 업데이트해 주세요",
+  "DAC mode is fixed at 0 dB. Volume is locked, but mute remains available.": "DAC 모드는 0 dB로 고정됩니다. 볼륨은 조절할 수 없지만 음소거는 사용할 수 있습니다.",
+  "Cannot manually select input source in auto-detect mode, please switch to manual selection mode first":
+    "자동 감지 모드에서 입력 소스를 수동으로 선택할 수 없습니다. 먼저 수동 선택 모드로 전환하십시오.",
+  "Crossfeed is unavailable in UAC1.0 mode": "UAC1.0 모드에서는 Crossfeed 기능을 사용할 수 없습니다",
+  "the D900's PEQ configs have not arrived yet": "D900의 PEQ 설정을 아직 받지 못했어요",
+  "the D900 keeps up to 10 PEQ configs": "D900은 PEQ 설정을 10개까지 둬요",
+  "the D900 is still sending its PEQ configs": "D900이 아직 PEQ 설정을 보내는 중이에요",
 };
 
 /**
@@ -525,6 +610,27 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
   {
     pattern: /^The device does not report the EH50's digital filters \(minimum or linear phase, fast or slow\), so dacctl leaves the digital filter alone\. Please report this\.$/,
     ko: () => "장치가 EH50의 디지털 필터(최소 위상·선형 위상, 빠름·느림)를 알려 오지 않아서 dacctl은 디지털 필터를 건드리지 않아요. 이 내용을 보고해 주세요.",
+  },
+  // D900
+  {
+    pattern: /^The D900 did not apply a change \(command (0x[0-9A-F]{4})\) and keeps its current value\.$/,
+    ko: (command) => `D900이 변경을 적용하지 않아서(명령 ${command}) 지금 값을 그대로 둬요.`,
+  },
+  {
+    pattern: /^The D900 did not answer as its official app expects, so dacctl changes nothing\. Re-read to try again\.$/,
+    ko: () => "D900이 공식 앱이 예상하는 대로 답하지 않아서 아무것도 바꾸지 않아요. 다시 읽어 보세요.",
+  },
+  {
+    pattern: /^The D900 did not send its PEQ configs\. Re-read to try again\.$/,
+    ko: () => "D900이 PEQ 설정을 보내지 않았어요. 다시 읽어 보세요.",
+  },
+  {
+    pattern: /^The D900 did not keep the new PEQ config\. Re-read to try again\.$/,
+    ko: () => "D900에 새 PEQ 설정이 남지 않았어요. 다시 읽어 보세요.",
+  },
+  {
+    pattern: /^The D900 did not keep the new name of EQ(\d+)\. Re-read to try again\.$/,
+    ko: (n) => `D900에 EQ${n}의 새 이름이 남지 않았어요. 다시 읽어 보세요.`,
   },
 ];
 

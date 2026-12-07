@@ -127,6 +127,12 @@ pub trait Driver: Send {
         None
     }
 
+    /// Requests to send when the platform closes the device, before closing it (for example the official
+    /// app's "end session" command). Sent once, without waiting for replies. Empty for most devices.
+    fn close_requests(&self) -> Vec<Request> {
+        Vec::new()
+    }
+
     /// The name a device stores with one of its numbered EQ presets ([`crate::eq::DevicePresets`]), once
     /// read. `None` for devices whose presets have no stored name.
     fn eq_preset_name(&self, _preset: u8) -> Option<String> {
@@ -165,6 +171,13 @@ pub trait Driver: Send {
     /// its own zeroed, such as a sequence number and the checksum over it, so that only a real change shows.
     /// `None`: the report as it is (most devices).
     fn log_key(&self, _report_id: u8, _report: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// An input report as a log shows it, for reports that carry something users should not paste into a public
+    /// report, such as a serial number: the report with those bytes replaced (zeroed, say). `None`: the report as
+    /// it is (most). The driver still gets the report as it came ([`Driver::handle_input`]).
+    fn log_redact(&self, _report_id: u8, _report: &[u8]) -> Option<Vec<u8>> {
         None
     }
 

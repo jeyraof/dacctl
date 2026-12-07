@@ -721,6 +721,13 @@ impl JsDriver {
         self.inner.log_key(report_id, report)
     }
 
+    /// An input report as a log shows it, with what should not be pasted into a public report (a serial number)
+    /// replaced, or `undefined` to show it as it is. Pass the report as it came to `handleInput` all the same.
+    #[wasm_bindgen(js_name = logRedact)]
+    pub fn log_redact(&self, report_id: u8, report: &[u8]) -> Option<Vec<u8>> {
+        self.inner.log_redact(report_id, report)
+    }
+
     /// One-shot commands the device offers, such as recalling a scene (may change as the device reports its
     /// firmware).
     #[wasm_bindgen(unchecked_return_type = "ActionSpec[]")]
@@ -833,6 +840,13 @@ impl JsDriver {
     /// Ask once the init requests are done and again at each tick; stop when it returns `undefined`.
     pub fn keepalive(&self) -> Option<Keepalive> {
         self.inner.keepalive().map(|k| Keepalive { interval_ms: k.interval_ms, requests: k.requests })
+    }
+
+    /// Requests to send when closing the device, before closing it (such as the official app's "end session"
+    /// command): once, without waiting for replies. Empty for most devices.
+    #[wasm_bindgen(js_name = closeRequests)]
+    pub fn close_requests(&self) -> Vec<DeviceRequest> {
+        self.inner.close_requests().into_iter().map(DeviceRequest::from).collect()
     }
 }
 

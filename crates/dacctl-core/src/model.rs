@@ -136,10 +136,54 @@ pub enum SettingId {
     /// `1` mutes the device's microphone input (its recording level), unlike [`SettingId::MicInput`], which turns
     /// the recording interface on or off.
     MicMute,
+    // D900
+    /// The volume step of the device's knob and of the official app's −/+ buttons. Choices are per model (0.5 dB,
+    /// 1 dB).
+    VolumeStep,
+    /// How the device picks its input: by itself (auto, it follows the signal) or as set (manual). Choices are per
+    /// model.
+    InputSwitchMode,
+    /// The inputs the device offers (its input button cycles through and its official app lists): a
+    /// [`SettingKind::Mask`].
+    InputOptions,
+    /// The device's Bluetooth receiver. A toggle, or choices per model.
+    BluetoothMode,
+    /// `1` lets the Bluetooth receiver use aptX (off: LDAC on a TOPPING D900).
+    BluetoothAptx,
+    /// The USB audio class the device presents (UAC 1.0, UAC 2.0). Changing it restarts the device's USB connection.
+    UacMode,
+    /// Which USB port the device uses (USB-B, USB-C, either). Choices are per model.
+    UsbSelect,
+    /// Phase of the I²S input. Choices are per model (standard, inverted).
+    I2sPhase,
+    /// Channel order of DSD on the I²S input. Choices are per model (standard, swapped).
+    I2sDsdChannel,
+    /// The I²S input's DSD mute signal. Choices are per model.
+    I2sDsdMute,
+    /// `1` sends DSD past the device's DSD processing. What it changes is per model.
+    DsdBypass,
+    /// The level a classic VU meter on the device's screen reads as 0 dB. Choices are per model.
+    VuMeterReference,
+    /// Where the device's screen shows level meters. Choices are per model.
+    LevelMeter,
+    /// What drives the device's 12 V trigger output, which switches other equipment. Choices are per model.
+    PowerTrigger,
+    /// Whether the device remembers the volume per input or per output. Choices are per model.
+    VolumeMemory,
+    /// Whether the device remembers the EQ choice per input or per output. Choices are per model.
+    EqMemory,
+    /// Whether the device remembers the crossfeed per input or per output. Choices are per model.
+    CrossfeedMemory,
+    /// What the remote's button A does. Choices are per model.
+    RemoteButtonA,
+    /// What the remote's button B does. Choices are per model.
+    RemoteButtonB,
+    /// Read only: whether the device's own screen is on (`1`) or off (`0`).
+    ScreenAwake,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 62] = [
+    pub const ALL: [SettingId; 82] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -202,6 +246,27 @@ impl SettingId {
         SettingId::RemoteLrMode,
         SettingId::RemoteMuteMode,
         SettingId::MicMute,
+        // D900
+        SettingId::VolumeStep,
+        SettingId::InputSwitchMode,
+        SettingId::InputOptions,
+        SettingId::BluetoothMode,
+        SettingId::BluetoothAptx,
+        SettingId::UacMode,
+        SettingId::UsbSelect,
+        SettingId::I2sPhase,
+        SettingId::I2sDsdChannel,
+        SettingId::I2sDsdMute,
+        SettingId::DsdBypass,
+        SettingId::VuMeterReference,
+        SettingId::LevelMeter,
+        SettingId::PowerTrigger,
+        SettingId::VolumeMemory,
+        SettingId::EqMemory,
+        SettingId::CrossfeedMemory,
+        SettingId::RemoteButtonA,
+        SettingId::RemoteButtonB,
+        SettingId::ScreenAwake,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -269,6 +334,27 @@ impl SettingId {
             SettingId::RemoteLrMode => "remote_lr_mode",
             SettingId::RemoteMuteMode => "remote_mute_mode",
             SettingId::MicMute => "mic_mute",
+            // D900
+            SettingId::VolumeStep => "volume_step",
+            SettingId::InputSwitchMode => "input_switch_mode",
+            SettingId::InputOptions => "input_options",
+            SettingId::BluetoothMode => "bluetooth_mode",
+            SettingId::BluetoothAptx => "bluetooth_aptx",
+            SettingId::UacMode => "uac_mode",
+            SettingId::UsbSelect => "usb_select",
+            SettingId::I2sPhase => "i2s_phase",
+            SettingId::I2sDsdChannel => "i2s_dsd_channel",
+            SettingId::I2sDsdMute => "i2s_dsd_mute",
+            SettingId::DsdBypass => "dsd_bypass",
+            SettingId::VuMeterReference => "vu_meter_reference",
+            SettingId::LevelMeter => "level_meter",
+            SettingId::PowerTrigger => "power_trigger",
+            SettingId::VolumeMemory => "volume_memory",
+            SettingId::EqMemory => "eq_memory",
+            SettingId::CrossfeedMemory => "crossfeed_memory",
+            SettingId::RemoteButtonA => "remote_button_a",
+            SettingId::RemoteButtonB => "remote_button_b",
+            SettingId::ScreenAwake => "screen_awake",
         }
     }
 

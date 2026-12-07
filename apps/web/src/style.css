@@ -2404,6 +2404,14 @@ select {
   line-height: 1.35;
 }
 
+/*
+ * A wide card's head already spans the card, so there is nothing to widen; contained, the reason is sized as if
+ * it had no width, one word to a line, and the head grows that tall (a D900 volume card at Line Out).
+ */
+.setting.wide .setting-reason {
+  contain: none;
+}
+
 /* Why most settings are locked at once (main.ts `refreshLocks`): one line above them, in view while scrolling. */
 .lock-status {
   position: sticky;
