@@ -729,7 +729,19 @@ const DX1II = {
   cycleRange: 0x810d,
   remoteArrow: 0x810e,
   remoteMute: 0x810f,
+  sceneSave: 0x7700,
+  sceneRecall: 0x7800,
+  input: 0x7b00,
+  micVolume: 0x8110,
+  micMute: 0x8111,
+  micState: 0x8112,
 } as const;
+
+/**
+ * What a scene recall sent besides the outputs and the preview (the real one, 2026-12-08): input, OPT mode, PCM
+ * filter, gain, then LO / HP and OPT balance. That a scene keeps exactly these is assumed.
+ */
+const DX1II_SCENE_VALUES = [0x7b00, 0x7c00, 0x7300, 0x7500, 0x810b, 0x810c] as const;
 
 /** What the user's DX1 II reported (firmware 16.19.23.19, 2026-12-07). */
 const DX1II_REAL = {
@@ -741,6 +753,11 @@ const DX1II_REAL = {
   uploadMark: 0x5450445a,
   /** The `0x8400` answer: both knob presses. */
   knobEvents: 3,
+  /**
+   * The microphone state the real one sent to another app's session (2026-12-07): version 1, capabilities
+   * `0x7F`, volume 30, not muted, gain ready, saved, sequence 2, saved volume 30.
+   */
+  mic: [0x0001007f, 0x0001021e, 2, 0x1e],
 } as const;
 
 /** Single values in the order the real one's connect dump sends them, with the user's values (2026-12-07). */
@@ -788,8 +805,12 @@ const DX1II_PREAMP = { "-3": 0x016a77e5, "-2": 0x0196b228 } as const;
  * docs/protocols/topping/dx1-ii.md): `0x1101` makes it send its whole state (the connect dump, in the logged
  * order); it answers reads only after what it is sending, in order, with the protocol types the real one used;
  * a `0x1106` read makes it send its PEQ configs again; and it fills the time between frames with all-zero
- * reports. Every frame carries the CRC. Its values and PEQ configs ("Bass 1", "Airy", "Dynamic") are the real
- * one's. That it echoes setting writes is assumed (the official Next controller waits for an echo).
+ * reports. Every frame carries the CRC. Its values, PEQ configs ("Bass 1", "Airy", "Dynamic") and microphone
+ * state are the real one's. It answers writes as the real one did (2026-12-08): a single value with its echo
+ * twice, the 12 output frames or the 7 cycle range frames again as type `21`, standby with the outputs, a scene
+ * recall with what it set, a microphone write with its echo and state; it keeps the fixed 0 dB snapshot. Woken
+ * from standby it drops off USB, as the real one does, and comes back working `backAfterMs` later
+ * (`onPresence`).
  *
  * The real one sends a report every 16 ms; this one sends its queued frames every `pollMs` (4 ms), so that a
  * demo connect takes about 2 s instead of 9, and its all-zero reports at the real rate.
@@ -822,6 +843,18 @@ export class MockDx1IiLink extends MockToppingLink {
   heartbeats = 0;
   /** Every write frame received: command, frame number and value. */
   readonly writes: [number, number, number][] = [];
+  /** The microphone state's 4 words, as the real one sent them; `null` answers no microphone read. */
+  mic: number[] | null = [...DX1II_REAL.mic];
+  /** A rename (`0x110C`, `0x110D`) or a new config (`0x110B`) on its way: its slot and words. */
+  private incoming: { slot: number; words: number[] } | null = null;
+  /** Scenes saved with `0x7700`: the output state and `DX1II_SCENE_VALUES`. */
+  readonly scenes: ({ output: number[]; values: number[] } | null)[] = [null, null, null];
+  /** Whether it is on USB: woken from standby it drops off 37 ms later, as the real one did (2026-12-08). */
+  present = true;
+  /** Ms it stays off USB after a wake (the real one: a few seconds, 2026-12-08). */
+  backAfterMs = 3000;
+  private readonly presence = new Set<(present: boolean) => void>();
+  private micSave: ReturnType<typeof setTimeout> | undefined;
   private readonly outbox: number[][] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
   private idleMs = 0;
@@ -830,6 +863,30 @@ export class MockDx1IiLink extends MockToppingLink {
   onInput(listener: InputListener): () => void {
     this.timer ??= setInterval(() => this.poll(), this.pollMs);
     return super.onInput(listener);
+  }
+
+  onPresence(listener: (present: boolean) => void): () => void {
+    this.presence.add(listener);
+    return () => this.presence.delete(listener);
+  }
+
+  /** A device off USB takes nothing, as WebHID refuses to send to one. */
+  async sendReport(reportId: number, data: Uint8Array<ArrayBuffer>): Promise<void> {
+    if (!this.present) throw new Error("device is disconnected");
+    return super.sendReport(reportId, data);
+  }
+
+  /** Drops off USB 37 ms after a wake and comes back working `backAfterMs` later, as the real one (2026-12-08). */
+  private dropOff(): void {
+    setTimeout(() => {
+      this.present = false;
+      this.outbox.length = 0;
+      for (const listener of this.presence) listener(false);
+      setTimeout(() => {
+        this.present = true;
+        for (const listener of this.presence) listener(true);
+      }, this.backAfterMs);
+    }, 37);
   }
 
   async close(): Promise<void> {
@@ -910,6 +967,8 @@ export class MockDx1IiLink extends MockToppingLink {
       case DX1II.remoteArrow:
       case DX1II.remoteMute:
         return reply(READ_NACK, this.settings.get(f.cmd) ?? 0);
+      case DX1II.micState:
+        return this.micFrames();
       default: {
         const value = this.settings.get(f.cmd);
         return value === undefined ? [] : reply(WRITE_NACK, value);
@@ -940,13 +999,95 @@ export class MockDx1IiLink extends MockToppingLink {
         else if (f.data < this.configs.length) [this.current, this.peqOn] = [f.data, true];
         return [echo];
       case DX1II.outputState:
-        if (f.total !== 12 || f.cur < 1 || f.cur > 12) return [];
-        this.output[f.cur - 1] = f.data;
-        return this.group(WRITE_NACK, f.cmd, this.output, 1);
+        return this.writeOutput(f);
+      // The whole group again, as type 21 (2026-12-08).
+      case DX1II.cycleRange:
+        if (f.total !== 7 || f.cur < 2 || f.cur > 7) return [];
+        this.cycle[f.cur - 1] = f.data;
+        return this.group(WRITE_ACK, f.cmd, this.cycle, 1);
+      case DX1II.state:
+        // Standby: the echo twice, the outputs, the state once more (2026-12-08).
+        if (f.data === 2) {
+          this.state = 2;
+          return [echo, echo, ...this.group(WRITE_NACK, DX1II.outputState, this.output, 1), echo];
+        }
+        if (f.data !== 1) return [];
+        // Waking from standby: no answer; it drops off USB and comes back working (2026-12-08).
+        if (this.state === 2) {
+          this.state = 1;
+          this.dropOff();
+          return [];
+        }
+        this.state = 1;
+        return [echo, echo];
+      // Scenes: saving is echoed twice; recalling sends the echo, the preview, the echo again and what it set
+      // (2026-12-08). An empty slot (not seen) recalls what is set now.
+      case DX1II.sceneSave:
+        if (f.data < 1 || f.data > 3) return [];
+        this.scenes[f.data - 1] = { output: [...this.output], values: DX1II_SCENE_VALUES.map((c) => this.settings.get(c) ?? 0) };
+        return [echo, echo];
+      case DX1II.sceneRecall: {
+        if (f.data < 1 || f.data > 3) return [];
+        const scene = this.scenes[f.data - 1];
+        if (scene) {
+          this.output.splice(0, 12, ...scene.output);
+          DX1II_SCENE_VALUES.forEach((c, i) => this.settings.set(c, scene.values[i]));
+        }
+        const value = (c: number) => this.own(c, this.settings.get(c) ?? 0);
+        return [
+          echo,
+          ...this.group(WRITE_NACK, DX1II.eqPreview, [0x0000ff00, 0, 0], 0),
+          echo,
+          ...DX1II_SCENE_VALUES.slice(0, 4).map(value),
+          ...this.group(WRITE_NACK, DX1II.outputState, this.output, 1),
+          ...DX1II_SCENE_VALUES.slice(4).map(value),
+          this.own(DX1II.eqEnableState, this.eqBits() | 0xc0),
+        ];
+      }
+      // Renaming and creating configs (assumed: the names and the copy are stored as written, nothing is sent).
+      case 0x110c:
+        this.incoming = { slot: f.data, words: [] };
+        return [];
+      case 0x110d:
+        if (this.incoming && f.total === 4 && f.cur === this.incoming.words.length) this.incoming.words.push(f.data);
+        if (this.incoming?.words.length === 4 && this.configs[this.incoming.slot]) {
+          const bytes = this.incoming.words.flatMap((w) => [w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff]);
+          this.configs[this.incoming.slot].name = String.fromCharCode(...bytes.slice(0, bytes.indexOf(0) < 0 ? 16 : bytes.indexOf(0)));
+          this.incoming = null;
+        }
+        return [];
+      case 0x110b:
+        if (f.cur === 0) this.incoming = { slot: this.configs.length, words: [] };
+        if (this.incoming && f.cur === this.incoming.words.length) this.incoming.words.push(f.data);
+        if (this.incoming?.words.length === f.total && this.configs.length < 3) {
+          const copy = this.configs[this.current];
+          this.configs.push({ ...copy, bandsL: copy.bandsL.map((b) => ({ ...b })), bandsR: copy.bandsR.map((b) => ({ ...b })) });
+          this.incoming = null;
+        }
+        return [];
+      // The microphone: the echo once, then its state as type 20 with the sequence counted up and the saved state
+      // (bits 16–17) 0; about 2 s later the state again, saved (1), the sequence counted up once more (2026-12-08).
+      case DX1II.micVolume:
+      case DX1II.micMute: {
+        const mic = this.mic;
+        if (!mic) return [];
+        mic[1] = f.cmd === DX1II.micVolume ? (mic[1] & ~0x1ff) | Math.min(100, f.data) : (mic[1] & ~0x100) | ((f.data & 1) << 8);
+        mic[1] &= ~0x30000;
+        mic[2]++;
+        clearTimeout(this.micSave);
+        this.micSave = setTimeout(() => {
+          mic[1] = (mic[1] & ~0x30000) | 0x10000;
+          mic[2]++;
+          // Sent only to a session that is open.
+          if (this.present && this.timer !== null) this.outbox.push(...this.group(WRITE_NACK, DX1II.micState, mic, 1));
+        }, 2000);
+        return [echo, ...this.group(WRITE_NACK, DX1II.micState, mic, 1)];
+      }
     }
+    // A single value: its echo twice, about 16 ms apart (2026-12-08).
     if (this.settings.has(f.cmd)) {
       this.settings.set(f.cmd, f.data);
-      return [echo];
+      return [echo, echo];
     }
     if (f.cmd === 0x9c01) current.preampL = f.data;
     else if (f.cmd === 0x9c02) current.enabledL = f.data === 1;
@@ -977,6 +1118,39 @@ export class MockDx1IiLink extends MockToppingLink {
     return [];
   }
 
+  /**
+   * An output state frame: it applies and the 12 frames come again as type 21 (2026-12-08). Fixed 0 dB on sets
+   * every volume to 0 dB (990) and keeps a snapshot of the outputs, link, target and mute (word 8) and of the
+   * volumes (words 9–12); off restores the volumes and clears the snapshot (2026-12-08). With a link the OPT
+   * volume moves by the analog step (assumed).
+   */
+  private writeOutput(f: ToppingFrame): number[][] {
+    const o = this.output;
+    if (f.total !== 12 || f.cur < 2 || f.cur > 7) return [];
+    if (f.cur === 2) {
+      const wasFixed = (o[1] & 8) !== 0;
+      const fixed = (f.data & 8) !== 0;
+      if (fixed && !wasFixed) {
+        o[7] = 1 | ((o[1] & 7) << 1) | (((o[1] >> 4) & 1) << 4) | (((o[1] >> 5) & 1) << 5) | ((o[6] & 3) << 6);
+        o.splice(8, 4, ...o.slice(2, 6));
+        o.fill(990, 2, 6);
+      } else if (!fixed && wasFixed && (o[7] & 1) === 1) {
+        o.splice(2, 4, ...o.slice(8, 12));
+        o.fill(0, 7, 12);
+      }
+      o[1] = f.data;
+    } else {
+      if (f.cur <= 5 && (o[1] & 16) !== 0) o[5] = Math.max(0, Math.min(990, o[5] + f.data - o[f.cur - 1]));
+      o[f.cur - 1] = f.data;
+    }
+    return this.group(WRITE_ACK, f.cmd, o, 1);
+  }
+
+  /** The microphone state: 4 frames numbered from 1, with the CRC. */
+  private micFrames(): number[][] {
+    return this.mic ? this.group(READ_NACK, DX1II.micState, this.mic, 1) : [];
+  }
+
   /** `0x1204` as a read answers it: bit 2 says bit 1 (on) is valid; bit 0 running. */
   private eqBits(): number {
     return this.peqOn ? 7 : 4;
@@ -984,6 +1158,7 @@ export class MockDx1IiLink extends MockToppingLink {
 
   /** One frame per poll: what it queued, else an all-zero report every 16 ms, as the real one. */
   private poll(): void {
+    if (!this.present) return;
     const next = this.outbox.shift();
     if (next) {
       this.idleMs = 0;

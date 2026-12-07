@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { segmentedFit } from "../src/controls.ts";
+import { reasonSentence, sampleRateText, segmentedFit, sharedReason } from "../src/controls.ts";
 
 /** A setting card's horizontal padding and border (style.css `.setting`: 18 px and 1 px a side). */
 const INSET = 38;
@@ -51,5 +51,50 @@ describe("segmentedFit", () => {
   it("treats anything but a laid-out grid as one column", () => {
     expect(segmentedFit(300, { tracks: "none", width: 400, gap: 0 }, INSET)).toBe(1);
     expect(segmentedFit(380, { tracks: "none", width: 400, gap: 0 }, INSET)).toBe("wrap");
+  });
+});
+
+describe("sampleRateText", () => {
+  it("shows a sample rate as the official TOPPING app does, DSD above 768 kHz", () => {
+    expect([0, 44_100, 48_000, 192_000, 768_000, 2_822_400, 11_289_600].map(sampleRateText)).toEqual([
+      "—",
+      "PCM 44.1 kHz",
+      "PCM 48.0 kHz",
+      "PCM 192.0 kHz",
+      "PCM 768.0 kHz",
+      "DSD 2.82 MHz",
+      "DSD 11.28 MHz",
+    ]);
+  });
+});
+
+describe("sharedReason", () => {
+  const STANDBY = "the DX1 II is in standby; power it on first";
+  const HP_OFF = "Gain cannot be changed while HP output is off";
+
+  it("is the reason that locks at least half of the controls", () => {
+    // Standby: everything but the power switch.
+    expect(sharedReason([undefined, STANDBY, STANDBY, STANDBY])).toBe(STANDBY);
+    expect(sharedReason([STANDBY, STANDBY, undefined, undefined])).toBe(STANDBY);
+    // The most common one when two lock half each.
+    expect(sharedReason([STANDBY, STANDBY, STANDBY, HP_OFF, HP_OFF, undefined])).toBe(STANDBY);
+  });
+
+  it("leaves reasons of one or a few controls to their cards", () => {
+    expect(sharedReason([undefined, HP_OFF, undefined, undefined])).toBeUndefined();
+    expect(sharedReason([HP_OFF, STANDBY, undefined])).toBeUndefined();
+    // One control of two is not "most".
+    expect(sharedReason([HP_OFF, undefined])).toBeUndefined();
+    expect(sharedReason([undefined, undefined])).toBeUndefined();
+    expect(sharedReason([])).toBeUndefined();
+  });
+});
+
+describe("reasonSentence", () => {
+  it("capitalizes a reason and ends it with a full stop", () => {
+    expect(reasonSentence("the DX1 II is in standby; power it on first")).toBe("The DX1 II is in standby; power it on first.");
+    expect(reasonSentence("Gain cannot be changed while HP output is off.")).toBe("Gain cannot be changed while HP output is off.");
+    expect(reasonSentence("DX1 II가 대기 중이에요. 먼저 전원을 켜 주세요")).toBe("DX1 II가 대기 중이에요. 먼저 전원을 켜 주세요.");
+    expect(reasonSentence("Reconnecting…")).toBe("Reconnecting…");
   });
 });

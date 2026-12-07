@@ -193,6 +193,49 @@ pub fn send(frame: Frame, layout: Layout, settle_ms: u32) -> Request {
     Request { packet: frame.packet(layout), reply: None, timeout_ms: 0, retries: 0, settle_ms }
 }
 
+/// [`send`] with the CRC filled in, as the official app sends the frames it asks a CRC for (the DX1 II's
+/// microphone commands).
+pub fn send_crc(frame: Frame, layout: Layout, settle_ms: u32) -> Request {
+    let packet = Packet::HidOutput { report_id: 0, data: frame.report(layout, true).to_vec() };
+    Request { packet, reply: None, timeout_ms: 0, retries: 0, settle_ms }
+}
+
+/// The match bytes of a shifted-layout input report: head, frame count, frame number and command.
+fn shifted_bytes(total: u8, cur: u8, cmd: u16) -> Vec<(usize, u8)> {
+    let [hi, lo] = cmd.to_be_bytes();
+    vec![(0, HEAD[0]), (1, HEAD[1]), (3, total), (4, cur), (REPLY_CMD_OFFSET, hi), (REPLY_CMD_OFFSET + 1, lo)]
+}
+
+/// Recognises the device's echo of `frame` in the shifted layout: the same command, frame count and number, and
+/// value, of any protocol type (what the official app waits for after a setting write).
+pub fn echo_of(frame: Frame) -> ReplyMatch {
+    let mut bytes = shifted_bytes(frame.total, frame.cur, frame.cmd);
+    bytes.extend(frame.data.to_be_bytes().into_iter().enumerate().map(|(i, b)| (REPLY_CMD_OFFSET + 2 + i, b)));
+    ReplyMatch::Bytes { report_id: 0, bytes }
+}
+
+/// Recognises a frame of `cmd` numbered `cur` of `total` in the shifted layout, whatever its value: a single
+/// value (`1, 1`), or the last frame of a multi-frame one (`total, total`).
+pub fn frame_of(cmd: u16, total: u8, cur: u8) -> ReplyMatch {
+    ReplyMatch::Bytes { report_id: 0, bytes: shifted_bytes(total, cur, cmd) }
+}
+
+/// A frame whose answer (`reply`) the official app waits for, up to `timeout_ms`, without resending it; then
+/// `settle_ms`.
+pub fn confirmed(packet: Packet, reply: ReplyMatch, timeout_ms: u32, settle_ms: u32) -> Request {
+    Request { packet, reply: Some(reply), timeout_ms, retries: 0, settle_ms }
+}
+
+/// Whether an input report in the shifted layout carries a valid CRC (over type … value), as the official app
+/// checks the DX1 II's microphone frames.
+pub fn crc_ok(report: &[u8]) -> bool {
+    report.len() >= FRAME_LEN
+        && report[..2] == HEAD
+        && report[13..15] == TAIL
+        && report[15] == 0
+        && crc16(&report[2..11]) == u16::from_be_bytes([report[11], report[12]])
+}
+
 /// A frame whose reply (by command, see [`reply_to`]) dacctl waits for, so that the next request goes out
 /// once the device has answered. The official app does not wait; it only listens.
 pub fn query(frame: Frame, layout: Layout, reply_cmd: u16, timeout_ms: u32, retries: u8, settle_ms: u32) -> Request {

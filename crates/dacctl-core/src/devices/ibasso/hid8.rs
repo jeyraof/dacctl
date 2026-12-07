@@ -987,6 +987,7 @@ mod tests {
                 }
                 let value = match spec.kind {
                     SettingKind::Range { min, .. } => min,
+                    SettingKind::Mask { .. } | SettingKind::Status(_) => unreachable!("no mask or status settings"),
                     SettingKind::Toggle => 0,
                     SettingKind::Choice(c) => c[0].value,
                 };
@@ -1018,6 +1019,7 @@ mod tests {
             for spec in model.settings {
                 let value = match spec.kind {
                     SettingKind::Range { min, .. } => min,
+                    SettingKind::Mask { .. } | SettingKind::Status(_) => unreachable!("no mask or status settings"),
                     SettingKind::Toggle => 1,
                     SettingKind::Choice(c) => c[0].value,
                 };

@@ -7,8 +7,8 @@
 
 use dacctl_core::eq::{self, Limits};
 use dacctl_core::{
-    self as core, DeviceModel, EqBand, EqSpec, FilterType, HidDeviceInfo, HidFilter, SettingId, SettingKind,
-    UnsupportedModel, Update,
+    self as core, ActionId, AfterAction, Choice, Confirm, DeviceModel, EqBand, EqSpec, FilterType, HidDeviceInfo,
+    HidFilter, Reconnect, SectionItem, SettingId, SettingKind, Status, UnsupportedModel, Update,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -38,7 +38,56 @@ export interface Choice {
 export type SettingKind =
   | { type: "range"; min: number; max: number; step: number }
   | { type: "toggle" }
-  | { type: "choice"; choices: Choice[] };
+  | { type: "choice"; choices: Choice[] }
+  /** A bit mask: each of `bits` names one bit (its `value`). At least `minSet` stay set. */
+  | { type: "mask"; bits: Choice[]; minSet: number }
+  /** Read only: a value the device reports. */
+  | { type: "status"; status: StatusKind };
+
+/** How to show a status value: a sample rate in Hz (0 no signal, above 768 kHz DSD), or a code by its choice. */
+export type StatusKind = { type: "sample_rate" } | { type: "choices"; choices: Choice[] };
+
+/** A question to ask before a risky change. `{choice}` in the title stands for the chosen value's label. */
+export interface Confirm {
+  title: string;
+  body: string;
+  /** The label of the button that goes ahead. */
+  button: string;
+}
+
+/** A one-shot command, such as recalling a scene. */
+export interface ActionSpec {
+  /** Vendor-neutral action key, such as "scene_recall". */
+  key: string;
+  /** Default English label. */
+  label: string;
+  /** One button per choice; none: one button, value 0. */
+  choices: Choice[];
+  /** Asked before every use (see also `Driver.actionConfirmation`). */
+  confirm: Confirm | null;
+  /** What to do once its requests are sent: nothing, read the settings again, or expect a reconnect. */
+  after: "nothing" | "reread" | "reconnect";
+  /** For `after: "reconnect"`: how long to watch for the drop and to wait for the device to come back. */
+  reconnect: Reconnect | null;
+}
+
+/** A disconnect expected after a change: the device drops off USB and comes back (`Driver.reconnectAfter`). */
+export interface Reconnect {
+  /** How long after the change the device may drop off. */
+  watchMs: number;
+  /** How long to wait for it to come back. */
+  timeoutMs: number;
+}
+
+/** A titled group of settings and actions, in the official app's order. */
+export interface Section {
+  key: string;
+  /** Default English title. */
+  label: string;
+  /** A note under the title, or "". */
+  note: string;
+  items: ({ type: "setting"; key: string } | { type: "action"; key: string })[];
+}
 
 export interface SettingSpec {
   /** Vendor-neutral setting key, such as "volume" or "digital_filter". */
@@ -179,9 +228,98 @@ struct ChoiceJs {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum SettingKindJs {
-    Range { min: i32, max: i32, step: i32 },
+    Range {
+        min: i32,
+        max: i32,
+        step: i32,
+    },
     Toggle,
-    Choice { choices: Vec<ChoiceJs> },
+    Choice {
+        choices: Vec<ChoiceJs>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Mask {
+        bits: Vec<ChoiceJs>,
+        min_set: u8,
+    },
+    Status {
+        status: StatusJs,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum StatusJs {
+    SampleRate,
+    Choices { choices: Vec<ChoiceJs> },
+}
+
+fn choices_js(choices: &[Choice]) -> Vec<ChoiceJs> {
+    choices.iter().map(|c| ChoiceJs { value: c.value, key: c.key, label: c.label }).collect()
+}
+
+fn kind_js(kind: SettingKind) -> SettingKindJs {
+    match kind {
+        SettingKind::Range { min, max, step } => SettingKindJs::Range { min, max, step },
+        SettingKind::Toggle => SettingKindJs::Toggle,
+        SettingKind::Choice(choices) => SettingKindJs::Choice { choices: choices_js(choices) },
+        SettingKind::Mask { bits, min_set } => SettingKindJs::Mask { bits: choices_js(bits), min_set },
+        SettingKind::Status(Status::SampleRate) => SettingKindJs::Status { status: StatusJs::SampleRate },
+        SettingKind::Status(Status::Choices(choices)) => {
+            SettingKindJs::Status { status: StatusJs::Choices { choices: choices_js(choices) } }
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ConfirmJs {
+    title: &'static str,
+    body: &'static str,
+    button: &'static str,
+}
+
+impl From<&Confirm> for ConfirmJs {
+    fn from(c: &Confirm) -> Self {
+        ConfirmJs { title: c.title, body: c.body, button: c.button }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReconnectJs {
+    watch_ms: u32,
+    timeout_ms: u32,
+}
+
+impl From<Reconnect> for ReconnectJs {
+    fn from(r: Reconnect) -> Self {
+        ReconnectJs { watch_ms: r.watch_ms, timeout_ms: r.timeout_ms }
+    }
+}
+
+#[derive(Serialize)]
+struct ActionSpecJs {
+    key: &'static str,
+    label: &'static str,
+    choices: Vec<ChoiceJs>,
+    confirm: Option<ConfirmJs>,
+    after: &'static str,
+    reconnect: Option<ReconnectJs>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum SectionItemJs {
+    Setting { key: &'static str },
+    Action { key: &'static str },
+}
+
+#[derive(Serialize)]
+struct SectionJs {
+    key: &'static str,
+    label: &'static str,
+    note: &'static str,
+    items: Vec<SectionItemJs>,
 }
 
 #[derive(Serialize)]
@@ -384,16 +522,7 @@ fn model_info(model: &DeviceModel) -> ModelInfoJs {
                 key: s.id.key(),
                 label: s.label,
                 unit: UnitJs { symbol: s.unit.symbol, decimals: s.unit.decimals },
-                kind: match s.kind {
-                    SettingKind::Range { min, max, step } => SettingKindJs::Range { min, max, step },
-                    SettingKind::Toggle => SettingKindJs::Toggle,
-                    SettingKind::Choice(choices) => SettingKindJs::Choice {
-                        choices: choices
-                            .iter()
-                            .map(|c| ChoiceJs { value: c.value, key: c.key, label: c.label })
-                            .collect(),
-                    },
-                },
+                kind: kind_js(s.kind),
             })
             .collect(),
         eq: model.eq.map(EqSpecJs::from),
@@ -415,6 +544,10 @@ fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsError> {
 
 fn setting_id(key: &str) -> Result<SettingId, JsError> {
     SettingId::from_key(key).ok_or_else(|| JsError::new(&format!("unknown setting `{key}`")))
+}
+
+fn action_id(key: &str) -> Result<ActionId, JsError> {
+    ActionId::from_key(key).ok_or_else(|| JsError::new(&format!("unknown action `{key}`")))
 }
 
 fn find_model(id: &str) -> Option<&'static DeviceModel> {
@@ -540,6 +673,160 @@ impl JsDriver {
     ) -> Result<Vec<DeviceRequest>, JsError> {
         let requests = self.inner.set_eq(&eq_from_js(eq)?)?;
         Ok(requests.into_iter().map(DeviceRequest::from).collect())
+    }
+
+    /// The name the device stores with an EQ preset, or `undefined`.
+    #[wasm_bindgen(js_name = eqPresetName)]
+    pub fn eq_preset_name(&self, preset: u8) -> Option<String> {
+        self.inner.eq_preset_name(preset)
+    }
+
+    /// The longest EQ preset name the device stores (bytes of printable ASCII), or `undefined` when presets
+    /// cannot be renamed.
+    #[wasm_bindgen(js_name = eqPresetNameMax)]
+    pub fn eq_preset_name_max(&self) -> Option<usize> {
+        self.inner.eq_preset_name_max()
+    }
+
+    /// Builds the requests that rename an EQ preset.
+    #[wasm_bindgen(js_name = renameEqPreset)]
+    pub fn rename_eq_preset(&mut self, preset: u8, name: &str) -> Result<Vec<DeviceRequest>, JsError> {
+        let requests = self.inner.rename_eq_preset(preset, name)?;
+        Ok(requests.into_iter().map(DeviceRequest::from).collect())
+    }
+
+    /// Whether the device can create EQ presets at all.
+    #[wasm_bindgen(js_name = createsEqPresets)]
+    pub fn creates_eq_presets(&self) -> bool {
+        self.inner.creates_eq_presets()
+    }
+
+    /// Why a new EQ preset cannot be created now (in English), or `undefined` when it can.
+    #[wasm_bindgen(js_name = createEqPresetUnavailable)]
+    pub fn create_eq_preset_unavailable(&self) -> Option<String> {
+        self.inner.create_eq_preset_unavailable().map(str::to_owned)
+    }
+
+    /// Builds the requests that create a new EQ preset (a copy of the selected one) and select it.
+    #[wasm_bindgen(js_name = createEqPreset)]
+    pub fn create_eq_preset(&mut self) -> Result<Vec<DeviceRequest>, JsError> {
+        let requests = self.inner.create_eq_preset()?;
+        Ok(requests.into_iter().map(DeviceRequest::from).collect())
+    }
+
+    /// An input report as a log compares it with earlier ones (what changes on its own zeroed), or `undefined`
+    /// to compare it as it is.
+    #[wasm_bindgen(js_name = logKey)]
+    pub fn log_key(&self, report_id: u8, report: &[u8]) -> Option<Vec<u8>> {
+        self.inner.log_key(report_id, report)
+    }
+
+    /// One-shot commands the device offers, such as recalling a scene (may change as the device reports its
+    /// firmware).
+    #[wasm_bindgen(unchecked_return_type = "ActionSpec[]")]
+    pub fn actions(&self) -> Result<JsValue, JsError> {
+        let actions: Vec<ActionSpecJs> = self
+            .inner
+            .actions()
+            .iter()
+            .map(|a| ActionSpecJs {
+                key: a.id.key(),
+                label: a.label,
+                choices: choices_js(a.choices),
+                confirm: a.confirm.as_ref().map(ConfirmJs::from),
+                after: match a.after {
+                    AfterAction::Nothing => "nothing",
+                    AfterAction::Reread => "reread",
+                    AfterAction::Reconnect(_) => "reconnect",
+                },
+                reconnect: match a.after {
+                    AfterAction::Reconnect(r) => Some(r.into()),
+                    _ => None,
+                },
+            })
+            .collect();
+        to_js(&actions)
+    }
+
+    /// Builds the requests of an action with one of its values. Throws when the device would not take it now.
+    pub fn act(&mut self, key: &str, value: i32) -> Result<Vec<DeviceRequest>, JsError> {
+        let requests = self.inner.act(action_id(key)?, value)?;
+        Ok(requests.into_iter().map(DeviceRequest::from).collect())
+    }
+
+    /// The settings and actions grouped as the official app groups them (empty: one list).
+    #[wasm_bindgen(unchecked_return_type = "Section[]")]
+    pub fn sections(&self) -> Result<JsValue, JsError> {
+        let sections: Vec<SectionJs> = self
+            .inner
+            .sections()
+            .iter()
+            .map(|s| SectionJs {
+                key: s.key,
+                label: s.label,
+                note: s.note,
+                items: s
+                    .items
+                    .iter()
+                    .map(|item| match item {
+                        SectionItem::Setting(id) => SectionItemJs::Setting { key: id.key() },
+                        SectionItem::Action(id) => SectionItemJs::Action { key: id.key() },
+                    })
+                    .collect(),
+            })
+            .collect();
+        to_js(&sections)
+    }
+
+    /// Whether setting `key` to `value` makes the device drop off USB and come back: how long to watch for the
+    /// drop and to wait for it to return, or `undefined`.
+    #[wasm_bindgen(js_name = reconnectAfter, unchecked_return_type = "Reconnect | undefined")]
+    pub fn reconnect_after(&self, key: &str, value: i32) -> Result<JsValue, JsError> {
+        match self.inner.reconnect_after(setting_id(key)?, value) {
+            Some(r) => to_js(&ReconnectJs::from(r)),
+            None => Ok(JsValue::UNDEFINED),
+        }
+    }
+
+    /// A question to ask before setting `key` to `value`, or `undefined`.
+    #[wasm_bindgen(unchecked_return_type = "Confirm | undefined")]
+    pub fn confirmation(&self, key: &str, value: i32) -> Result<JsValue, JsError> {
+        match self.inner.confirmation(setting_id(key)?, value) {
+            Some(c) => to_js(&ConfirmJs::from(c)),
+            None => Ok(JsValue::UNDEFINED),
+        }
+    }
+
+    /// A question to ask before using an action with `value`, or `undefined`.
+    #[wasm_bindgen(js_name = actionConfirmation, unchecked_return_type = "Confirm | undefined")]
+    pub fn action_confirmation(&self, key: &str, value: i32) -> Result<JsValue, JsError> {
+        match self.inner.action_confirmation(action_id(key)?, value) {
+            Some(c) => to_js(&ConfirmJs::from(c)),
+            None => Ok(JsValue::UNDEFINED),
+        }
+    }
+
+    /// Why a setting cannot be changed now (in English), or `undefined` when it can.
+    pub fn unavailable(&self, key: &str) -> Result<Option<String>, JsError> {
+        Ok(self.inner.unavailable(setting_id(key)?).map(str::to_owned))
+    }
+
+    /// Whether one choice of a setting cannot be chosen now.
+    #[wasm_bindgen(js_name = choiceUnavailable)]
+    pub fn choice_unavailable(&self, key: &str, value: i32) -> Result<bool, JsError> {
+        Ok(self.inner.choice_unavailable(setting_id(key)?, value))
+    }
+
+    /// Why an action cannot be used now (in English), or `undefined` when it can.
+    #[wasm_bindgen(js_name = actionUnavailable)]
+    pub fn action_unavailable(&self, key: &str) -> Result<Option<String>, JsError> {
+        Ok(self.inner.action_unavailable(action_id(key)?).map(str::to_owned))
+    }
+
+    /// The value one −/+ step from `value`, for settings whose steps the device makes uneven, or `undefined`
+    /// (step by the setting's own `step`).
+    pub fn step(&self, key: &str, value: i32, up: bool) -> Result<Option<i32>, JsError> {
+        Ok(self.inner.step(setting_id(key)?, value, up))
     }
 
     /// What to send every `intervalMs` while connected (a heartbeat some devices need), or `undefined`.

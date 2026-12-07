@@ -1836,6 +1836,7 @@ mod tests {
         for spec in ZH1.settings {
             let values: Vec<i32> = match spec.kind {
                 SettingKind::Range { min, max, .. } => vec![min, max],
+                SettingKind::Mask { .. } | SettingKind::Status(_) => unreachable!("no mask or status settings"),
                 SettingKind::Toggle => vec![0, 1],
                 SettingKind::Choice(choices) => choices.iter().map(|c| c.value).collect(),
             };

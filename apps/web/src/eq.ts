@@ -1,5 +1,5 @@
 import { type Eq, type EqBand, type EqSpec, eqResponse, type FilterType, type Limits, type SettingSpec } from "../wasm/dacctl_wasm.js";
-import { choiceLabel, settingLabel } from "./core-text.ts";
+import { choiceLabel, coreText, settingLabel } from "./core-text.ts";
 import { type MessageKey, t } from "./i18n.ts";
 import { exportPresets, loadPresets, mergePresets, readPresetFile, savePresets, type UserPreset } from "./presets.ts";
 
@@ -27,6 +27,12 @@ export interface EqActions {
   apply(eq: Eq): Promise<void>;
   /** Changes a setting the panel hosts. */
   setSetting?(key: string, value: number): Promise<void>;
+  /** The name a device stores with one of its presets (`Driver.eqPresetName`), shown beside its number. */
+  presetName?(preset: number): string | undefined;
+  /** Renames a device preset, for devices that can (`Driver.eqPresetNameMax`, the longest name in bytes). */
+  renamePreset?: { max: number; rename(preset: number, name: string): Promise<void> };
+  /** Creates a device preset, for devices that can; `unavailable` says why not now. */
+  createPreset?: { unavailable(): string | undefined; create(): Promise<void> };
 }
 
 /** The EQ settings a panel hosts for devices that keep their own presets. */
@@ -316,6 +322,44 @@ export function createEqPanel(
     el("optgroup", { label: t("eq.builtIn") }, ...presetChoices.filter((c) => !editable(c.value)).map((c) => el("option", { value: String(c.value), textContent: c.label }))),
     el("optgroup", { label: t("eq.user") }, ...presetChoices.filter((c) => editable(c.value)).map((c) => el("option", { value: String(c.value), textContent: c.label }))),
   );
+  // Device presets with stored names show them: "EQ1: Bass 1" (as the official app's selector).
+  const renameButton = el("button", { type: "button", textContent: t("eq.rename") });
+  const createButton = el("button", { type: "button", textContent: t("eq.newPreset") });
+  const nameOptions = () => {
+    for (const option of deviceSelect.querySelectorAll("option")) {
+      const choice = presetChoices.find((c) => String(c.value) === option.value);
+      const name = choice && actions.presetName?.(choice.value);
+      if (choice) option.textContent = name ? `${choice.label}: ${name}` : choice.label;
+    }
+  };
+  renameButton.addEventListener("click", () => {
+    const rename = actions.renamePreset;
+    if (!rename || devicePreset === undefined) return;
+    const name = prompt(t("eq.renamePrompt", { max: rename.max }), actions.presetName?.(devicePreset) ?? "");
+    if (name === null) return;
+    busy = true;
+    render(true);
+    void rename
+      .rename(devicePreset, name)
+      .catch((error: unknown) => (message.textContent = error instanceof Error ? error.message : String(error)))
+      .finally(() => {
+        busy = false;
+        render(true);
+      });
+  });
+  createButton.addEventListener("click", () => {
+    const create = actions.createPreset;
+    if (!create || create.unavailable() !== undefined || !confirm(t("eq.newPresetConfirm"))) return;
+    busy = true;
+    render(true);
+    void create
+      .create()
+      .catch((error: unknown) => (message.textContent = error instanceof Error ? error.message : String(error)))
+      .finally(() => {
+        busy = false;
+        render(true);
+      });
+  });
   const userLabels = presetChoices.filter((c) => editable(c.value)).map((c) => c.label);
   /** The presets that can be edited, for the hint: "USER1–USER10". */
   const userPresetNames = userLabels.length > 1 ? `${userLabels[0]}–${userLabels.at(-1)}` : (userLabels[0] ?? t("eq.aUserPreset"));
@@ -483,6 +527,8 @@ export function createEqPanel(
           { className: "eq-toolbar" },
           ...(hasSwitch ? [el("label", { className: "eq-switch" }, eqSwitch, switchLabel)] : []),
           deviceSelect,
+          ...(actions.renamePreset ? [renameButton] : []),
+          ...(actions.createPreset ? [createButton] : []),
         )
       : el(
           "div",
@@ -613,7 +659,12 @@ export function createEqPanel(
     importInput.disabled = false;
     eqSwitch.checked = eqOn === 1;
     eqSwitch.disabled = eqOn === undefined || busy;
+    nameOptions();
     deviceSelect.value = devicePreset === undefined ? "" : String(devicePreset);
+    renameButton.disabled = devicePreset === undefined || busy || actions.presetName?.(devicePreset) === undefined;
+    const cannotCreate = actions.createPreset?.unavailable();
+    createButton.disabled = busy || cannotCreate !== undefined;
+    createButton.title = cannotCreate === undefined ? "" : coreText(cannotCreate);
     unknownPreset.hidden = devicePreset !== undefined;
     // As the official app, presets are chosen only with the EQ on.
     deviceSelect.disabled = devicePreset === undefined || !on || busy;

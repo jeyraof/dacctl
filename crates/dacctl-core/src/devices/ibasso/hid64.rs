@@ -1069,6 +1069,7 @@ mod tests {
             for spec in model.settings.iter().filter(|s| s.id != Volume) {
                 let value = match spec.kind {
                     SettingKind::Range { min, .. } => min,
+                    SettingKind::Mask { .. } | SettingKind::Status(_) => unreachable!("no mask or status settings"),
                     SettingKind::Toggle => 1,
                     SettingKind::Choice(c) => c[0].value,
                 };
@@ -1545,6 +1546,7 @@ mod tests {
             for spec in model.settings {
                 let values: Vec<i32> = match spec.kind {
                     SettingKind::Range { min, max, .. } => vec![min, max],
+                    SettingKind::Mask { .. } | SettingKind::Status(_) => unreachable!("no mask or status settings"),
                     SettingKind::Toggle => vec![1, 0],
                     SettingKind::Choice(c) => c.iter().map(|c| c.value).collect(),
                 };

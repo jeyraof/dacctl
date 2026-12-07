@@ -364,6 +364,69 @@ describe("Session rules", () => {
       await session.close();
     });
 
+    /**
+     * A device whose keepalive is two requests (`09`, then `0A`): it echoes the first (`19`) and answers the
+     * second with a two-report state (`21 <sequence>`, `22 <level>`), its sequence counting up on every answer,
+     * as a TOPPING DX1 II answers its microphone read. The driver tells the log to compare `21` reports without
+     * the sequence (`logKey`).
+     */
+    function polled() {
+      vi.useFakeTimers();
+      const { link, sent } = stubLink();
+      let input: InputListener = () => undefined;
+      link.onInput = (listener) => ((input = listener), () => undefined);
+      const emit = (bytes: number[]) => input(0, Uint8Array.from(bytes));
+      const filler = setInterval(() => emit([0, 0]), 16);
+      const device = { sequence: 1, level: 30 };
+      link.sendReport = async (_reportId, data) => {
+        sent.push(Array.from(data));
+        if (data[0] === 9) setTimeout(() => emit([0x19]), 20);
+        if (data[0] === 0x0a) {
+          const state = [
+            [0x21, device.sequence++],
+            [0x22, device.level],
+          ];
+          state.forEach((report, i) => setTimeout(() => emit(report), 40 + 16 * i));
+        }
+      };
+      link.close = async () => clearInterval(filler);
+      const driver = {
+        initRequests: () => [],
+        takeRequests: () => [],
+        keepalive: () => ({ intervalMs: 1000, requests: () => [stubRequest([9]), stubRequest([0x0a])], free: () => undefined }),
+        handleInput: () => [],
+        logKey: (_reportId: number, data: Uint8Array) => (data[0] === 0x21 ? Uint8Array.of(0x21, 0) : undefined),
+      } as unknown as Driver;
+      const log: LogEntry[] = [];
+      const session = new Session(link, driver, { onLog: (e) => log.push(e) });
+      const lines = () => log.map((e) => `${e.kind} ${e.text}`);
+      return { session, device, lines };
+    }
+
+    it("counts keepalive ticks of several requests and replies that repeat, without what changes on its own", async () => {
+      const { session, device, lines } = polled();
+      await session.init();
+      await vi.advanceTimersByTimeAsync(1_500);
+      // The first tick in full: both requests, the echo and the two-report state.
+      const first = lines().filter((l) => l !== "rx 00 00" && !l.includes("all-zero"));
+      expect(first).toEqual(["tx 07: 09", "tx 07: 0A", "rx 19", "rx 21 01", "rx 22 1E"]);
+      // A minute of ticks whose state differs only in its sequence: the log stays still but for the summaries.
+      const before = lines().length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      const idle = lines().slice(before);
+      expect(idle.length).toBeLessThanOrEqual(3);
+      expect(idle.every((l) => /^rx \(\d+ keepalives with the same reply(, \d+ more all-zero reports)?\)$/.test(l))).toBe(true);
+      // A real change (the level) is logged in full, held lines at their own times, then counted again.
+      device.level = 31;
+      await vi.advanceTimersByTimeAsync(1_000);
+      const changed = lines().filter((l) => !l.includes("all-zero") && !l.includes("keepalives with") && l !== "rx 00 00");
+      expect(changed.slice(-5)).toEqual(["tx 07: 09", "tx 07: 0A", "rx 19", expect.stringMatching(/^rx 21 [0-9A-F]{2}$/), "rx 22 1F"]);
+      const after = lines().length;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(lines().slice(after).filter((l) => l.startsWith("tx"))).toEqual([]);
+      await session.close();
+    });
+
     it("logs any other request and any other report in full", async () => {
       const { session, lines, emit } = idle([[0x19]]);
       await session.init();

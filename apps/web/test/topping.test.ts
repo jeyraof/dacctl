@@ -3,6 +3,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { Driver, hidFilters, identify, type Update } from "../wasm/dacctl_wasm.js";
 import { findSimulator } from "../src/mocks/index.ts";
 import { MockD900Link, MockDx1IiLink, MockDx5IiLink, MockDx9DiscreteLink, MockE50IiLink, parseToppingFrame, SIMULATORS } from "../src/mocks/topping.ts";
+import { reasonSentence, sharedReason } from "../src/controls.ts";
+import { coreText } from "../src/core-text.ts";
+import { ExpectedReconnect } from "../src/reconnect.ts";
 import { hex, type LogEntry, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
 
@@ -428,6 +431,8 @@ describe("TOPPING identification", () => {
 });
 
 const DX1_HEARTBEAT = 0x111a;
+/** The microphone state read, which goes out with the heartbeats once the device has answered one. */
+const DX1_MIC_STATE = 0x8112;
 
 /**
  * What the user's DX1 II (firmware 16.19.23.19) sent after dacctl's `0x1101`, from its Protocol log of 2026-12-07
@@ -441,8 +446,8 @@ function connectDx1Ii(setup: (link: MockDx1IiLink) => void = () => undefined) {
   const updates: Update[] = [];
   const log: LogEntry[] = [];
   const session = new Session(link, new Driver("topping.dx1-ii"), { onUpdates: (u) => updates.push(...u), onLog: (e) => log.push(e) });
-  /** What was sent, without the heartbeats that go out while time advances. */
-  const sent = () => link.sent.filter((data) => parseToppingFrame(data)?.cmd !== DX1_HEARTBEAT);
+  /** What was sent, without the heartbeats (and microphone reads) that go out while time advances. */
+  const sent = () => link.sent.filter((data) => ![DX1_HEARTBEAT, DX1_MIC_STATE].includes(parseToppingFrame(data)?.cmd ?? 0));
   const commands = () => sent().map((data) => parseToppingFrame(data)?.cmd);
   return { link, session, updates, log, commands, sent };
 }
@@ -516,7 +521,11 @@ describe("Session with a TOPPING DX1 II", () => {
     const before = link.heartbeats;
     await vi.advanceTimersByTimeAsync(3_000);
     expect(link.heartbeats - before).toBe(3);
-    expect(hex(link.sent.at(-1)!)).toBe("22 33 20 01 01 11 1A 00 00 00 01 00 00 66 77 00");
+    // Each heartbeat, then the microphone state read (with its CRC), as the official microphone session reads it.
+    expect(link.sent.slice(-2).map((data) => hex(data))).toEqual([
+      "22 33 20 01 01 11 1A 00 00 00 01 00 00 66 77 00",
+      "22 33 10 01 01 81 12 00 00 00 00 2E B0 66 77 00",
+    ]);
     await session.close();
     await vi.advanceTimersByTimeAsync(3_000);
     expect(link.heartbeats - before).toBe(3);
@@ -551,6 +560,7 @@ describe("Session with a TOPPING DX1 II", () => {
       .slice(sentBefore)
       .map((data) => parseToppingFrame(data)!);
     expect(frames).toHaveLength(1 + 4 + 110);
+    expect(frames.every((f) => f.cmd === 0x110e || f.cmd >= 0x9101)).toBe(true);
     expect([frames[0].cmd, frames[0].data]).toEqual([0x110e, 0]);
     const stored = link.configs[0];
     expect(stored.bandsL[1]).toEqual({ enabled: true, type: 1, gain: -35, freq: 800, q: 20000 });
@@ -559,6 +569,217 @@ describe("Session with a TOPPING DX1 II", () => {
     expect(stored.bandsL[0]).toEqual({ enabled: true, type: 4, gain: 30, freq: 150, q: 7070 });
     expect(stored.bandsL[10]).toEqual({ enabled: false, type: 1, gain: 0, freq: 632, q: 7070 });
     expect(stored.preampL).toBe(0x1009b95);
+  });
+
+  it("sets the volume, outputs, fixed 0 dB, cycle ranges, power, scenes and microphone as the official app does", async () => {
+    const { link, session, sent } = connectDx1Ii();
+    await settle(session.init());
+    const d = session.driver;
+    const last = () => hex(sent().at(-1)!);
+    // The volume of the control target (LO + HP, −40 dB), 1 dB steps below −10 dB.
+    expect(d.value("volume")).toBe(-400);
+    expect([d.step("volume", -400, true), d.step("volume", -100, true)]).toEqual([-390, -95]);
+    await settle(session.set("volume", -355));
+    expect(last()).toBe("22 33 20 0C 05 81 0A 00 00 02 80 00 00 66 77 00");
+    expect(link.output[4]).toBe(640);
+    // Output selection: the state word, then the official read of the 12 frames.
+    await settle(session.set("output", 6));
+    expect(sent().slice(-2).map((data) => hex(data))).toEqual([
+      "22 33 20 0C 02 81 0A 00 00 00 86 00 00 66 77 00",
+      "22 33 10 01 01 81 0A 00 00 00 00 00 00 66 77 00",
+    ]);
+    expect(d.value("output")).toBe(6);
+    // Fixed 0 dB, with the official warning; HP is then off, and so is the volume.
+    expect(d.confirmation("line_out_mode", 1)?.title).toBe("Enable fixed 0 dB?");
+    await settle(session.set("line_out_mode", 1));
+    expect(link.output[1]).toBe(0x8d);
+    expect([d.value("line_out_mode"), d.value("output"), d.value("volume")]).toEqual([1, 5, 0]);
+    expect(d.unavailable("volume")).toMatch(/fixed at 0 dB/);
+    expect(d.choiceUnavailable("output", 2)).toBe(true);
+    await settle(session.set("line_out_mode", 0));
+    expect(link.output[1]).toBe(0x86);
+    expect(d.value("volume")).toBe(-320);
+    // A cycle range: one of the 7 frames.
+    await settle(session.set("output_options", 0x71));
+    expect(last()).toBe("22 33 20 07 02 81 0D 00 00 00 71 00 00 66 77 00");
+    expect(link.cycle[1]).toBe(0x71);
+    await expect(settle(session.set("output_options", 0))).rejects.toThrow();
+    // Scenes: save C2 (asked first in the UI), recall it.
+    expect(d.actions().map((a) => a.key)).toEqual(["scene_recall", "scene_save"]);
+    expect(d.actionConfirmation("scene_save", 1)?.title).toBe("Save to {choice}");
+    await settle(session.act("scene_save", 1));
+    expect(last()).toBe("22 33 20 01 01 77 00 00 00 00 02 00 00 66 77 00");
+    await settle(session.act("scene_recall", 1));
+    expect(sent().slice(-2).map((data) => hex(data))).toEqual([
+      "22 33 20 01 01 78 00 00 00 00 02 00 00 66 77 00",
+      "22 33 10 01 01 81 0A 00 00 00 00 00 00 66 77 00",
+    ]);
+    // The microphone: CRC frames, then its state read back.
+    expect([d.value("mic_volume"), d.value("mic_mute")]).toEqual([30, 0]);
+    await settle(session.set("mic_volume", 45));
+    expect(sent().slice(-1).map((data) => hex(data))).toEqual(["22 33 20 01 01 81 10 00 00 00 2D F2 5D 66 77 00"]);
+    expect(d.value("mic_volume")).toBe(45);
+    // Standby: everything but the power button is locked.
+    await settle(session.set("power", 0));
+    expect(last()).toBe("22 33 20 01 01 71 00 00 00 00 02 00 00 66 77 00");
+    expect(d.unavailable("digital_filter")).toMatch(/standby/);
+    expect(d.actionUnavailable("scene_recall")).toMatch(/standby/);
+    expect(d.unavailable("power")).toBeUndefined();
+    await expect(settle(session.set("digital_filter", 1))).rejects.toThrow(/standby/);
+    await settle(session.set("power", 1));
+    expect(link.state).toBe(1);
+    // The sample rate shows while the selected input is locked.
+    expect(d.value("sample_rate")).toBe(0);
+  });
+
+  it("answers writes as the real one did: single values echoed twice, groups again as type 21, standby with the outputs", async () => {
+    const { session, log } = connectDx1Ii();
+    await settle(session.init());
+    const rx = () => log.filter((e) => e.kind === "rx").map((e) => e.text);
+    let before = rx().length;
+    await settle(session.set("screen_timeout", 30));
+    expect(rx().slice(before).filter((t) => t.startsWith("22 33 20 01 01 7D 00 00 00 00 02 "))).toHaveLength(2);
+    before = rx().length;
+    await settle(session.set("mute", 1));
+    expect(rx().slice(before).filter((t) => t.startsWith("22 33 21 0C "))).toHaveLength(12);
+    before = rx().length;
+    await settle(session.set("power", 0));
+    const standby = rx().slice(before);
+    expect(standby.filter((t) => t === "22 33 20 01 01 71 00 00 00 00 02 1D C9 66 77 00")).toHaveLength(3);
+    expect(standby.filter((t) => t.startsWith("22 33 20 0C "))).toHaveLength(12);
+    expect(session.driver.value("power")).toBe(0);
+    await session.close();
+  });
+
+  it("gives most controls one reason while connecting and in standby, and the gain its own with HP off", async () => {
+    const { session } = connectDx1Ii();
+    const d = session.driver;
+    // As the page asks (main.ts `refreshLocks`): every setting and action.
+    const reasons = () => [...d.model.settings.map((s) => d.unavailable(s.key)), ...d.actions().map((a) => d.actionUnavailable(a.key))];
+    const init = session.init();
+    // While the device still sends its state after the connect: one line above the settings.
+    let settling: string | undefined;
+    for (let i = 0; i < 100 && settling === undefined; i++) {
+      await vi.advanceTimersByTimeAsync(50);
+      settling = [sharedReason(reasons())].find((r) => r?.includes("still sending"));
+    }
+    expect(settling).toBe("the DX1 II is still sending its state after connecting; wait a few seconds");
+    expect(reasonSentence(coreText(settling!, "ko"))).toBe("DX1 II가 연결 직후 상태를 보내는 중이에요. 몇 초 뒤에 바꿀 수 있어요.");
+    await settle(init);
+    expect(sharedReason(reasons())).toBeUndefined();
+    // HP off (LO + OPT): only the gain is locked, and says why in its card.
+    await settle(session.set("output", 5));
+    expect(d.unavailable("gain")).toBe("Gain cannot be changed while HP output is off");
+    expect(reasons().filter((r) => r !== undefined)).toEqual(["Gain cannot be changed while HP output is off"]);
+    expect(sharedReason(reasons())).toBeUndefined();
+    // Standby: all but the power switch.
+    await settle(session.set("power", 0));
+    expect(sharedReason(reasons())).toBe("the DX1 II is in standby; power it on first");
+    expect(d.unavailable("power")).toBeUndefined();
+    await session.close();
+  });
+
+  it("wakes from standby without waiting for an answer: the device drops off USB and is read again once it is back", async () => {
+    const { link, session, log } = connectDx1Ii();
+    await settle(session.init());
+    await settle(session.set("power", 0));
+    expect(session.driver.reconnectAfter("power", 0)).toBeUndefined();
+    const reconnect = session.driver.reconnectAfter("power", 1)!;
+    expect(reconnect).toEqual({ watchMs: 3000, timeoutMs: 30000 });
+    // As the page follows it (main.ts `expectReconnect`), with a new session on the same simulated device.
+    const events: string[] = [];
+    let next: Session | null = null;
+    const watch = new ExpectedReconnect<MockDx1IiLink>(link, reconnect, {
+      same: (a, b) => a === b,
+      dropped: () => {
+        events.push("dropped");
+        void session.close();
+      },
+      open: async (device) => {
+        events.push("open");
+        next = new Session(device, new Driver("topping.dx1-ii"));
+        void next.init();
+      },
+      back: () => events.push("back"),
+      failed: () => events.push("failed"),
+      log: () => undefined,
+    });
+    link.onPresence((present) => (present ? watch.connected(link) : watch.disconnected(link)));
+    const woken = log.length;
+    const wake = session.set("power", 1);
+    await vi.advanceTimersByTimeAsync(10);
+    await wake;
+    expect(hex(link.sent.at(-1)!)).toBe("22 33 20 01 01 71 00 00 00 00 01 00 00 66 77 00");
+    // Off USB 37 ms later, as the real one; nothing was waited for, so there is no "no reply".
+    await vi.advanceTimersByTimeAsync(40);
+    expect([link.present, events]).toEqual([false, ["dropped"]]);
+    await vi.advanceTimersByTimeAsync(link.backAfterMs + 300);
+    expect([link.present, events]).toEqual([true, ["dropped", "open", "back"]]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(log.slice(woken).filter((e) => /no reply/.test(e.text))).toEqual([]);
+    const driver = (next as Session | null)!.driver;
+    expect([driver.value("power"), driver.unavailable("digital_filter")]).toEqual([1, undefined]);
+    await (next as Session | null)!.close();
+  });
+
+  it("shows, renames and (with fewer than three) creates PEQ configs as the official app does", async () => {
+    const { link, session, sent } = connectDx1Ii();
+    await settle(session.init());
+    const d = session.driver;
+    expect([0, 1, 2].map((n) => d.eqPresetName(n))).toEqual(["Bass 1", "Airy", "Dynamic"]);
+    expect(d.eqPresetNameMax()).toBe(14);
+    await settle(session.renameEqPreset(1, "  Airy Wide  "));
+    expect(sent().slice(-5).map((data) => hex(data))).toEqual([
+      "22 33 20 01 01 11 0C 00 00 00 01 00 00 66 77 00",
+      "22 33 20 04 00 11 0D 79 72 69 41 00 00 66 77 00",
+      "22 33 20 04 01 11 0D 64 69 57 20 00 00 66 77 00",
+      "22 33 20 04 02 11 0D 00 00 00 65 00 00 66 77 00",
+      "22 33 20 04 03 11 0D 00 00 00 00 00 00 66 77 00",
+    ]);
+    expect([d.eqPresetName(1), link.configs[1].name]).toEqual(["Airy Wide", "Airy Wide"]);
+    expect(d.createsEqPresets()).toBe(true);
+    expect(d.createEqPresetUnavailable()).toMatch(/up to 3/);
+  });
+
+  it("keeps the Protocol log still while it sits idle with the microphone polled, and logs a real change", async () => {
+    const { link, session, log } = connectDx1Ii();
+    await settle(session.init());
+    // The microphone is polled with every heartbeat (four state frames each time).
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(session.driver.value("mic_volume")).toBe(30);
+    const before = log.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    const idle = log.slice(before).map((e) => e.text);
+    expect(link.heartbeats).toBeGreaterThan(60);
+    // A summary line or two a minute, nothing else.
+    expect(idle.length).toBeLessThanOrEqual(3);
+    expect(idle.every((t) => /^\(\d+ keepalives with the same reply(, \d+ more all-zero reports)?\)$/.test(t))).toBe(true);
+    // A change on the device (its microphone volume, set from its menu) shows in full with the next poll.
+    link.mic![1] = (link.mic![1] & ~0xff) | 40;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(log.slice(-12).map((e) => e.text)).toContain("22 33 10 04 02 81 12 00 01 02 28 AF 13 66 77 00");
+    expect(session.driver.value("mic_volume")).toBe(40);
+    await session.close();
+  });
+
+  it("groups the settings as the official Next screen does", () => {
+    const d = new Driver("topping.dx1-ii");
+    const sections = d.sections();
+    expect(sections.map((s) => s.key)).toEqual([
+      "volume",
+      "input_settings",
+      "output_settings",
+      "display_settings",
+      "advanced_settings",
+      "cycle_range",
+      "scenes",
+      "microphone",
+    ]);
+    const named = new Set(sections.flatMap((s) => s.items.filter((i) => i.type === "setting").map((i) => i.key)));
+    // Every setting is in a section but the PEQ switch and slot, which are in the EQ panel.
+    expect(d.model.settings.map((s) => s.key).filter((k) => !named.has(k))).toEqual(["eq_enabled", "eq_preset"]);
+    const kinds = Object.fromEntries(d.model.settings.map((s) => [s.key, s.kind.type]));
+    expect([kinds.output_options, kinds.sample_rate, kinds.volume]).toEqual(["mask", "status", "range"]);
   });
 
   it("switches the PEQ slot with the Next selector and turns the PEQ off", async () => {

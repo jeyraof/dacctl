@@ -32,6 +32,11 @@ export function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).toUpperCase().padStart(2, "0")).join(" ");
 }
 
+/** Whether two lists of log lines are the same. */
+function sameLines(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((line, i) => line === b[i]);
+}
+
 /** Report bytes for the log, prefixed with the report id when the device uses numbered reports. */
 function frame(reportId: number, bytes: Uint8Array): string {
   return reportId === 0 ? hex(bytes) : `${hex(Uint8Array.of(reportId))}: ${hex(bytes)}`;
@@ -50,33 +55,45 @@ const QUIET_SUMMARY_MS = 30_000;
 
 /**
  * Routine traffic the log counts instead of writing out: identical all-zero input reports in a row (some devices
- * send one every 16 ms when they have nothing else to say; the first of a run is logged), and keepalives that
- * repeat an exchange already logged (`KeepaliveSent`). The counts go into one line when something else is
- * logged, when the session closes, or every `QUIET_SUMMARY_MS`.
+ * send one every 16 ms when they have nothing else to say; the first of a run is logged), and keepalive ticks
+ * that repeat the exchange logged before (`Tick`). The counts go into one line when something else is logged,
+ * when the session closes, or every `QUIET_SUMMARY_MS`.
  */
 interface Quiet {
   /** The all-zero report of the current run, whose first is in the log. A logged line ends the run. */
   zeroRun: { reportId: number; length: number } | null;
   /** All-zero reports left out. */
   zeros: number;
-  /** Keepalives left out because the first non-zero report after them was the reply logged before. */
+  /** Keepalive ticks left out because their requests and replies repeated the exchange logged before. */
   sameReply: number;
-  /** Keepalives left out because, as before, no non-zero report came within the keepalive interval. */
+  /** Keepalive ticks left out because, as before, no non-zero report came within the keepalive interval. */
   noReply: number;
   /** When the log last summed up. */
   since: number;
 }
 
 /**
- * A keepalive sent and not settled yet. It is settled by the first non-zero report after it (its reply), or
- * as having none once the keepalive interval has passed or the next keepalive goes out. One that repeats a TX
- * already logged is held back (`hidden`) and counted if it settles as that one did; otherwise it is logged in
- * full, at the time it was sent.
+ * What one keepalive tick sent and got: the TX lines of its requests, and the non-zero reports that came within
+ * the keepalive interval, as the log compares them (`Driver.logKey`: the report with what changes on its own,
+ * such as a sequence number, masked).
  */
-interface KeepaliveSent {
-  text: string;
-  time: number;
+interface Exchange {
+  tx: string[];
+  replies: string[];
+}
+
+/**
+ * The keepalive tick in progress, from its first request until the next tick, any other request, or the
+ * keepalive interval. While it repeats the exchange logged last (`hidden`), its lines are held back; once all of
+ * that exchange's replies have come again it is counted (`done`), and later reports are logged as usual. As soon
+ * as anything differs, the held lines are logged in full, at their own times, and so is the rest of the tick,
+ * which becomes the exchange the next ticks are compared with.
+ */
+interface Tick extends Exchange {
+  start: number;
   hidden: boolean;
+  held: { kind: LogKind; text: string; time: number }[];
+  done: boolean;
 }
 
 interface ReplyWait {
@@ -103,8 +120,9 @@ interface WaitingSet {
  * - Once the init queries are done, whatever `driver.keepalive()` returns (a heartbeat some devices need)
  *   is sent every `intervalMs` in the same queue, for as long as it returns something.
  * - The log counts routine traffic instead of writing it out (`Quiet`): identical all-zero input reports in
- *   a row after the first, and keepalives whose TX and reply repeat the last ones logged. Anything else is
- *   logged in full. The driver still gets every report.
+ *   a row after the first, and keepalive ticks whose requests and replies repeat the last ones logged (replies
+ *   compared without what changes on its own, `Driver.logKey`). Anything else is logged in full. The driver
+ *   still gets every report.
  */
 export class Session {
   private queue: Promise<unknown> = Promise.resolve();
@@ -116,9 +134,9 @@ export class Session {
   private keepaliveQueued = false;
   private keepaliveMs = 0;
   private quiet: Quiet = { zeroRun: null, zeros: 0, sameReply: 0, noReply: 0, since: Date.now() };
-  /** A keepalive TX line → the reply line that followed it when it was last logged (`null`: none came). */
-  private keepaliveReplies = new Map<string, string | null>();
-  private keepaliveSent: KeepaliveSent | null = null;
+  /** The keepalive exchange logged last, which repeating ticks are counted against. */
+  private lastExchange: Exchange | null = null;
+  private tick: Tick | null = null;
 
   constructor(
     private readonly link: HidLink,
@@ -175,15 +193,44 @@ export class Session {
     });
   }
 
+  /** Renames one of the device's EQ presets. */
+  renameEqPreset(preset: number, name: string): Promise<void> {
+    return this.enqueue(async () => {
+      const requests = this.driver.renameEqPreset(preset, name);
+      this.log("info", `rename EQ preset ${preset}`);
+      await this.runAll(requests, (request) => this.runOrThrow(request));
+    });
+  }
+
+  /** Creates a new EQ preset on the device (a copy of the selected one) and selects it. */
+  createEqPreset(): Promise<void> {
+    return this.enqueue(async () => {
+      const requests = this.driver.createEqPreset();
+      this.log("info", `create EQ preset (${requests.length} frames)`);
+      await this.runAll(requests, (request) => this.runOrThrow(request));
+    });
+  }
+
+  /**
+   * Runs one of the driver's actions (`Driver.actions`), such as recalling a scene, with one of its values. The
+   * driver builds the frames when its turn comes.
+   */
+  act(key: string, value: number): Promise<void> {
+    return this.enqueue(async () => {
+      const requests = this.driver.act(key, value);
+      this.log("info", `act ${key} = ${value}`);
+      await this.runAll(requests, (request) => this.runOrThrow(request));
+    });
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
     this.stopKeepalive();
     this.stopInput();
-    // A keepalive still waiting for its reply is logged in full; then what was left out is summed up.
-    const sent = this.keepaliveSent;
-    this.keepaliveSent = null;
-    if (sent?.hidden) this.log("tx", sent.text, sent.time);
+    // A keepalive tick still going is settled (logged in full unless it repeated; one the close cuts short is not
+    // said to have got no reply); then what was left out is summed up.
+    this.endTick(this.tick !== null && Date.now() - this.tick.start <= this.keepaliveMs);
     this.sumUp(Date.now());
     this.reply?.resolve(false);
     await this.link.close();
@@ -224,6 +271,7 @@ export class Session {
       keepalive.free();
       // What the driver queues after a keepalive is not one, and is logged like any request.
       const own = new Set(requests);
+      this.beginTick();
       await this.runAll(requests, async (request) => {
         await this.run(request, own.has(request));
       });
@@ -338,28 +386,68 @@ export class Session {
     if (updates.length > 0) this.events.onUpdates?.(updates);
   }
 
+  /** Starts a keepalive tick, settling the one before. */
+  private beginTick(): void {
+    this.endTick();
+    this.tick = { start: Date.now(), tx: [], replies: [], hidden: this.lastExchange !== null, held: [], done: false };
+  }
+
   /**
-   * Logs a request sent. A keepalive whose TX line has been logged before is held back until it settles
-   * (`KeepaliveSent`); the one before it, if still unsettled, settles now as having no reply.
+   * Settles the keepalive tick in progress: counted when it repeated the last exchange (also without a reply,
+   * as before); otherwise logged in full (held lines first, "no reply" when none came and it was not `cutShort`)
+   * and kept as the exchange the next ticks are compared with.
    */
+  private endTick(cutShort = false): void {
+    const tick = this.tick;
+    this.tick = null;
+    if (!tick || tick.done) return;
+    const last = this.lastExchange;
+    if (tick.hidden && last && tick.replies.length === 0 && last.replies.length === 0 && sameLines(tick.tx, last.tx)) {
+      this.quiet.noReply++;
+      this.sumUpIfDue();
+      return;
+    }
+    this.reveal(tick);
+    if (tick.replies.length === 0 && !cutShort) this.log("info", `no reply to the keepalive within ${this.keepaliveMs} ms`);
+    this.lastExchange = { tx: tick.tx, replies: tick.replies };
+  }
+
+  /** Settles the keepalive tick once the keepalive interval has passed. */
+  private endTickIfLate(): void {
+    if (this.tick && Date.now() - this.tick.start > this.keepaliveMs) this.endTick();
+  }
+
+  /** Logs a tick's held lines in full, at their own times, and logs the rest of it as it comes. */
+  private reveal(tick: Tick): void {
+    tick.hidden = false;
+    for (const line of tick.held) this.log(line.kind, line.text, line.time);
+    tick.held = [];
+  }
+
+  /** Logs a request sent: a keepalive's as part of its tick (held back while it repeats the last exchange). */
   private logSent(text: string, keepalive: boolean): void {
-    this.settleKeepaliveIfLate();
-    if (!keepalive) {
+    this.endTickIfLate();
+    const tick = this.tick;
+    if (!keepalive || !tick || tick.done) {
+      if (!keepalive) this.endTick();
       this.log("tx", text);
       return;
     }
-    if (this.keepaliveSent) this.settleKeepalive(null);
-    const hidden = this.keepaliveReplies.has(text);
-    this.keepaliveSent = { text, time: Date.now(), hidden };
-    if (!hidden) this.log("tx", text);
+    tick.tx.push(text);
+    if (tick.hidden && this.lastExchange?.tx[tick.tx.length - 1] === text) {
+      tick.held.push({ kind: "tx", text, time: Date.now() });
+      return;
+    }
+    this.reveal(tick);
+    this.log("tx", text);
   }
 
   /**
    * Logs an input report, unless it is routine traffic (`Quiet`): an all-zero report like the one before
-   * it, or the reply of a held-back keepalive that repeats the reply logged before.
+   * it, or a reply of a keepalive tick that repeats the exchange logged before.
    */
   private logInput(reportId: number, data: Uint8Array, note: string): void {
-    this.settleKeepaliveIfLate();
+    this.endTickIfLate();
     const text = frame(reportId, data) + note;
     if (note === "" && data.length > 0 && data.every((b) => b === 0)) {
       const run = this.quiet.zeroRun;
@@ -372,35 +460,27 @@ export class Session {
       this.quiet.zeroRun = { reportId, length: data.length };
       return;
     }
-    if (this.keepaliveSent && this.settleKeepalive(text)) return;
-    this.log("rx", text);
-  }
-
-  /** Settles the pending keepalive as having no reply once the keepalive interval has passed. */
-  private settleKeepaliveIfLate(): void {
-    const sent = this.keepaliveSent;
-    if (sent && Date.now() - sent.time > this.keepaliveMs) this.settleKeepalive(null);
-  }
-
-  /**
-   * Settles the pending keepalive with `reply` (the first non-zero report after it, or `null` for none in
-   * time). Counts it when it repeats what was logged for the same TX before, and returns true. Otherwise logs
-   * the held-back TX and, for no reply, says so; the caller logs the reply. This exchange is then what the
-   * next ones are compared with.
-   */
-  private settleKeepalive(reply: string | null): boolean {
-    const sent = this.keepaliveSent!;
-    this.keepaliveSent = null;
-    if (sent.hidden && this.keepaliveReplies.get(sent.text) === reply) {
-      if (reply === null) this.quiet.noReply++;
-      else this.quiet.sameReply++;
-      this.sumUpIfDue();
-      return true;
+    const tick = this.tick;
+    if (tick && !tick.done) {
+      // Compared without what changes on its own (`Driver.logKey`), so that only a real change is logged.
+      const masked = note === "" ? this.driver.logKey?.(reportId, data) : undefined;
+      const key = masked ? frame(reportId, masked) : text;
+      tick.replies.push(key);
+      const last = this.lastExchange;
+      const i = tick.replies.length - 1;
+      if (tick.hidden && last && sameLines(tick.tx, last.tx) && last.replies[i] === key) {
+        tick.held.push({ kind: "rx", text, time: Date.now() });
+        if (tick.replies.length === last.replies.length) {
+          tick.done = true;
+          tick.held = [];
+          this.quiet.sameReply++;
+          this.sumUpIfDue();
+        }
+        return;
+      }
+      this.reveal(tick);
     }
-    this.keepaliveReplies.set(sent.text, reply);
-    if (sent.hidden) this.log("tx", sent.text, sent.time);
-    if (reply === null) this.log("info", `no reply to the keepalive within ${this.keepaliveMs} ms`);
-    return false;
+    this.log("rx", text);
   }
 
   private sumUpIfDue(): void {

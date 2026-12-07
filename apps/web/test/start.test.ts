@@ -78,6 +78,7 @@ describe("controlSummary", () => {
     expect(controlSummary(model("ibasso.dc-elite"))).toEqual(["Digital & DSD filter", "PCM trim", "Coaxial out", "PCM/DSD volume match"]);
     expect(controlSummary(model("nicehck.octave"))).toEqual(["10-band PEQ", "Digital filter", "Balance", "Presets"]);
     expect(controlSummary(model("fiio.btr25"))).toEqual(["10-band PEQ", "Presets", "Global gain"]);
+    expect(controlSummary(model("topping.dx1-ii"))).toEqual(["10-band PEQ", "Gain", "Digital filter", "Balance"]);
   });
 
   it("gives every verified model something to show", () => {

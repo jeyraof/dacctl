@@ -1100,6 +1100,7 @@ mod tests {
         for spec in E50_II.settings {
             let values: Vec<i32> = match spec.kind {
                 SettingKind::Choice(c) => c.iter().map(|c| c.value).collect(),
+                SettingKind::Mask { .. } | SettingKind::Status(_) => unreachable!("no mask or status settings"),
                 SettingKind::Toggle => vec![0, 1],
                 SettingKind::Range { min, max, step } => (min..=max).step_by(step as usize).collect(),
             };

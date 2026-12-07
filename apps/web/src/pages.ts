@@ -36,7 +36,7 @@ import {
 function formatRange(spec: SettingSpec, value: number, lang: Lang): string {
   const { symbol, decimals } = spec.unit;
   const shown = (v: number) => `${Number((v / 10 ** decimals).toFixed(decimals))}${symbol ? ` ${symbol}` : ""}`;
-  if (spec.key === "balance") {
+  if (spec.key === "balance" || spec.key === "opt_balance") {
     return value === 0 ? translate(lang, "setting.centre") : translate(lang, value < 0 ? "setting.left" : "setting.right", { value: shown(Math.abs(value)) });
   }
   const signed = spec.kind.type === "range" && spec.kind.min < 0 && value > 0;
@@ -52,6 +52,10 @@ export function settingValues(spec: SettingSpec, lang: Lang): string {
       return translate(lang, "page.toggle");
     case "choice":
       return spec.kind.choices.map((choice) => choiceLabel(spec.key, choice, lang)).join(", ");
+    case "mask":
+      return spec.kind.bits.map((choice) => choiceLabel(spec.key, choice, lang)).join(", ");
+    case "status":
+      return translate(lang, "page.status");
   }
 }
 

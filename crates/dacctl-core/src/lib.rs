@@ -52,6 +52,9 @@ mod transport;
 
 pub use driver::{Driver, Error, Keepalive, Update};
 pub use eq::{DevicePresets, Eq, EqBand, EqPreset, EqSpec, FilterType};
-pub use model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec, Unit, UnsupportedModel};
+pub use model::{
+    ActionId, ActionSpec, AfterAction, Choice, Confirm, DeviceModel, Reconnect, Section, SectionItem, SettingId,
+    SettingKind, SettingSpec, Status, Unit, UnsupportedModel,
+};
 pub use registry::{hid_filters, identify, identify_unsupported, models, unsupported};
 pub use transport::{HidDeviceInfo, HidFilter, HidId, Packet, ReplyMatch, Request};
