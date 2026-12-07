@@ -34,7 +34,7 @@ SHANLING USB DAC·앰프를 무엇으로 제어하는지, 모델마다 어떤 �
 | UA7 | `Shanling UA7` | `0x3021` | `Xi2Activity` (ONIX XI2와 함께 씀) | AA 55 (같은 프레임, [UA7](ua7.md)) | **지원 (L2)** |
 | UA1 II | `Shanling UA1 II` | `0x3033` | `UA1SecActivity` | AA 55 ([UA1 II](ua1-ii.md)) | **지원 (L2)** |
 | H7, H5, H2, H0, EH3 | `Shanling H7`, `Shanling H5`, `Shanling H2`, `Shanling H0`, `Shanling EH3` | `0x301F` (함께 씀) | `H7_USBControl`/`H7Manager`, `H0Activity`/`H0Manager`, `EH3_USBActivity`/`EH3Manager` | 인터페이스 4(H2는 3)의 인터럽트 엔드포인트, 8바이트 `C7 A3 …` 프레임 | 다음 단계 |
-| EH50 | `Shanling EH50` | `0x301F` | `P1Activity`/`P1UsbController` | 인터페이스 3, 리포트 3(41바이트 `03 AA 55 …`, AA 55와 같은 틀에 byte 5가 `00`) + 리포트 1(64바이트 텍스트 명령, PEQ) | 다음 단계 |
+| EH50 | `Shanling EH50` | `0x301F` | `P1Activity`/`P1UsbController` | 인터페이스 3, 리포트 3(41바이트 `03 AA 55 …`, AA 55와 같은 틀에 byte 5가 `00`) + 리포트 1(64바이트 텍스트 명령, PEQ) | **지원 (L2)**, 간단한 설정만. PEQ·효과는 구현하지 않음 ([EH50](eh50.md)) |
 | UA1 | `Shanling UA1` | `0x302F` | `UA1Control` | USB 벤더 요청 (아래) | 지원하지 않음 |
 | UA1 Pro | `Shanling UA1 Pro` | `0x302E` | `UA1ProControl` | USB 벤더 요청 | 지원하지 않음 |
 | UA2 | `Shanling UA2` | `0x303F` | `UA2Control` | USB 벤더 요청 | 지원하지 않음 |

@@ -112,6 +112,7 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | UA6 II | USB HID | [shanling/ua6-ii.md](shanling/ua6-ii.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, DAC 모드, 디지털 필터, 밸런스, 버튼 기능, 화면 설정) | Unverified |
 | UA7 | USB HID | [shanling/ua7.md](shanling/ua7.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, 앰프 모드(진공관·트랜지스터), 디지털 필터, 밸런스, 버튼 기능, 화면 설정. 글꼴과 앱이 숨긴 DRE는 뺌) | Unverified |
 | UA1 II | USB HID | [shanling/ua1-ii.md](shanling/ua1-ii.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, 디지털 필터, 밸런스, 화면 설정. 화면 오프셋은 뺌) | Unverified |
+| EH50 | USB HID | [shanling/eh50.md](shanling/eh50.md) | L2 구현 (같은 앱 기준, 리포트 `0x03`: 볼륨, 켤 때 볼륨, 게인, 디지털 필터, 밸런스, 화면 설정, LED. PEQ·스테레오 강화·크로스피드(리포트 `0x01` 텍스트 명령)는 구현하지 않음) | Unverified |
 
 지원하지 않는 모델 (product string은 공식 앱의 것. 이 문자열의 장치를 고르면 웹앱이 아래 이유를 알려 줌):
 

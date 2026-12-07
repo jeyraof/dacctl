@@ -44,6 +44,8 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   eq_preset: "EQ 프리셋",
   screen_brightness: "화면 밝기",
   button_function: "버튼 기능",
+  power_on_volume: "전원을 켤 때 볼륨",
+  led: "LED 조명",
 };
 
 /** Settings whose choices are names, shown as the core labels them in every language. */
@@ -162,6 +164,10 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
   {
     pattern: /^The device reports firmware version FF\.FF\.FF, which means it is waiting for a firmware update, so dacctl sends it nothing more\. Update or restore it with the official app first\.$/,
     ko: () => "장치가 펌웨어 버전을 FF.FF.FF로 알려 왔어요. 펌웨어 업데이트를 기다리는 상태라서 dacctl은 더 아무것도 보내지 않아요. 먼저 공식 앱으로 업데이트하거나 복구해 주세요.",
+  },
+  {
+    pattern: /^The device does not report the EH50's digital filters \(minimum or linear phase, fast or slow\), so dacctl leaves the digital filter alone\. Please report this\.$/,
+    ko: () => "장치가 EH50의 디지털 필터(최소 위상·선형 위상, 빠름·느림)를 알려 오지 않아서 dacctl은 디지털 필터를 건드리지 않아요. 이 내용을 보고해 주세요.",
   },
 ];
 

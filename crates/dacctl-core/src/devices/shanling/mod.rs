@@ -8,6 +8,7 @@
 pub mod aa55;
 #[cfg(test)]
 mod aa55_testing;
+pub mod eh50;
 pub mod ua1_ii;
 pub mod ua6;
 pub mod ua7;
@@ -33,6 +34,7 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &ua6::UA6_II,
     &ua7::UA7,
     &ua1_ii::UA1_II,
+    &eh50::EH50,
 ];
 
 /// Why the vendor-request models are not supported (official app, see `docs/protocols/README.md`), and the

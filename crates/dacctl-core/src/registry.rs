@@ -308,6 +308,7 @@ mod tests {
                 HidFilter::vendor(0x0661),
                 HidFilter::product(0x0A12, 0x4007),
                 // SHANLING models are found by the PIDs their official app opens, not by XMOS's vendor id.
+                HidFilter::product(0x20B1, 0x301F),
                 HidFilter::product(0x20B1, 0x3021),
                 HidFilter::product(0x20B1, 0x3033),
                 HidFilter::product(0x20B1, 0x3039),
