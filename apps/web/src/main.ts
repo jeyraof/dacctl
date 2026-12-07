@@ -331,7 +331,6 @@ function applyUpdates(updates: Update[]): void {
       active.eq?.showSetting(update.key, update.value);
     }
     else if (update.type === "firmware") {
-      ui.firmware.textContent = t("device.firmware", { version: update.version });
       deviceList.setFirmware(update.version);
     }
     else if (update.type === "warning") {
@@ -340,7 +339,18 @@ function applyUpdates(updates: Update[]): void {
     }
     else active.eq?.show(active.session.driver.eq());
   }
+  showDeviceInfo(active);
   refreshLocks(active);
+}
+
+/** The firmware, and the name the device reports for itself where it has one (the DX5 II's "Model"), under its name. */
+function showDeviceInfo(current: Active): void {
+  const { driver } = current.session;
+  const firmware = driver.firmware;
+  const name = driver.deviceName;
+  ui.firmware.textContent = [firmware ? t("device.firmware", { version: firmware }) : "", name ? t("device.model", { name }) : ""]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** A volume rise worth a question first: more than 10 dB, or a tenth of the range for volumes not in dB. */

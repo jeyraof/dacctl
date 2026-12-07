@@ -63,24 +63,45 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   auto_power_off: "자동 전원 끄기",
   // TOPPING DX1 II, in the official app's Korean words where it has them.
   power: "전원",
-  line_out_mode: { "LO / OPT Fixed 0 dB": "LO / OPT 고정 0 dB" },
+  line_out_mode: { "LO / OPT Fixed 0 dB": "LO / OPT 고정 0 dB", "Line Mode": "라인 모드" },
   sample_rate: "샘플레이트",
   volume_link: "볼륨 연동",
   volume_target: "볼륨 조절 대상",
   opt_balance: "OPT 밸런스",
   opt_input_mode: "OPT 입력 모드",
   peq_output_route: "PEQ 출력 라우팅",
-  output_options: { "Output Selection (Normal)": "출력 선택(일반 모드)" },
+  output_options: { "Output Selection (Normal)": "출력 선택(일반 모드)", "Output Options": "출력 옵션" },
   fixed_output_options: { "Output Selection (Fixed 0 dB)": "출력 선택(고정 0 dB)" },
   peq_output_route_options: "PEQ 출력 라우팅",
   pcm_filter_options: "PCM 필터",
   peq_options: "로컬 PEQ",
   scene_options: "씬 불러오기",
-  knob_function: { "Knob Single-click": "기기 노브 한 번 누르기 기능" },
-  knob_double_function: { "Knob Double-click": "기기 노브 두 번 누르기 기능" },
+  knob_function: { "Knob Single-click": "기기 노브 한 번 누르기 기능", "Knob Short-Press Function": "노브 짧게 누르기 기능" },
+  knob_double_function: { "Knob Double-click": "기기 노브 두 번 누르기 기능", "Knob Double-Press Function": "노브 두 번 누르기 기능" },
   remote_lr_mode: "리모컨 좌우 버튼 기능",
   remote_mute_mode: "리모컨 음소거 버튼",
   mic_mute: "마이크 음소거",
+  // DX5 II, in the official app's Korean words where it has them.
+  volume_step: { "Volume Step": "볼륨 단계" },
+  input_switch_mode: { "Switching Mode": "입력 전환 방식" },
+  input_options: { "Manual Cycle Range": "수동 전환 범위" },
+  crossfeed_options: { Crossfeed: "크로스피드" },
+  bluetooth_mode: { "Bluetooth Switch": "블루투스 스위치" },
+  bluetooth_connected: { "Bluetooth Status": "블루투스 연결 상태" },
+  bluetooth_aptx: { "Bluetooth aptX": "블루투스 aptX" },
+  uac_mode: { UAC: "UAC 모드" },
+  vu_meter_reference: { "Classic VU 0dB Level": "Classic VU 0dB 레벨" },
+  level_meter: { "VU Bar": "VU 막대" },
+  screen_off_display: { "Screen-off Display": "화면 꺼짐 표시" },
+  power_trigger: { "Power Trigger": "전원 트리거" },
+  trigger_output: { "12V Trig Out": "12V 트리거 출력" },
+  volume_memory: { "Volume Memory": "볼륨 메모리" },
+  eq_memory: { "PEQ Memory": "PEQ 메모리" },
+  crossfeed_memory: { "Xfeed Memory": "Xfeed 메모리" },
+  remote_button_a: { "Button A": "버튼 A" },
+  remote_button_b: { "Button B": "버튼 B" },
+  spdif_mode: { "SPDIF Mode": "SPDIF 모드" },
+  dc_detect_sensitivity: { "DC Detect Sens": "DC 감지 감도" },
 };
 
 /** Settings whose choices are names, shown as the core labels them in every language. */
@@ -95,6 +116,11 @@ export const NAMED_CHOICES: ReadonlySet<string> = new Set([
   "scene_options",
   "scene_recall",
   "scene_save",
+  // DX5 II: versions and levels, and the crossfeed names.
+  "uac_mode",
+  "volume_step",
+  "vu_meter_reference",
+  "crossfeed_options",
 ]);
 
 /** Choices that are names in every setting that offers them (output names such as "LO + HP"). */
@@ -239,12 +265,56 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   previous_track: "이전 트랙",
   next_track: "다음 트랙",
   none: "기능 없음",
+  // DX5 II (official app's Korean).
+  hp_all: "HP ALL (헤드폰 모두)",
+  hp_se: "HP SE (헤드폰 싱글엔드)",
+  hp_bal: "HP BAL (헤드폰 밸런스)",
+  line_all: "LINE ALL (라인 모두)",
+  line_se: "LINE SE (라인 싱글엔드)",
+  line_bal: "LINE BAL (라인 밸런스)",
+  "input_switch_mode.auto": "자동 감지",
+  manual: "수동",
+  "bluetooth_mode.off": "끄기",
+  "bluetooth_mode.on": "켜기",
+  "bluetooth_mode.input_only": "블루투스 입력일 때만 켜기",
+  disconnected: "연결 해제됨",
+  connected: "연결됨",
+  preamp: "프리앰프",
+  "line_out_mode.dac": "DAC 모드",
+  "screen_off_display.input_only": "입력만 표시",
+  all_black: "완전히 끄기",
+  all_on: "전체",
+  "level_meter.normal": "일반 페이지",
+  "level_meter.fft": "FFT 페이지",
+  all_off: "모두 꺼짐",
+  signal: "신호",
+  trigger_12v: "12V 트리거",
+  follow_power: "전원 연동",
+  follow_lineout: "라인 출력 연동",
+  follow_input: "입력 연동",
+  follow_output: "출력 연동",
+  disabled: "비활성화됨",
+  input_select: "입력 선택",
+  output_select: "출력 선택",
+  home_select: "홈 선택",
+  screen_off: "화면 어둡게",
+  peq_select: "PEQ 선택",
+  power_trigger: "켜기/끄기 트리거",
+  pcm_filter: "PCM 필터",
+  headphone_gain: "헤드폰 게인",
+  peq_toggle: "PEQ 켜기/끄기",
+  crossfeed_type: "크로스피드",
+  crossfeed_config: "크로스피드 설정",
+  device_mute: "기기 음소거",
+  input_adaptive: "입력에 따라 자동 조정",
 };
 
 /** Actions by key (`ActionSpec.key`). */
 const ACTIONS_KO: Readonly<Record<string, Label>> = {
   scene_recall: "씬 불러오기",
   scene_save: "씬 저장",
+  // DX5 II
+  bt_pairing_clear: "페어링 기록 지우기",
 };
 
 /** Section titles by key, and section notes by the core's English. */
@@ -257,6 +327,9 @@ const SECTIONS_KO: Readonly<Record<string, string>> = {
   cycle_range: "전환 항목",
   scenes: "씬",
   microphone: "마이크",
+  // DX5 II
+  input: "입력",
+  output: "출력",
 };
 
 /**
@@ -300,6 +373,55 @@ const TEXTS_KO: Readonly<Record<string, string>> = {
   "this DX1 II firmware's microphone is set through the official helper app": "이 DX1 II 펌웨어의 마이크는 공식 도우미 앱으로 설정해요",
   "the microphone is off on the OPT input": "OPT 입력에서는 마이크를 쓸 수 없어요",
   "the microphone is not ready; wait for the DX1 II to report it again": "마이크가 준비되지 않았어요. DX1 II가 다시 알려 줄 때까지 기다려 주세요",
+  // DX5 II: the official app's Korean where it has the text. The UAC question is adapted from the official D10 III's;
+  // the other warnings, but clearing the pairing records, are dacctl's safety additions.
+  "Keep at least one cycle item in each group. Firmware always keeps OFF for PEQ and crossfeed.":
+    "각 그룹에 최소 한 항목을 유지하세요. PEQ와 크로스피드의 OFF는 펌웨어가 항상 유지합니다.",
+  "Switch to UAC {choice}?": "UAC {choice}(으)로 전환할까요?",
+  "Switching to UAC {choice} will re-enumerate USB and interrupt playback. You may need to select the computer’s playback device again and resume playback afterward.":
+    "UAC {choice}(으)로 전환하면 USB가 다시 열거되고 재생이 중단됩니다. 완료 후 컴퓨터의 재생 장치를 다시 선택하고 재생을 재개해야 할 수 있습니다.",
+  Switch: "전환",
+  "Set the line mode to DAC?": "라인 모드를 DAC로 바꿀까요?",
+  "Warning: in DAC mode the LINE outputs (LINE ALL, LINE SE, LINE BAL) play at full level, and the DX5 II's volume no longer controls them. Turn down the amplifier or powered speakers on those outputs first.":
+    "주의: DAC 모드에서는 LINE 출력(LINE ALL, LINE SE, LINE BAL)이 최대 레벨로 나오고 DX5 II의 볼륨으로 조절할 수 없어요. 먼저 그 출력에 연결한 앰프나 액티브 스피커의 볼륨을 낮춰 주세요.",
+  "Set to DAC": "DAC로 바꾸기",
+  "Select {choice}?": "{choice}을(를) 고를까요?",
+  "Warning: the line mode is DAC, so this LINE output plays at full level, and the DX5 II's volume does not control it. Turn down the amplifier or powered speakers on it first.":
+    "주의: 라인 모드가 DAC라서 이 LINE 출력은 최대 레벨로 나오고 DX5 II의 볼륨으로 조절할 수 없어요. 먼저 그 출력에 연결한 앰프나 액티브 스피커의 볼륨을 낮춰 주세요.",
+  Select: "고르기",
+  "Change the power trigger to {choice}?": "전원 트리거를 {choice}(으)로 바꿀까요?",
+  "Warning: this changes what switches the DX5 II on and off (an audio signal, a 12 V trigger input, or neither). Equipment switched together with it may turn on or off.":
+    "주의: DX5 II를 켜고 끄는 방식(오디오 신호, 12V 트리거 입력, 둘 다 아님)이 바뀌어요. 함께 켜지고 꺼지는 기기가 켜지거나 꺼질 수 있어요.",
+  Change: "변경",
+  "Change the 12V trigger output to {choice}?": "12V 트리거 출력을 {choice}(으)로 바꿀까요?",
+  "Warning: equipment wired to the 12V trigger output, such as a power amplifier, switches on and off with this setting. Check that this is safe for it.":
+    "주의: 12V 트리거 출력에 연결한 기기(파워 앰프 등)가 이 설정에 따라 켜지고 꺼져요. 그 기기에 안전한지 확인해 주세요.",
+  "Change the DC detection sensitivity to {choice}?": "DC 감지 감도를 {choice}(으)로 바꿀까요?",
+  "Warning: DC detection protects the headphones and speakers on the DX5 II's outputs. At low sensitivity it reacts later to DC on an output.":
+    "주의: DC 감지는 DX5 II의 출력에 연결한 헤드폰과 스피커를 보호해요. 감도가 낮으면 출력의 DC에 늦게 반응해요.",
+  "Clear Bluetooth pairing records?": "Bluetooth 페어링 기록을 지울까요?",
+  "Paired devices will be removed and must be paired again.": "페어링된 기기가 제거되며 다시 페어링해야 합니다.",
+  Confirm: "확인",
+  "Overwrite scene {choice}?": "씬 {choice}을(를) 덮어쓸까요?",
+  "Warning: the scene stored on the DX5 II is replaced with the current state. This cannot be undone.":
+    "주의: DX5 II에 저장된 씬이 지금 상태로 바뀌어요. 되돌릴 수 없어요.",
+  Overwrite: "덮어쓰기",
+  "Checking the DX5 II firmware": "DX5 II 펌웨어 확인 중",
+  "Update the firmware to use device controls": "펌웨어 업데이트 후 장치 제어를 사용할 수 있습니다",
+  "Reading DX5 II device parameters...": "DX5 II 장치 매개변수를 불러오는 중...",
+  "Waking device": "기기를 깨우는 중",
+  "Wake the device before changing settings": "기기가 대기 모드 상태입니다. 먼저 기기를 켜고(전원을 켜고) 다시 시도해 주세요.",
+  "this setting needs DX5 II firmware V2.40 or later": "이 설정은 DX5 II 펌웨어 V2.40 이상에서 쓸 수 있어요",
+  "this setting needs DX5 II firmware V2.43 or later": "이 설정은 DX5 II 펌웨어 V2.43 이상에서 쓸 수 있어요",
+  "Line out volume is fixed in LO-D mode": "LO-D 모드에서는 라인 출력 볼륨이 최대 출력으로 고정됩니다.",
+  "High gain is unavailable for line out": "라인 출력에서는 하이 게인을 사용할 수 없습니다.",
+  "Crossfeed is unavailable in UAC1.0 mode": "UAC1.0 모드에서는 Crossfeed 기능을 사용할 수 없습니다",
+  "the manual cycle range is used when the switching mode is Manual": "수동 전환 범위는 전환 방식이 수동일 때 써요",
+  "Clear command sent. Please wait.": "지우기 명령을 전송했습니다. 잠시만 기다려 주세요.",
+  "the DX5 II's PEQ configs have not arrived yet": "DX5 II의 PEQ 설정을 아직 받지 못했어요",
+  "the DX5 II keeps up to 10 PEQ configs": "DX5 II는 PEQ 설정을 10개까지 둬요",
+  "a new PEQ config is on its way": "새 PEQ 설정을 만드는 중이에요",
+  "the DX5 II reported this cycle range without OFF; set it on the device": "DX5 II가 이 전환 범위를 OFF 없이 알려 왔어요. 장치에서 설정해 주세요",
 };
 
 /**

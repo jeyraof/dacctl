@@ -338,6 +338,10 @@ const en = {
   "presets.notJson": "This file is not JSON.",
   "presets.notPresetFile": "This is not a dacctl preset file.",
   "presets.otherDevice": "These presets are for another device ({model}).",
+
+  // DX5 II
+  // The name a device reports for itself, after its firmware (the official TOPPING app's "Model").
+  "device.model": "Model {name}",
 } as const satisfies Readonly<Record<string, Message>>;
 
 export type MessageKey = keyof typeof en;
@@ -633,6 +637,9 @@ const ko: Readonly<Record<MessageKey, Message>> = {
   "presets.notJson": "JSON 파일이 아니에요.",
   "presets.notPresetFile": "dacctl 프리셋 파일이 아니에요.",
   "presets.otherDevice": "다른 장치({model})의 프리셋이에요.",
+
+  // DX5 II
+  "device.model": "모델 {name}",
 };
 
 /** Every message, by language. */

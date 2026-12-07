@@ -1,5 +1,9 @@
 import type { HidLink, InputListener } from "../link.ts";
 import type { Simulators } from "./index.ts";
+// DX5 II: its simulator has a file of its own; the DX9 Discrete simulator below still extends it.
+import { MockDx5IiLink } from "./topping-dx5-ii.ts";
+
+export { MockDx5IiLink };
 
 /** TOPPING simulators, by model id. Each model adds one line. */
 export const SIMULATORS: Simulators = {
@@ -110,30 +114,7 @@ export abstract class MockToppingLink implements HidLink {
   protected abstract handle(frame: ToppingFrame): void;
 }
 
-// DX5 II (docs/protocols/topping/dx5-ii.md).
-
-const DX5II = {
-  power: 0x7101,
-  getSettings: 0x710c,
-  getSampling: 0x710f,
-  peqState: 0x7132,
-  heartbeat: 0x7134,
-  peqPreviewState: 0x7137,
-} as const;
-
-/** Settings block words written by these commands. */
-const DX5II_FIELDS: Readonly<Record<number, number>> = {
-  0x7103: 10, // mute
-  0x7117: 13, // headphone gain
-  0x7113: 14, // home screen
-  0x7114: 15, // theme
-  0x7116: 17, // balance
-  0x710d: 18, // PCM filter
-  0x710a: 25, // screen brightness
-  0x7119: 26, // language
-  0x711d: 33, // polarity
-  0x713a: 48, // auto screen-off time
-};
+// PEQ configs as the E50 II, D900, DX9 Discrete and DX1 II simulators keep them.
 
 /** One band of one channel, as a DX5 II stores it. */
 interface RawBand {
@@ -183,130 +164,6 @@ function configWords(c: Config, bandCount = 11): number[] {
     for (const b of bands) words.push((Number(b.enabled) | (b.type << 8) | ((b.gain & 0xff) << 16)) >>> 0, b.freq, b.q);
   }
   return [...words, 0, 0, 0, 0];
-}
-
-/**
- * Simulated TOPPING DX5 II. It answers the reads in docs/protocols/topping/dx5-ii.md in the layouts the
- * official app parses and applies the writes dacctl sends. Its settings and PEQ configs are invented, and
- * when it reports the PEQ switch (with the settings block) is an assumption: the official app never asks.
- */
-export class MockDx5IiLink extends MockToppingLink {
-  /** Firmware 2.40 (decimal digits in nibbles). */
-  version = 0x0240;
-  /** The settings block (52 words, firmware 2.40). Invented values. */
-  readonly words: number[] = (() => {
-    const w = Array<number>(52).fill(0);
-    w[0] = 1; // on
-    w[9] = 118; // volume −59 dB in 0.5 dB steps (not exposed)
-    w[11] = 0; // input USB
-    w[13] = 0; // low gain
-    w[14] = 2; // home screen FFT
-    w[15] = 0; // theme Aurora
-    w[17] = 0; // balance centre
-    w[18] = 0; // F-1
-    w[24] = 1; // UAC 2.0
-    w[25] = 1; // medium brightness
-    w[26] = 0; // English
-    w[27] = 48000;
-    w[48] = 60; // auto screen-off 60 s
-    return w;
-  })();
-  peqOn = 1;
-  current = 1;
-  /** Invented configs. */
-  readonly configs: Config[] = [
-    config("devconfig1", PREAMP["0"], {}),
-    config("Bass Boost", PREAMP["-4"], {
-      0: { enabled: true, type: 4, gain: 40, freq: 105, q: 7070 },
-      1: { enabled: true, type: 1, gain: -15, freq: 250, q: 10000 },
-      6: { enabled: true, type: 1, gain: 15, freq: 3000, q: 14000 },
-      9: { enabled: true, type: 5, gain: 20, freq: 10000, q: 7070 },
-    }),
-    config("Vocal", PREAMP["-2.5"], { 6: { enabled: true, type: 1, gain: 25, freq: 2500, q: 12000 } }),
-  ];
-  heartbeats = 0;
-  /** Sends the configs by itself after the settings block, which the official app waits 1.2 s for. */
-  passiveUpload = false;
-  /** Every write frame received: command and value. */
-  readonly writes: [number, number][] = [];
-
-  protected handle(f: ToppingFrame): void {
-    if (f.type === WRITE_NACK) this.writes.push([f.cmd, f.data]);
-    const current = this.configs[this.current];
-    switch (f.cmd) {
-      case SOFTWARE_VERSION:
-        this.reply(SOFTWARE_VERSION, this.version);
-        return;
-      case DX5II.getSettings:
-        this.replyWords(DX5II.getSettings, this.words);
-        this.reply(DX5II.peqState, this.peqOn);
-        if (this.passiveUpload && this.words[0] === 1) this.upload();
-        return;
-      case DX5II.getSampling:
-        this.reply(DX5II.getSampling, this.words[27]);
-        return;
-      case DX5II.peqPreviewState:
-        // Not previewing; no config selected before a preview (255).
-        this.replyWords(DX5II.peqPreviewState, [0x0000ff00, 0, 0]);
-        return;
-      case AGREEMENT_CONFIG:
-        if (f.data === 1) this.upload();
-        return;
-      case DX5II.heartbeat:
-        this.heartbeats++;
-        return;
-      case DX5II.peqState:
-        this.peqOn = f.data;
-        return;
-      case SWITCH_MCU_CONFIG:
-        if (f.data < this.configs.length) this.current = f.data;
-        return;
-      case 0x9c01:
-        current.preampL = f.data;
-        return;
-      case 0x9c02:
-        current.enabledL = f.data === 1;
-        return;
-      case 0x9c03:
-        current.preampR = f.data;
-        return;
-      case 0x9c04:
-        current.enabledR = f.data === 1;
-        return;
-    }
-    if (f.cmd >= 0x9101 && f.cmd <= 0x9b0a && f.type === WRITE_NACK) {
-      const band = ((f.cmd >> 8) & 0x0f) - 1;
-      const param = f.cmd & 0xff;
-      const b = (param <= 5 ? current.bandsL : current.bandsR)[band];
-      const value = f.data | 0;
-      switch ((param - 1) % 5) {
-        case 0:
-          b.type = value;
-          break;
-        case 1:
-          b.freq = value;
-          break;
-        case 2:
-          b.gain = value;
-          break;
-        case 3:
-          b.q = value;
-          break;
-        default:
-          b.enabled = value === 1;
-      }
-      return;
-    }
-    const word = DX5II_FIELDS[f.cmd];
-    if (word !== undefined && f.type === WRITE_NACK) this.words[word] = f.data;
-  }
-
-  /** The PEQ config upload: count, index in use, then 78 frames per config. */
-  private upload(): void {
-    this.reply(UPLOAD, this.configs.length, 2, 0);
-    this.reply(UPLOAD, this.current, 2, 1);
-    for (const c of this.configs) this.replyWords(UPLOAD, configWords(c));
-  }
 }
 
 // E50 II (docs/protocols/topping/e50-ii.md).

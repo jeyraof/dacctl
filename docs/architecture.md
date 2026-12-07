@@ -52,6 +52,8 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | `Driver::reconnect_after(id, value)`, `AfterAction::Reconnect` | 이 변경(동작) 뒤 장치가 USB에서 빠졌다가 다시 나타남(`Reconnect`: 끊김을 기다릴 시간 `watch_ms`, 돌아오기를 기다릴 시간 `timeout_ms`). 예: TOPPING DX1 II를 대기에서 깨우면 다시 열거됨. 그 요청은 응답을 기다리지 않음. `set` 전에 물음 |
 | `Driver::step(id, value, up)` | 장치의 −/+ 단계가 고르지 않은 설정(DX1 II 볼륨: −10 dB까지 1 dB, 그 위 0.5 dB)의 다음 값. 있으면 웹앱이 −/+ 버튼을 그림 |
 | `Driver::eq_preset_name`, `rename_eq_preset`, `create_eq_preset` (+ `eq_preset_name_max`, `creates_eq_presets`, `create_eq_preset_unavailable`) | 장치가 저장하는 EQ 프리셋의 이름(EQ 패널 선택지에 "EQ1: 이름"), 이름 바꾸기, 새 프리셋 만들기 |
+| `Driver::close_requests()` | 플랫폼이 장치를 닫기 전에 보낼 요청 (공식 앱의 연결 끊기 명령, 예: TOPPING DX5 II `1111`). 응답을 기다리지 않고 한 번씩. 대부분 비어 있음 |
+| `Driver::device_name()` | 장치가 스스로 알리는 이름 (장치에 저장된 이름, 공식 앱의 "Model". 예: TOPPING DX5 II 설정 블록 1–8). 웹앱은 장치 머리글의 펌웨어 옆에 "모델 …"으로 보임. 없으면 `None` |
 
 설정은 제조사와 상관없이 같은 `SettingId`(예: `volume`, `digital_filter`, `balance`)로 표현합니다.
 그래서 UI 컴포넌트와 프리셋을 장비 사이에서 공유할 수 있습니다.
@@ -80,7 +82,9 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
   프레임은 차례가 왔을 때 만들므로, 그룹 쓰기는 그 시점의 최신 상태를 씁니다.
 - **슬라이더는 드래그 중 100ms에 한 번만 쓰고**, 놓을 때 마지막 값을 씁니다 ([`controls.ts`](../apps/web/src/controls.ts)).
 - **하트비트(`keepalive`)는 초기 조회가 끝난 뒤 시작합니다.** 같은 큐로 보내므로 다른 요청과 섞이지 않고, 앞 하트비트가 아직 차례를 기다리면 새로 쌓지 않습니다.
-  Protocol log에도 남습니다. 연결을 닫으면 멈춥니다. 연결을 끊을 때 장치에 보내는 명령은 없습니다 (TOPPING의 `1111`은 보내지 않음, [TOPPING HID](protocols/topping/hid.md#세션-연결-하트비트-연결-끊기)).
+  Protocol log에도 남습니다. 연결을 닫으면 멈춥니다.
+- **닫기 전에 드라이버가 돌려주는 요청(`Driver::close_requests`)을 보냅니다.** 공식 앱이 연결을 끊을 때 보내는 명령(TOPPING DX5 II의 `1111`, [TOPPING HID](protocols/topping/hid.md#세션-연결-하트비트-연결-끊기))을
+  한 번씩, `sendReport`마다 기다리되 모두 합쳐 500 ms까지 보내고(응답은 기다리지 않음, 오류는 무시) 닫습니다. 대부분의 장비는 없습니다.
 - **기능 리포트 응답은 20ms마다 다시 읽습니다.** 요청에 `featureReportId`가 있으면 응답 대기를 등록하지 않고, 보낸 뒤 `HidLink.receiveFeatureReport`로 읽어
   `featureData`로 리포트 ID를 뗀 데이터를 `handleInput`과 로그(`01: 77 … (feature report)`)에 넘깁니다. 응답이면 끝, 아니면 `timeoutMs`까지 다시 읽고, 그래도 없으면 `retries`만큼 다시 보냅니다.
   `receiveFeatureReport`는 `HidLink`의 선택 메서드로, `WebHidLink`와 그런 장비의 시뮬레이터만 구현합니다 (없는데 필요하면 오류).

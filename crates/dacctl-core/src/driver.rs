@@ -127,6 +127,12 @@ pub trait Driver: Send {
         None
     }
 
+    /// Requests to send when the platform closes the device, before closing it (for example the official
+    /// app's "end session" command). Sent once, without waiting for replies. Empty for most devices.
+    fn close_requests(&self) -> Vec<Request> {
+        Vec::new()
+    }
+
     /// The name a device stores with one of its numbered EQ presets ([`crate::eq::DevicePresets`]), once
     /// read. `None` for devices whose presets have no stored name.
     fn eq_preset_name(&self, _preset: u8) -> Option<String> {
@@ -224,6 +230,13 @@ pub trait Driver: Send {
     /// The value one step up or down from `value`, as the device's own −/+ steps go, for settings whose steps
     /// are not even (a volume in 1 dB steps below −10 dB and 0.5 dB above). `None`: the setting's own `step`.
     fn step(&self, _id: SettingId, _value: i32, _up: bool) -> Option<i32> {
+        None
+    }
+
+    // DX5 II
+    /// The name the device reports for itself (one it stores, such as its official app's "Model"), once read.
+    /// `None` for devices that report none.
+    fn device_name(&self) -> Option<String> {
         None
     }
 }

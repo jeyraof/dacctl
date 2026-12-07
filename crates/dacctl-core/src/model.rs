@@ -136,10 +136,51 @@ pub enum SettingId {
     /// `1` mutes the device's microphone input (its recording level), unlike [`SettingId::MicInput`], which turns
     /// the recording interface on or off.
     MicMute,
+    // DX5 II
+    /// The steps the volume moves in, such as 0.5 or 1 dB. Choices are per model.
+    VolumeStep,
+    /// Whether the device picks its input by itself (auto detect) or the user does. Choices are per model.
+    InputSwitchMode,
+    /// The inputs the device's buttons cycle through: a [`SettingKind::Mask`].
+    InputOptions,
+    /// The crossfeed settings ([`SettingId::Crossfeed`]) the device's buttons cycle through.
+    CrossfeedOptions,
+    /// The Bluetooth receiver: off, on, or on for the Bluetooth input only. Choices are per model.
+    BluetoothMode,
+    /// `1` lets the Bluetooth receiver use aptX.
+    BluetoothAptx,
+    /// Read only: `1` while a Bluetooth source is connected.
+    BluetoothConnected,
+    /// USB Audio Class the device enumerates as (1.0 or 2.0). Changing it makes the device reconnect.
+    UacMode,
+    /// The level a classic VU meter shows as 0 dB. Choices are per model.
+    VuMeterReference,
+    /// Where the device's screen shows its level meter. Choices are per model.
+    LevelMeter,
+    /// What the screen shows once it turns itself off. Choices are per model.
+    ScreenOffDisplay,
+    /// What turns the device on and off: a signal, a 12 V trigger input, or nothing. Choices are per model.
+    PowerTrigger,
+    /// What the device's 12 V trigger output follows, such as its power or its line output. Choices are per model.
+    TriggerOutput,
+    /// Whether the device keeps a volume per input, per output, or one for all. Choices are per model.
+    VolumeMemory,
+    /// Whether the device keeps an EQ choice per input, per output, or one for all. Choices are per model.
+    EqMemory,
+    /// Whether the device keeps a crossfeed choice per input, per output, or one for all. Choices are per model.
+    CrossfeedMemory,
+    /// What the remote's A button does. Choices are per model.
+    RemoteButtonA,
+    /// What the remote's B button does. Choices are per model.
+    RemoteButtonB,
+    /// Mode of the S/PDIF (optical and coaxial) receiver. Choices are per model.
+    SpdifMode,
+    /// How readily the device's DC protection trips. Choices are per model.
+    DcDetectSensitivity,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 62] = [
+    pub const ALL: [SettingId; 82] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -202,6 +243,27 @@ impl SettingId {
         SettingId::RemoteLrMode,
         SettingId::RemoteMuteMode,
         SettingId::MicMute,
+        // DX5 II
+        SettingId::VolumeStep,
+        SettingId::InputSwitchMode,
+        SettingId::InputOptions,
+        SettingId::CrossfeedOptions,
+        SettingId::BluetoothMode,
+        SettingId::BluetoothAptx,
+        SettingId::BluetoothConnected,
+        SettingId::UacMode,
+        SettingId::VuMeterReference,
+        SettingId::LevelMeter,
+        SettingId::ScreenOffDisplay,
+        SettingId::PowerTrigger,
+        SettingId::TriggerOutput,
+        SettingId::VolumeMemory,
+        SettingId::EqMemory,
+        SettingId::CrossfeedMemory,
+        SettingId::RemoteButtonA,
+        SettingId::RemoteButtonB,
+        SettingId::SpdifMode,
+        SettingId::DcDetectSensitivity,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -269,6 +331,27 @@ impl SettingId {
             SettingId::RemoteLrMode => "remote_lr_mode",
             SettingId::RemoteMuteMode => "remote_mute_mode",
             SettingId::MicMute => "mic_mute",
+            // DX5 II
+            SettingId::VolumeStep => "volume_step",
+            SettingId::InputSwitchMode => "input_switch_mode",
+            SettingId::InputOptions => "input_options",
+            SettingId::CrossfeedOptions => "crossfeed_options",
+            SettingId::BluetoothMode => "bluetooth_mode",
+            SettingId::BluetoothAptx => "bluetooth_aptx",
+            SettingId::BluetoothConnected => "bluetooth_connected",
+            SettingId::UacMode => "uac_mode",
+            SettingId::VuMeterReference => "vu_meter_reference",
+            SettingId::LevelMeter => "level_meter",
+            SettingId::ScreenOffDisplay => "screen_off_display",
+            SettingId::PowerTrigger => "power_trigger",
+            SettingId::TriggerOutput => "trigger_output",
+            SettingId::VolumeMemory => "volume_memory",
+            SettingId::EqMemory => "eq_memory",
+            SettingId::CrossfeedMemory => "crossfeed_memory",
+            SettingId::RemoteButtonA => "remote_button_a",
+            SettingId::RemoteButtonB => "remote_button_b",
+            SettingId::SpdifMode => "spdif_mode",
+            SettingId::DcDetectSensitivity => "dc_detect_sensitivity",
         }
     }
 
@@ -373,16 +456,26 @@ pub enum ActionId {
     SceneRecall,
     /// Stores the current state as a scene, in the device's flash. The value picks the scene.
     SceneSave,
+    // DX5 II
+    /// Forgets the Bluetooth sources the device has paired with. They must pair again.
+    BtPairingClear,
 }
 
 impl ActionId {
-    pub const ALL: [ActionId; 2] = [ActionId::SceneRecall, ActionId::SceneSave];
+    pub const ALL: [ActionId; 3] = [
+        ActionId::SceneRecall,
+        ActionId::SceneSave,
+        // DX5 II
+        ActionId::BtPairingClear,
+    ];
 
     /// Stable string key for i18n lookups.
     pub const fn key(self) -> &'static str {
         match self {
             ActionId::SceneRecall => "scene_recall",
             ActionId::SceneSave => "scene_save",
+            // DX5 II
+            ActionId::BtPairingClear => "bt_pairing_clear",
         }
     }
 
