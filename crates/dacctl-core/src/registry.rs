@@ -1,14 +1,14 @@
-use crate::devices::{fiio, ibasso, nicehck, topping};
+use crate::devices::{fiio, ibasso, jcally, nicehck, topping};
 use crate::model::{DeviceModel, UnsupportedModel};
 use crate::transport::{HidDeviceInfo, HidFilter, HidId};
 
 /// Every brand's model list, in the order the web app shows the brands. Each brand keeps its own list
 /// in `devices/<brand>/mod.rs`, so adding a model does not touch this file; adding a brand does.
-static BRANDS: &[&[&DeviceModel]] = &[ibasso::MODELS, nicehck::MODELS, fiio::MODELS, topping::MODELS];
+static BRANDS: &[&[&DeviceModel]] = &[ibasso::MODELS, nicehck::MODELS, fiio::MODELS, topping::MODELS, jcally::MODELS];
 
 /// Every brand's list of models it does not support, in the same brand order. Also kept per brand.
 static UNSUPPORTED: &[&[&UnsupportedModel]] =
-    &[ibasso::UNSUPPORTED, nicehck::UNSUPPORTED, fiio::UNSUPPORTED, topping::UNSUPPORTED];
+    &[ibasso::UNSUPPORTED, nicehck::UNSUPPORTED, fiio::UNSUPPORTED, topping::UNSUPPORTED, jcally::UNSUPPORTED];
 
 /// Devices that no driver may open, whatever they are called: firmware bootloaders and repair modes that
 /// official apps also ask the browser for.
@@ -216,16 +216,19 @@ mod tests {
         }
     }
 
-    /// Unsupported models get ids like supported ones, under the same brands and vendor names.
+    /// Unsupported models get ids like supported ones, under the same brands and vendor names. A brand
+    /// with no supported model (JCally) still names its vendor one way.
     #[test]
     fn unsupported_ids_are_brand_dot_model() {
         let part = |s: &str| !s.is_empty() && s.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'));
         for entry in unsupported() {
             let (brand, name) = entry.id.split_once('.').unwrap_or_default();
             assert!(part(brand) && part(name), "bad id `{}`", entry.id);
-            let vendors: Vec<_> =
-                models().filter(|m| m.id.starts_with(&format!("{brand}."))).map(|m| m.vendor).collect();
-            assert!(!vendors.is_empty(), "{}: no supported model of brand `{brand}`", entry.id);
+            let prefix = format!("{brand}.");
+            let mut vendors: Vec<_> = models().filter(|m| m.id.starts_with(&prefix)).map(|m| m.vendor).collect();
+            if vendors.is_empty() {
+                vendors = unsupported().filter(|m| m.id.starts_with(&prefix)).map(|m| m.vendor).collect();
+            }
             assert!(vendors.iter().all(|&v| v == entry.vendor), "{}: vendor `{}`", entry.id, entry.vendor);
         }
     }

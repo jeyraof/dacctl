@@ -169,6 +169,16 @@ const UNSUPPORTED_KO: Readonly<Record<string, { summary: string; reason: string;
     reason: "게임·시네마 프리셋과 효과가 있는 게이밍 EQ라서 DACctl이 아직 다룰 수 없어요.",
     from: "A gaming EQ with game and cinema presets and effects that DACctl can't represent yet.",
   },
+  "Needs JCally's server": {
+    summary: "JCally 서버 필요",
+    reason: "USB ID, 기능, EQ 범위가 JCally 온라인 서비스에만 있어요. DACctl은 그 서비스를 쓰지 않아요.",
+    from: "Its USB ids, features and EQ limits exist only in JCally's online service, which DACctl doesn't use.",
+  },
+  "Needs WalkPlay's server": {
+    summary: "WalkPlay 서버 필요",
+    reason: "공식 앱이 USB ID, 기능, EQ 범위를 WalkPlay 온라인 서비스에서 받아 와요. DACctl은 그 서비스를 쓰지 않아요.",
+    from: "Its official app gets its USB ids, features and EQ limits from WalkPlay's online service, which DACctl doesn't use.",
+  },
 };
 
 /** The core's warnings (`Update.warning`), matched by their English wording, with the Korean to fill. */

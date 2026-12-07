@@ -108,6 +108,7 @@ devices/
            peq.rs      PEQ 설정 형식, 프리앰프 값 표, 업로드 수집, DX5 II 저장 순서
            dx5_ii.rs   모델 정의와 드라이버
            testing.rs  모델 테스트용 도우미 (테스트 빌드에만)
+  jcally/  mod.rs      MODELS (비어 있음), UNSUPPORTED (지원하는 모델 없이 지원하지 않는 모델만)
 ```
 
 모델마다 `DeviceModel.verified`가 있습니다. 실기기 검증(L3)을 마친 모델만 `true`입니다 ([장비 지원 단계](#장비-지원-단계)).

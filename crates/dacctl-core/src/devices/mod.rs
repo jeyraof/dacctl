@@ -3,6 +3,7 @@
 
 pub mod fiio;
 pub mod ibasso;
+pub mod jcally;
 pub mod nicehck;
 pub mod topping;
 pub mod walkplay;
