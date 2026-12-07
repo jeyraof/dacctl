@@ -55,12 +55,16 @@ pub enum SettingId {
     /// What the device's buttons do, such as change its own volume, send volume keys to the host or skip
     /// tracks. Choices are per model.
     ButtonFunction,
+    /// Volume the device starts with when it powers on, in the steps of its [`SettingId::Volume`].
+    PowerOnVolume,
+    /// `1` turns on the device's LED light, such as a status indicator or an ambient light.
+    Led,
     /// Idle time after which a battery-powered device switches itself off. Choice values are per model.
     AutoPowerOff,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 27] = [
+    pub const ALL: [SettingId; 29] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -87,6 +91,8 @@ impl SettingId {
         SettingId::EqPreset,
         SettingId::ScreenBrightness,
         SettingId::ButtonFunction,
+        SettingId::PowerOnVolume,
+        SettingId::Led,
         SettingId::AutoPowerOff,
     ];
 
@@ -119,6 +125,8 @@ impl SettingId {
             SettingId::EqPreset => "eq_preset",
             SettingId::ScreenBrightness => "screen_brightness",
             SettingId::ButtonFunction => "button_function",
+            SettingId::PowerOnVolume => "power_on_volume",
+            SettingId::Led => "led",
             SettingId::AutoPowerOff => "auto_power_off",
         }
     }
