@@ -213,6 +213,38 @@ PID를 모르는 모델은 product string으로 찾지만, 장치 선택 창의 
 | MD3 (뒷면 화면이 있는 휴대용 DAC) | 공식 웹앱의 MD3 화면은 장치 화면에 넣을 사진을 자르고 변환해 파일로 내보내는 도구일 뿐, 장치에 아무것도 보내지 않고 오디오 설정이 없습니다. USB ID와 product string도 공식 웹앱에 없습니다 | 공식 웹앱 정적 분석 (번들 `index-BFhAKBy3.js`의 `Md3View`와 문구 묶음, 2026-12-07) |
 | C3 (StepSense 게이밍 사운드카드·DAC·앰프) | 공식 웹앱은 볼륨·게인·필터를 쓰지 않습니다 (장치의 슬라이더). 펌웨어마다 화면이 셋이고, EQ는 USB 모드(UAC 2.0만)와 게임 모드(켜고 끌 때 장치가 다시 연결되기도 함)에 묶여 있으며, 연결할 때 값을 다시 쓰고, 마이크 스위치는 UAC 1.0에서만 다시 읽지 않고 씁니다. 안전하게 내놓을 부분이 없습니다 ([공통 문서](fosi/hid.md#c3-지원하지-않음)) | 공식 웹앱 정적 분석 (번들 `index-BFhAKBy3.js`의 `c3Store`, `C3View`, `C3PageContent`, `C3PageContentV141`, `C3NextPage`, 2026-12-07) |
 
+### SHANLING
+
+공식 제어 소프트웨어는 Android용 Eddict Player의 "USB Control" 화면 하나입니다. 모델별 전송과 출처는 [SHANLING 개요](shanling/overview.md)에 있습니다.
+코어: `crates/dacctl-core/src/devices/shanling/`. VID `0x20B1`은 XMOS의 것이라 모델마다 공식 앱이 받는 PID와 product string으로 찾습니다.
+
+프로토콜: [SHANLING AA 55 HID](shanling/aa55.md) (`aa55.rs`, 리포트 `0x01`의 40바이트 `AA 55` 프레임).
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| UA6 | USB HID | [shanling/ua6.md](shanling/ua6.md) | L2 구현 (공식 Android 앱 Eddict Player 2.3.8 기준: 볼륨, 게인, DAC 모드, 디지털 필터, 밸런스, 동축 출력, 버튼 기능, 화면 설정. 글꼴·글꼴 색은 뺌) | Unverified |
+| UA6 II | USB HID | [shanling/ua6-ii.md](shanling/ua6-ii.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, DAC 모드, 디지털 필터, 밸런스, 버튼 기능, 화면 설정) | Unverified |
+| UA7 | USB HID | [shanling/ua7.md](shanling/ua7.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, 앰프 모드(진공관·트랜지스터), 디지털 필터, 밸런스, 버튼 기능, 화면 설정. 글꼴과 앱이 숨긴 DRE는 뺌) | Unverified |
+| UA1 II | USB HID | [shanling/ua1-ii.md](shanling/ua1-ii.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, 디지털 필터, 밸런스, 화면 설정. 화면 오프셋은 뺌) | Unverified |
+| EH50 | USB HID | [shanling/eh50.md](shanling/eh50.md) | L2 구현 (같은 앱 기준, 리포트 `0x03`: 볼륨, 켤 때 볼륨, 게인, 디지털 필터, 밸런스, 화면 설정, LED. PEQ·스테레오 강화·크로스피드(리포트 `0x01` 텍스트 명령)는 구현하지 않음) | Unverified |
+
+프로토콜: [SHANLING C7 A3 HID](shanling/c7a3.md) (`c7a3.rs`, 리포트 ID 없는 8바이트 `C7 A3` 프레임. 모두 PID `0x301F`라서 product string으로 구분).
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| H7 | USB HID (추정) | [shanling/h7.md](shanling/h7.md) | L2 구현 (공식 Android 앱 Eddict Player 2.3.8 기준: 볼륨, 게인, 디지털 필터, 밸런스, 자동 전원 끄기, 화면 설정. SyncLink·재생 모드는 뺌) | Unverified |
+| H5 | USB HID (추정) | [shanling/h5.md](shanling/h5.md) | L2 구현 (같은 앱 기준: H7과 같고 싱글·듀얼 DAC 추가) | Unverified |
+| H2 | USB HID (추정) | [shanling/h2.md](shanling/h2.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, 디지털 필터, 밸런스, 자동 전원 끄기, 화면 설정. 재생 모드는 뺌) | Unverified |
+| H0 | USB HID (추정) | [shanling/h0.md](shanling/h0.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, 디지털 필터, 밸런스, 화면 설정) | Unverified |
+| EH3 | USB HID (추정) | [shanling/eh3.md](shanling/eh3.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, 디지털 필터, 밸런스, 화면 밝기. SRC·출력 선택·I2S 입력·SyncLink·재생 모드는 뺌) | Unverified |
+
+지원하지 않는 모델 (product string은 공식 앱의 것. 이 문자열의 장치를 고르면 웹앱이 아래 이유를 알려 줌):
+
+| 모델 | 이유 | 출처 |
+| --- | --- | --- |
+| UA1, UA1 Pro, UA2, UA3, UA1s, UA1 Plus, UA2 Plus, UA4, UA5 | 공식 앱이 USB HID가 아니라 USB 제어 전송의 벤더 요청(`bmRequestType 0x43`/`0xC3`, `bRequest 0xA0`/`0xA1`, `wIndex 0x09A0`)으로 제어합니다. WebHID로는 보낼 수 없고 dacctl에는 WebUSB 전송이 없습니다 | 공식 앱 Eddict Player 2.3.8 정적 분석, 2026-12-07 ([SHANLING 개요](shanling/overview.md#usb-벤더-요청-ua1-ua1-pro-ua2-ua3-ua1s-ua1-plus-ua2-plus-ua4-ua5)) |
+| UA Mini | 공식 앱이 HID 클래스 SET_REPORT로 코덱(I2C 주소 `0x60`) 레지스터와 USB 칩 EEPROM에 값을 직접 씁니다. dacctl은 레지스터 명령을 보내지 않습니다 | 같음 ([SHANLING 개요](shanling/overview.md#ua-mini-코덱-레지스터와-eeprom-직접-쓰기)) |
+
 ## 공통 프로토콜 문서
 
 - [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite, DC07 Pro, DC07 Ultra, DC-Nunchaku가 쓰는 8바이트 HID 프로토콜
@@ -226,6 +258,8 @@ PID를 모르는 모델은 product string으로 찾지만, 장치 선택 창의 
 - [MOONDROP KTMicro 레지스터](moondrop/ktmicro.md): MOONDROP HUB가 CHU II DSP, OLD FASHIONED에 쓰는 리포트 `0x4B`의 10바이트 레지스터 프레임 (밴드 레지스터 `0x26` ~ `0x2F` 읽기·쓰기와 저장만)
 - [MOONDROP 파라미터 HID](moondrop/param-hid.md): MOONDROP HUB가 MM3A 스피커와 Gaming Maestro 헤드셋(GM01 Pro, GM01)에 쓰는 같은 계열의 프로토콜 (밴드 값만 보내고 계수는 장치가 계산, 스피커의 펌웨어 조건, 헤드셋의 단계별 연결 확인)
 - [Fosi Audio XMOS HID](fosi/hid.md): Fosi Audio DS3, C1, ZH3, ZH1 (그리고 같은 프레임을 쓰는 C3)의 프로토콜 (`77 <명령>` 63바이트 출력 리포트 `0x01`, 응답은 기능 리포트 `0x01`. ZH1의 설정은 `55 AA` PARAMETER 프레임, 응답은 입력 리포트)
+- [SHANLING AA 55 HID](shanling/aa55.md): SHANLING UA6, UA6 II, UA7, UA1 II, EH50이 쓰는 40바이트 `AA 55` 프레임 (리포트 `0x01`, EH50은 `0x03`)
+- [SHANLING C7 A3 HID](shanling/c7a3.md): SHANLING H7, H5, H2, H0, EH3이 쓰는 리포트 ID 없는 8바이트 `C7 A3` 프레임
 
 ## 작성 규칙
 

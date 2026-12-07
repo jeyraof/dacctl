@@ -7,6 +7,7 @@ pub mod ibasso;
 pub mod jcally;
 pub mod moondrop;
 pub mod nicehck;
+pub mod shanling;
 pub mod tanchjim;
 pub mod topping;
 pub mod walkplay;

@@ -128,6 +128,11 @@ devices/
   fosi/    mod.rs      MODELS, UNSUPPORTED, VENDOR_ID, PRODUCT_ID_SHARED (DS3 UAC 2.0과 ZH3가 같이 쓰는 PID)
            hid.rs      Fosi Audio XMOS HID 프로토콜 (드라이버 `FosiDriver`, 모델별 `Profile`, 응답은 기능 리포트)
            ds3.rs      모델 정의 (Fosi `Profile`)
+  shanling/ mod.rs     MODELS, UNSUPPORTED, VENDOR_ID (XMOS의 VID라서 hid_ids에 넣지 않고 PID별 name_filters로 찾음)
+           aa55.rs     SHANLING "AA 55" 프로토콜 (드라이버 `Aa55Driver`, 모델별 `Profile`)
+           c7a3.rs     SHANLING "C7 A3" 프로토콜 (드라이버 `C7a3Driver`, 모델별 `Profile`)
+           ua6.rs      모델 정의 (UA6, UA6 II). ua7.rs, ua1_ii.rs, h7.rs (H7, H5, H2), h0.rs, eh3.rs도 같음
+           eh50.rs     모델 정의와 AA 55 드라이버를 감싼 `Eh50Driver`
 ```
 
 모델마다 `DeviceModel.verified`가 있습니다. 실기기 검증(L3)을 마친 모델만 `true`입니다 ([장비 지원 단계](#장비-지원-단계)).
@@ -251,7 +256,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   그 밖의 오류는 전처럼 "Could not open the device picker: …"입니다.
 - **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 예전 줄임 이름
   `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`도 됩니다. 시뮬레이터 중에 사이드바에서 다른 모델을 누르면 그 모델의 시뮬레이터로 바뀝니다.
-  시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`, `topping.ts`, `tanchjim.ts`, `moondrop.ts`, `fosi.ts`)가 모델 id별로 등록하고
+  시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`, `topping.ts`, `tanchjim.ts`, `moondrop.ts`, `fosi.ts`, `shanling.ts`)가 모델 id별로 등록하고
   (iBasso의 리포트 `0x4B` 모델은 `ibasso-hid64.ts`에 두고 `ibasso.ts`가 합침),
   여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`. TANCHJIM TTGK 장비는 `tanchjim-ttgk.ts`). `index.ts`는 모으기만 합니다. 시작 화면은 모든 모델에 시뮬레이터 링크를 둡니다.
   시뮬레이터는 프로토콜 문서에 적힌 응답(실기기에서 잡은 응답 바이트 포함)대로만 답하므로, 실기기 동작의 근거가 되지 않습니다.

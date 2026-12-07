@@ -1,4 +1,4 @@
-use crate::devices::{fiio, fosi, ibasso, jcally, moondrop, nicehck, tanchjim, topping};
+use crate::devices::{fiio, fosi, ibasso, jcally, moondrop, nicehck, shanling, tanchjim, topping};
 use crate::model::{DeviceModel, UnsupportedModel};
 use crate::transport::{HidDeviceInfo, HidFilter, HidId};
 
@@ -13,6 +13,7 @@ static BRANDS: &[&[&DeviceModel]] = &[
     tanchjim::MODELS,
     moondrop::MODELS,
     fosi::MODELS,
+    shanling::MODELS,
 ];
 
 /// Every brand's list of models it does not support, in the same brand order. Also kept per brand.
@@ -25,6 +26,7 @@ static UNSUPPORTED: &[&[&UnsupportedModel]] = &[
     tanchjim::UNSUPPORTED,
     moondrop::UNSUPPORTED,
     fosi::UNSUPPORTED,
+    shanling::UNSUPPORTED,
 ];
 
 /// Devices that no driver may open, whatever they are called: firmware bootloaders and repair modes that
@@ -371,6 +373,12 @@ mod tests {
                 HidFilter::product(0x152A, 0x8989),
                 HidFilter::product(0x152B, 0x26C1),
                 HidFilter::product(0x152B, 0x27C1),
+                // SHANLING models are found by the PIDs their official app opens, not by XMOS's vendor id.
+                HidFilter::product(0x20B1, 0x301F),
+                HidFilter::product(0x20B1, 0x3021),
+                HidFilter::product(0x20B1, 0x3033),
+                HidFilter::product(0x20B1, 0x3039),
+                HidFilter::product(0x20B1, 0x303A),
                 HidFilter::vendor(0x2972),
                 HidFilter::vendor(0x2FC6),
                 HidFilter::product(0x31B2, 0x0111),
@@ -381,5 +389,28 @@ mod tests {
                 HidFilter::vendor(0x35D8)
             ]
         );
+    }
+    /// SHANLING's H7, H5, H2, H0 and EH3 share PID `0x301F` with the UA1s, which their official app drives
+    /// with USB vendor requests. Only the product string tells them apart.
+    #[test]
+    fn the_ua1s_is_not_an_h_series_model() {
+        let ua1s = info(0x20B1, 0x301F, "Shanling UA1s");
+        assert_eq!(identify(&ua1s).map(|m| m.id), None);
+        assert_eq!(identify_unsupported(&ua1s).map(|m| m.id), Some("shanling.ua1s"));
+        for (name, id) in [
+            ("Shanling H7", "shanling.h7"),
+            ("Shanling H5", "shanling.h5"),
+            ("Shanling H2", "shanling.h2"),
+            ("Shanling H0", "shanling.h0"),
+            ("Shanling EH3", "shanling.eh3"),
+        ] {
+            let device = info(0x20B1, 0x301F, name);
+            assert_eq!(identify(&device).map(|m| m.id), Some(id));
+            assert_eq!(identify_unsupported(&device).map(|m| m.id), None);
+            // Another PID of the same vendor is not one of them.
+            assert_eq!(identify(&info(0x20B1, 0x3039, name)).map(|m| m.id), None);
+        }
+        // The ONIX models of the same screen are another brand's.
+        assert_eq!(identify(&info(0x20B1, 0x301F, "ONIX XP10")).map(|m| m.id), None);
     }
 }

@@ -36,7 +36,8 @@ pub enum SettingId {
     ScreenOffKeyLock,
     ScreenRotation,
     ScreenTimeout,
-    /// Brightness of the device's screen: choices, or a range in the model's own steps, per model.
+    /// Brightness of the device's screen or its backlight: choices, or a range in the model's own steps, per
+    /// model.
     ScreenBrightness,
     /// What the device's screen shows at rest, such as the normal page, a VU meter or a spectrum.
     /// Choices are per model.
@@ -77,7 +78,7 @@ pub enum SettingId {
     /// `1` resamples PCM input to the device's highest rate before the DAC (Fosi Audio DS3: 352.8 or
     /// 384 kHz).
     Upsampling,
-    /// `1` turns the device's indicator light (LED) on.
+    /// `1` turns on the device's LED light, such as a status indicator or an ambient light.
     Led,
     /// Microphone input level in the device's own steps, for devices that do not give it in dB (for that,
     /// [`SettingId::MicGain`]). Fosi Audio C1: 0 to 25.
@@ -86,10 +87,17 @@ pub enum SettingId {
     MicMonitor,
     /// `1` turns on the device's noise reduction for the microphone.
     MicNoiseReduction,
+    /// What the device's buttons do, such as change its own volume, send volume keys to the host or skip
+    /// tracks. Choices are per model.
+    ButtonFunction,
+    /// Volume the device starts with when it powers on, in the steps of its [`SettingId::Volume`].
+    PowerOnVolume,
+    /// Idle time after which a battery-powered device switches itself off. Choice values are per model.
+    AutoPowerOff,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 40] = [
+    pub const ALL: [SettingId; 43] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -130,6 +138,9 @@ impl SettingId {
         SettingId::MicVolume,
         SettingId::MicMonitor,
         SettingId::MicNoiseReduction,
+        SettingId::ButtonFunction,
+        SettingId::PowerOnVolume,
+        SettingId::AutoPowerOff,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -175,6 +186,9 @@ impl SettingId {
             SettingId::MicVolume => "mic_volume",
             SettingId::MicMonitor => "mic_monitor",
             SettingId::MicNoiseReduction => "mic_noise_reduction",
+            SettingId::ButtonFunction => "button_function",
+            SettingId::PowerOnVolume => "power_on_volume",
+            SettingId::AutoPowerOff => "auto_power_off",
         }
     }
 
