@@ -11,6 +11,7 @@
 //!
 //! Spec: `docs/protocols/tanchjim/`.
 
+pub mod space;
 pub mod stargate_ii;
 pub mod ttgk;
 pub mod ttgk_wired;
@@ -28,6 +29,9 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     // TTGK: STARGATE II
     &stargate_ii::STARGATE_II,
     // TTGK: SPACE series
+    &space::SPACE_II,
+    &space::SPACE_PRO,
+    &space::SPACE_PRO_AT,
     // TTGK: wired earphones and DSP M
     &ttgk_wired::OLA_II_DSP,
     &ttgk_wired::BUNNY_G,
@@ -69,6 +73,16 @@ mod tests {
             let reads = |cmd: u8| requests.iter().any(|r| r.packet.data()[..2] == [0x80, cmd]);
             assert_eq!(reads(0x02), model.setting(SettingId::MicGain).is_some(), "{}: microphone gain", model.id);
             assert_eq!(reads(0x09) && reads(0x03), model.eq.is_some(), "{}: EQ", model.id);
+            for (id, cmd) in ttgk::BYTE_SETTINGS {
+                assert_eq!(reads(cmd), model.setting(id).is_some(), "{}: {id:?}", model.id);
+            }
+            let balance = requests.iter().filter(|r| r.packet.data()[..2] == [0x80, 0x16]).count();
+            assert_eq!(
+                balance,
+                if model.setting(SettingId::Balance).is_some() { 2 } else { 0 },
+                "{}: balance",
+                model.id
+            );
             if let Some(spec) = model.eq {
                 assert_eq!(spec.default_bands.len(), spec.bands, "{}", model.id);
                 assert!(spec.validate(&spec.default_eq()).is_ok(), "{}", model.id);
@@ -86,6 +100,16 @@ mod tests {
         assert_eq!(found(0x3302, 0xF3D4, ""), Some("tanchjim.stargate-ii"));
         assert_eq!(found(0x3302, 0x7777, "TANCHJIM-STARGATE II"), Some("tanchjim.stargate-ii"));
         assert_eq!(found(0x3302, 0x39C3, "TANCHJIM-STARGATE II"), Some("nicehck.octave"));
+        // SPACE series: PIDs from the official app's table, SPACE PRO AT by product string only.
+        assert_eq!(found(0x3302, 0x4381, ""), Some("tanchjim.space-ii"));
+        assert_eq!(found(0x3302, 0x4367, ""), Some("tanchjim.space-pro"));
+        assert_eq!(found(0x3302, 0x7777, "TANCHJIM-SPACE II"), Some("tanchjim.space-ii"));
+        assert_eq!(found(0x3302, 0x7777, "TANCHJIM-SPACE PRO"), Some("tanchjim.space-pro"));
+        assert_eq!(found(0x3302, 0x7777, "TANCHJIM-SPACE PRO AT"), Some("tanchjim.space-pro-at"));
+        // A known PID wins, as for every model (the two editions work alike).
+        assert_eq!(found(0x3302, 0x4367, "TANCHJIM-SPACE PRO AT"), Some("tanchjim.space-pro"));
+        assert_eq!(found(0x1234, 0x7777, "TANCHJIM-SPACE PRO AT"), None);
+        assert_eq!(found(0x3302, 0x7777, "TANCHJIM-SPACE PRO ATX"), None);
         // The firmware update and recovery device, whatever it is called.
         for name in ["TANCHJIM-STARGATE II", ""] {
             assert_eq!(found(0x0666, 0x0888, name), None);
@@ -104,5 +128,9 @@ mod tests {
         assert_eq!(found("TANCHJIM-LUNA AT"), Some("tanchjim.luna-at"));
         assert_eq!(found("TANCHJIM-SPACE"), Some("tanchjim.space"));
         assert_eq!(found("TANCHJIM-STARGATE II"), None);
+        // The supported SPACE series is not the first SPACE.
+        for name in ["TANCHJIM-SPACE II", "TANCHJIM-SPACE PRO", "TANCHJIM-SPACE PRO AT"] {
+            assert_eq!(found(name), None, "{name}");
+        }
     }
 }

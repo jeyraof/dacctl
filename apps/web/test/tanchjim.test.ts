@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { Driver, models, type Update } from "../wasm/dacctl_wasm.js";
-import { STARGATE_II_SIM } from "../src/mocks/tanchjim.ts";
-import { MockTtgkLink, type TtgkSimOptions } from "../src/mocks/tanchjim-ttgk.ts";
+import { SPACE_PRO_SIM, SPACE_RESET_SIM, STARGATE_II_SIM } from "../src/mocks/tanchjim.ts";
+import { MockSpaceLink, MockTtgkLink, type SpaceSimOptions, type TtgkSimOptions } from "../src/mocks/tanchjim-ttgk.ts";
 import { hex, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
 import { identify } from "../wasm/dacctl_wasm.js";
@@ -139,6 +139,153 @@ describe("TTGK: STARGATE II", () => {
     updates.length = 0;
     link.pressVolumeUp();
     expect(updates).toEqual([]);
+  });
+});
+
+// TTGK: SPACE series (SPACE II, SPACE PRO, SPACE PRO AT)
+
+/**
+ * Commands the official app sends to the SPACE series outside its firmware update screen, without its
+ * volume frames (`80 85`, `01 85`, `01 04`): dacctl does not offer the volume.
+ */
+const SPACE_COMMANDS = [...KNOWN_COMMANDS, ...["80 11", "80 19", "80 1D", "80 32", "80 16"], ...["01 11", "01 19", "01 1D", "01 32", "01 16"]];
+
+/** The official app's device screen reads (without its volume read), then the EQ. */
+const SPACE_QUERIES = [
+  "80 0C /63",
+  "80 02 /63",
+  "80 11 /63",
+  "80 19 /63",
+  "80 1D /63",
+  "80 32 /63",
+  // The left channel's query ends in its zero channel number, which the padding hides.
+  "80 16 02 /63",
+  "80 16 02 01 /63",
+  "80 09 1F /63",
+  ...Array.from({ length: 9 }, (_, i) => `80 09 1F 00 0${i + 1} /63`),
+  "80 03 02 /63",
+];
+
+function connectSpace(modelId: string, options: SpaceSimOptions) {
+  const link = new MockSpaceLink(options);
+  const session = new Session(link, new Driver(modelId), {});
+  const sent = () => link.sent.map(trimmed);
+  const onlyKnownCommands = () => link.sent.every((f) => SPACE_COMMANDS.includes(hex(f.subarray(0, 2))));
+  return { link, session, sent, onlyKnownCommands };
+}
+
+describe("TTGK: SPACE series", () => {
+  const connectSpacePro = () => connectSpace("tanchjim.space-pro", SPACE_PRO_SIM);
+
+  it("sends the official app's queries and reads every setting", async () => {
+    const { session, sent, onlyKnownCommands } = connectSpacePro();
+    expect(await session.init()).toBe(0);
+    expect(sent()).toEqual(SPACE_QUERIES);
+    expect(onlyKnownCommands()).toBe(true);
+    const d = session.driver;
+    expect(d.firmware).toBe("1.0");
+    expect([d.value("gain"), d.value("digital_filter"), d.value("mic_gain")]).toEqual([0, 1, 0]);
+    expect([d.value("amp_mode"), d.value("dre"), d.value("balance")]).toEqual([0, 1, 0]);
+    // No volume: the official app saves every volume change to flash (docs/protocols/tanchjim/space-ii.md).
+    expect(models().find((m) => m.id === "tanchjim.space-pro")!.settings.map((s) => s.key)).not.toContain("volume");
+    expect(d.value("volume")).toBeUndefined();
+  });
+
+  it("reads the real SPACE PRO's EQ", async () => {
+    const { session } = connectSpacePro();
+    await session.init();
+    const eq = session.driver.eq()!;
+    expect(eq.bands.map((b) => b.freqHz)).toEqual([62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000, 1000]);
+    expect(eq.bands.every((b) => b.q === 0.71 && b.gainDb === 0)).toBe(true);
+    expect(eq.preampDb).toBe(0);
+    expect(eq.preset).toBe(0x65);
+  });
+
+  it("opens the other models of the series in their simulator", async () => {
+    for (const modelId of ["tanchjim.space-ii", "tanchjim.space-pro-at"]) {
+      const { session, sent } = connectSpace(modelId, SPACE_RESET_SIM);
+      expect(await session.init()).toBe(0);
+      expect(sent()).toEqual(SPACE_QUERIES);
+      expect(session.driver.eq()!.bands.map((b) => b.freqHz)).toEqual([31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
+      // Right channel 2 dB down: leans left. DRE off.
+      expect([session.driver.value("balance"), session.driver.value("dre")]).toEqual([-2, 0]);
+    }
+  });
+
+  it(
+    "writes the DAC settings one frame each, without saving, and reads them back",
+    async () => {
+      const { link, session, sent, onlyKnownCommands } = connectSpacePro();
+      await session.init();
+      const before = link.sent.length;
+      await session.set("digital_filter", 5);
+      await session.set("gain", 1);
+      await session.set("amp_mode", 1);
+      await session.set("dre", 0);
+      expect(sent().slice(before)).toEqual(["01 11 01 05 /63", "01 19 01 01 /63", "01 1D 01 01 /63", "01 32 01 01 /63"]);
+      expect([link.filter, link.gain, link.dacMode, link.dre]).toEqual([5, 1, 1, false]);
+      expect(link.commits).toHaveLength(0);
+      expect(onlyKnownCommands()).toBe(true);
+      await session.init();
+      const d = session.driver;
+      expect([d.value("digital_filter"), d.value("gain"), d.value("amp_mode"), d.value("dre")]).toEqual([5, 1, 1, 0]);
+    },
+    20_000,
+  );
+
+  it("writes the balance to both channels and reads it back", async () => {
+    const { link, session, sent } = connectSpacePro();
+    await session.init();
+    await session.set("balance", 6);
+    expect(sent().slice(-2)).toEqual(["01 16 04 00 00 FA /63", "01 16 04 01 /63"]);
+    expect(link.channelGain).toEqual([-6, 0]);
+    await session.set("balance", 0);
+    // Centring: right first, as the official app sends it.
+    expect(sent().slice(-2)).toEqual(["01 16 04 01 /63", "01 16 04 /63"]);
+    await session.set("balance", -12);
+    expect(link.channelGain).toEqual([0, -12]);
+    await session.init();
+    expect(session.driver.value("balance")).toBe(-12);
+  });
+
+  it(
+    "applies an EQ with the TTGK frames and reads it back",
+    async () => {
+      const { link, session, sent, onlyKnownCommands } = connectSpacePro();
+      await session.init();
+      const before = link.sent.length;
+      const eq = session.driver.eq()!;
+      eq.bands[0] = { freqHz: 31, q: 0.71, gainDb: 3 };
+      eq.preampDb = -2;
+      eq.preset = undefined;
+      await session.setEq(eq);
+      const frames = sent().slice(before);
+      expect(frames).toHaveLength(13);
+      // Band 0: 31 Hz, Q 0.71, +3 dB, peaking, the custom EQ's preset number 20.
+      expect(frames[0]).toMatch(/^01 09 18 .* 1F 00 B6 00 00 03 02 00 14 \/63$/);
+      expect(frames.slice(10)).toEqual(["01 03 02 00 FE /34", "01 0A 04 00 00 FF FF /63", "01 01 /63"]);
+      expect(onlyKnownCommands()).toBe(true);
+      await session.init();
+      expect(session.driver.eq()!.bands[0]).toMatchObject({ freqHz: 31, q: 0.71, gainDb: 3 });
+      expect(session.driver.eq()!.preampDb).toBe(-2);
+    },
+    20_000,
+  );
+
+  it("writes nothing before the device has been read", async () => {
+    const { session, sent } = connectSpacePro();
+    const writes = [
+      ["gain", 1],
+      ["digital_filter", 2],
+      ["amp_mode", 1],
+      ["dre", 1],
+      ["balance", 3],
+      ["mic_gain", 1],
+    ] as const;
+    for (const [key, value] of writes) {
+      await expect(session.set(key, value)).rejects.toThrow(/not known yet/);
+    }
+    expect(sent()).toEqual([]);
   });
 });
 
