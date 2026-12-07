@@ -1,12 +1,18 @@
 //! MOONDROP devices. Those the official web app MOONDROP HUB drives with its "MOONDROP HID" protocol class
 //! speak [`hid`]; each model is a [`DeviceModel`] with a [`hid::Profile`] for its driver.
+//! Those whose band frames carry only the band's values (the device computing its coefficients: the MM3A
+//! speakers and the Gaming Maestro headsets) speak [`param_hid`], with a [`param_hid::Profile`].
 
 pub mod dawn_pro_2;
 pub mod dha15;
 pub mod freedsp_mini;
 pub mod freedsp_pro;
+pub mod gaming_maestro;
+pub mod gm01_pro;
 pub mod hid;
+pub mod mm3a;
 pub mod moonriver_3;
+pub mod param_hid;
 
 use crate::model::{DeviceModel, UnsupportedModel};
 
@@ -22,6 +28,9 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &freedsp_pro::FREEDSP_PRO,
     &freedsp_mini::FREEDSP_MINI,
     &dha15::DHA15,
+    &mm3a::MM3A,
+    &gm01_pro::GM01_PRO,
+    &gaming_maestro::GAMING_MAESTRO,
 ];
 
 /// MOONDROP models dacctl does not support, with the reason, in the order the web app lists them. None yet;

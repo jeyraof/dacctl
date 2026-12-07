@@ -121,6 +121,19 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
     ko: (count, expected, model) =>
       `장치는 EQ 밴드가 ${count}개라고 알려 왔지만 dacctl은 ${model}에 ${expected}개를 예상해서 EQ를 건드리지 않아요. 이 내용을 보고해 주세요.`,
   },
+  {
+    pattern: /^The (.+)'s firmware (.+) is older than (.+)\. The official app asks to update it with the MOONDROP app before it changes the EQ, so dacctl leaves the EQ alone\.$/,
+    ko: (model, version, min) =>
+      `${model}의 펌웨어 버전(${version})이 ${min}보다 낮아요. 공식 앱은 EQ를 바꾸기 전에 MOONDROP 앱으로 업데이트하라고 안내해서 dacctl도 EQ를 건드리지 않아요.`,
+  },
+  {
+    pattern: /^The (.+)'s firmware version could not be read as numbers, so dacctl cannot tell whether it is (.+) or later and leaves the EQ alone\. Please report this\.$/,
+    ko: (model, min) => `${model}의 펌웨어 버전을 숫자로 읽지 못해 ${min} 이상인지 알 수 없어서 dacctl은 EQ를 건드리지 않아요. 이 내용을 보고해 주세요.`,
+  },
+  {
+    pattern: /^The (.+) headset is not connected to its receiver\. Turn it on, wait until it connects, then re-read the settings\.$/,
+    ko: (model) => `${model} 헤드셋이 수신기에 연결되어 있지 않아요. 헤드셋을 켜고 연결될 때까지 기다린 뒤 설정을 다시 읽어 주세요.`,
+  },
 ];
 
 function lookup(label: Label | undefined, english: string): string | undefined {

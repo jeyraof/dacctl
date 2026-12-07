@@ -231,7 +231,7 @@ EQ 번호는 장치가 지금 쓰는 EQ를 고릅니다: 장치에 든 프리셋
 01 01 00                    플래시에 저장 (200 ms)
 ```
 
-그 뒤 `readSnapshot`으로 다시 읽습니다. (프리셋 위에 PEQ를 겹치는 모델(`supportPEQOverlay`)은 게인을 쓰지 않지만, 이 문서의 모델은 해당 없음.)
+그 뒤 `readSnapshot`으로 다시 읽습니다. (프리셋 위에 PEQ를 겹치는 모델(`supportPEQOverlay`)은 게인을 쓰지 않지만, 이 문서의 모델은 해당 없음. 그런 모델은 [MOONDROP 파라미터 HID](param-hid.md#프리셋과-peq-겹치기-스피커-계열)의 MM3A.)
 
 - **dacctl:** `eq_preset` 설정(FREEDSP PRO, FreeDSP Mini)으로 프리셋을 고르면 위와 같은 프레임과 다시 읽기를 보냅니다. 플래시 저장도 공식 웹앱처럼 보냅니다 (사용자가 직접 고를 때만).
 - **PEQ 칸("Custom")을 고를 때:** 공식 웹앱은 `01 0F 01 07`을 따로 보내지 않습니다 (따로 보내는 `writeCustomModeSelection`은 `supportPEQOverlay` 모델의 편집기에서만 씀).
