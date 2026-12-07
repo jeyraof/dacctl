@@ -1,11 +1,13 @@
+import { escapeHtml, Html } from "./html.ts";
 import type { Lang } from "./prefs.ts";
 
 /**
  * The web app's words in English and Korean, and the page's language.
  *
- * The language is read once, at startup, from `<html lang>`, which the inline script in index.html set
- * before the first paint (the remembered choice, else the browser's languages; see prefs.ts). Switching
- * saves the other language and reloads the page (shell.ts), so nothing here changes while the page runs.
+ * The language is read once, at startup, from `<html lang>`: the address's language (Korean under /ko/,
+ * routes.ts), which the pre-rendered page carries and the inline script in index.html sets before the first
+ * paint. Switching loads the page's address in the other language (shell.ts), so nothing here changes while
+ * the page runs. The views rendered for any language take it as an argument (`translate`, view.ts).
  * Outside a page (the tests) it is English.
  *
  * Messages may hold `{name}` placeholders, filled from `params`. A message that depends on a count has
@@ -134,10 +136,9 @@ const en = {
   "start.connectModel": "Connect {name}",
   "start.trySimulator": "Try simulator",
   "start.trySimulatorFor": "Try simulator for {name}",
-  "start.tileLabel": "Connect {name}, {vendor}, {status}",
   "start.verifiedNote": "Tested on a real device.",
   "start.unverifiedNote":
-    "Built from the maker's official app, not yet tested on real hardware. Click one to connect it; {simulator} opens its simulator.",
+    "Built from the maker's official app, not yet tested on real hardware. Click one for its page; {simulator} opens its simulator.",
   "start.noMatch": "No model matches.",
   "start.resetFilters": "Reset filters",
   "start.shown": { one: "{count} model shown.", other: "{count} models shown." },
@@ -157,6 +158,84 @@ const en = {
   "summary.coaxial": "Coaxial out",
   "summary.presets": "Presets",
   "summary.globalGain": "Global gain",
+
+  // The home page's links to the brand pages (start.ts)
+  "start.brandLinks": "Brand pages",
+
+  // Brand, model and not-found pages (pages.ts)
+  "page.breadcrumb": "Breadcrumb",
+  "page.brandTitle": "{brand} web control",
+  "page.modelTitle": "{brand} {name} web control",
+  "page.modelLead":
+    "Change the settings of the {brand} {name} from Chrome or Edge on your Windows PC, Mac or Linux computer: {features}. No extra driver or app to install.",
+  "page.alsoWritten": "Also written {names}.",
+  "page.alsoKnown": "Also known as {names}.",
+  "page.controlsTitle": "What you can change on the {name}",
+  "page.toggle": "On or off",
+  "page.range": "{min} to {max}",
+  "page.peq": "Parametric EQ (PEQ)",
+  "page.peqValue": "{bands} bands, {freqMin} to {freqMax}, gain {gainMin} to {gainMax}, Q {qMin} to {qMax}",
+  "page.peqFilters": "EQ filter types",
+  "page.officialPresets": "Official EQ presets",
+  "page.myPresets": "Your own EQ presets",
+  "page.myPresetsValue": "Saved in this browser; export and import them as files",
+  "page.statusTitle": "Status",
+  "page.verifiedBody": "Tested with DACctl on a real {name}.",
+  "page.unverifiedBody":
+    "Built from the protocol of the maker's official app, but not yet confirmed on a real device. It works the same way: if you own one, please try it and report what works and what doesn't.",
+  "page.needTitle": "What you need",
+  "page.needBrowser": "Chrome, Edge or another browser with WebHID, on a computer with Windows, macOS, Linux or ChromeOS.",
+  "page.needUsb": "The {name}, connected over USB.",
+  "page.needNothing": "Nothing to install: no driver, no app, no account.",
+  "page.faqTitle": "Questions",
+  "page.faqDriverQ": "Do I need to install a driver?",
+  "page.faqDriverA":
+    "No. DACctl isn't a driver or a desktop app: it's a web app, a control panel for your device that runs in the browser. Sound keeps playing through the USB audio driver built into Windows, macOS and Linux; DACctl only changes the device's settings.",
+  "page.faqBrowserQ": "Does it work on a phone, or in Safari or Firefox?",
+  "page.faqBrowserA":
+    "Not for connecting: those browsers have no WebHID, so they can't reach USB devices. The simulator works in any browser.",
+  "page.faqOfficialQ": "Is this {brand}'s official app?",
+  "page.faqOfficialA": "No. DACctl is an unofficial, open-source project, not affiliated with or endorsed by {brand}.",
+  "page.officialAlt": "{brand}'s own app for these devices is {app}; DACctl is an unofficial alternative that works with several brands in one place.",
+  "page.moreModels": "Other {brand} models",
+  "page.allModels": "All {brand} models",
+  "page.brandEyebrow": { one: "{count} supported model", other: "{count} supported models" },
+  "page.brandLead":
+    "Change the settings of {brand} USB DACs, amps and more from Chrome or Edge on your PC or Mac: {features}. No extra driver or app to install.",
+  "page.brandNone":
+    "DACctl can't control any {brand} model yet. These are the models looked into so far, each with the reason.",
+  "page.unsupportedTitle": "Not supported yet",
+  "page.unsupportedNote": "Known not to work with DACctl for now, and why.",
+  "page.otherBrands": "Other brands",
+  "page.featurePeq": "parametric EQ",
+  "page.featureGain": "gain",
+  "page.featureFilter": "digital filter",
+  "page.featureBalance": "channel balance",
+  "page.featureVolume": "volume",
+  "page.featurePresets": "EQ presets",
+  "page.featureSettings": "its settings",
+  "page.legal": "DACctl is an unofficial, open-source project. Brand and product names are trademarks of their owners.",
+  "page.source": "Source code on GitHub",
+  "page.notFoundTitle": "Page not found",
+  "page.notFoundBody": "There's no page at this address. Pick a brand or go to the home page.",
+  "page.notFoundHome": "Go to the home page",
+
+  // Page titles and descriptions for search engines and link previews (seo.ts)
+  "meta.homeTitle": "DACctl: web control for USB DACs and amps in Chrome",
+  "meta.homeDescription":
+    "Change the EQ and settings of your USB DAC, amp or dongle from Chrome or Edge on a PC or Mac, with no extra driver or app to install. Free, open source and unofficial. Works with {brands}.",
+  "meta.brandTitle": "{brand} web control: EQ and settings in Chrome | DACctl",
+  "meta.brandDescription":
+    "Change the settings of {brand} models ({models}) from Chrome or Edge on your PC or Mac: {features}. No extra driver or app to install.",
+  "meta.brandNoneTitle": "{brand} web control: not supported yet | DACctl",
+  "meta.brandNoneDescription": "Why DACctl can't control {brand} models yet: {models}.",
+  "meta.modelTitle": "{brand} {name} web control: {features} | DACctl",
+  "meta.modelDescription":
+    "Control the {brand} {name} from Chrome or Edge on your PC or Mac: {features}. No extra driver or app to install. Unofficial, free and open source.",
+  "meta.notFoundTitle": "Page not found | DACctl",
+  "meta.logoAlt": "DACctl logo",
+  "meta.browserRequirements": "Requires WebHID: Chrome or Edge on a computer",
+  "meta.andMore": "{list} and more",
 
   // Settings (controls.ts)
   "setting.centre": "Centre",
@@ -338,10 +417,9 @@ const ko: Readonly<Record<MessageKey, Message>> = {
   "start.connectModel": "{name} 연결",
   "start.trySimulator": "시뮬레이터 열기",
   "start.trySimulatorFor": "{name} 시뮬레이터 열기",
-  "start.tileLabel": "{name} 연결, {vendor}, {status}",
   "start.verifiedNote": "실기기에서 확인했어요.",
   "start.unverifiedNote":
-    "제조사 공식 앱을 바탕으로 만들었고, 아직 실기기에서 확인하지 않았어요. 누르면 연결하고, {simulator} 버튼은 시뮬레이터를 열어요.",
+    "제조사 공식 앱을 바탕으로 만들었고, 아직 실기기에서 확인하지 않았어요. 누르면 모델 페이지로 가고, {simulator} 버튼은 시뮬레이터를 열어요.",
   "start.noMatch": "맞는 모델이 없어요.",
   "start.resetFilters": "필터 초기화",
   "start.shown": "모델 {count}개가 표시돼요.",
@@ -357,6 +435,79 @@ const ko: Readonly<Record<MessageKey, Message>> = {
   "summary.coaxial": "동축 출력",
   "summary.presets": "프리셋",
   "summary.globalGain": "전체 게인",
+
+  "start.brandLinks": "브랜드별 페이지",
+
+  "page.breadcrumb": "이동 경로",
+  "page.brandTitle": "{brand} 웹 컨트롤",
+  "page.modelTitle": "{brand} {name} 웹 컨트롤",
+  "page.modelLead":
+    "Windows·macOS·Linux 컴퓨터의 Chrome이나 Edge에서 {brand} {name} 설정을 바꿀 수 있어요: {features}. 별도 드라이버나 앱을 설치할 필요가 없어요.",
+  "page.alsoWritten": "다른 표기: {names}",
+  "page.alsoKnown": "국내 표기: {names}",
+  "page.controlsTitle": "{name}에서 바꿀 수 있는 것",
+  "page.toggle": "켜기·끄기",
+  "page.range": "{min}부터 {max}까지",
+  "page.peq": "파라메트릭 EQ(PEQ)",
+  "page.peqValue": "{bands}밴드, {freqMin}~{freqMax}, 게인 {gainMin}~{gainMax}, Q {qMin}~{qMax}",
+  "page.peqFilters": "EQ 필터 종류",
+  "page.officialPresets": "공식 EQ 프리셋",
+  "page.myPresets": "나만의 EQ 프리셋",
+  "page.myPresetsValue": "이 브라우저에 저장하고, 파일로 내보내고 가져올 수 있어요",
+  "page.statusTitle": "검증 상태",
+  "page.verifiedBody": "실제 {name}에서 DACctl로 확인했어요.",
+  "page.unverifiedBody":
+    "제조사 공식 앱의 프로토콜을 바탕으로 만들었지만 아직 실기기에서 확인하지 않았어요. 동작은 같으니, 갖고 계시다면 써 보시고 무엇이 되고 무엇이 안 되는지 알려 주세요.",
+  "page.needTitle": "필요한 것",
+  "page.needBrowser": "WebHID를 지원하는 컴퓨터 브라우저: Windows, macOS, Linux, ChromeOS의 Chrome이나 Edge.",
+  "page.needUsb": "USB로 연결한 {name}.",
+  "page.needNothing": "설치할 것은 없어요: 드라이버도, 앱도, 계정도 필요 없어요.",
+  "page.faqTitle": "자주 묻는 질문",
+  "page.faqDriverQ": "드라이버를 설치해야 하나요?",
+  "page.faqDriverA":
+    "아니요. DACctl은 웹 드라이버나 PC 프로그램이 아니라, 브라우저에서 여는 웹 앱(웹 콘솔)이에요. 소리는 Windows·macOS·Linux에 들어 있는 USB 오디오 드라이버로 그대로 나오고, DACctl은 장치 설정만 바꿔요.",
+  "page.faqBrowserQ": "휴대폰이나 Safari, Firefox에서도 되나요?",
+  "page.faqBrowserA": "연결은 안 돼요: 이 브라우저들에는 WebHID가 없어서 USB 장치에 닿을 수 없어요. 시뮬레이터는 어느 브라우저에서나 열려요.",
+  "page.faqOfficialQ": "{brand} 공식 앱인가요?",
+  "page.faqOfficialA": "아니요. DACctl은 비공식 오픈소스 프로젝트이고, 제조사({brand})와 제휴하거나 보증받지 않았어요.",
+  "page.officialAlt": "{brand}의 공식 앱({app}) 대신 여러 브랜드를 한곳에서 쓰는 비공식 대안이에요.",
+  "page.moreModels": "다른 {brand} 모델",
+  "page.allModels": "{brand} 모델 전체",
+  "page.brandEyebrow": "지원 모델 {count}개",
+  "page.brandLead":
+    "PC·맥의 Chrome이나 Edge에서 {brand} USB DAC·앰프 등의 설정을 바꿀 수 있어요: {features}. 별도 드라이버나 앱을 설치할 필요가 없어요.",
+  "page.brandNone": "DACctl은 아직 {brand} 모델을 제어할 수 없어요. 지금까지 살펴본 모델과 그 이유예요.",
+  "page.unsupportedTitle": "아직 지원하지 않는 모델",
+  "page.unsupportedNote": "지금은 DACctl로 쓸 수 없는 모델과 그 이유예요.",
+  "page.otherBrands": "다른 브랜드",
+  "page.featurePeq": "파라메트릭 EQ",
+  "page.featureGain": "게인",
+  "page.featureFilter": "디지털 필터",
+  "page.featureBalance": "채널 밸런스",
+  "page.featureVolume": "볼륨",
+  "page.featurePresets": "EQ 프리셋",
+  "page.featureSettings": "장치 설정",
+  "page.legal": "DACctl은 비공식 오픈소스 프로젝트예요. 브랜드와 제품 이름은 각 소유자의 상표예요.",
+  "page.source": "GitHub의 소스 코드",
+  "page.notFoundTitle": "페이지를 찾을 수 없어요",
+  "page.notFoundBody": "이 주소에는 페이지가 없어요. 브랜드를 고르거나 홈으로 가세요.",
+  "page.notFoundHome": "홈으로 가기",
+
+  "meta.homeTitle": "DACctl: USB DAC·앰프 웹 컨트롤, 크롬에서 EQ 설정",
+  "meta.homeDescription":
+    "PC·맥의 크롬이나 엣지에서 USB DAC·앰프·동글의 EQ와 설정을 바꾸세요. 별도 드라이버나 앱 설치 없이 쓰는 무료 오픈소스 비공식 웹 앱이에요. 지원 브랜드: {brands}.",
+  "meta.brandTitle": "{brand} 웹 컨트롤: 크롬에서 EQ·설정 바꾸기 | DACctl",
+  "meta.brandDescription":
+    "{brand} 모델({models})의 설정을 PC·맥의 크롬이나 엣지에서 바꾸세요: {features}. 별도 드라이버나 앱 설치 없이 쓰는 비공식 웹 앱이에요.",
+  "meta.brandNoneTitle": "{brand} 웹 컨트롤: 아직 지원하지 않아요 | DACctl",
+  "meta.brandNoneDescription": "DACctl로 아직 제어할 수 없는 {brand} 모델과 그 이유: {models}.",
+  "meta.modelTitle": "{brand} {name} 웹 컨트롤: {features} | DACctl",
+  "meta.modelDescription":
+    "PC·맥의 크롬이나 엣지에서 {brand} {name} 설정을 바꾸세요: {features}. 별도 드라이버나 앱 설치 없이 쓰는 비공식 무료 웹 앱이에요.",
+  "meta.notFoundTitle": "페이지를 찾을 수 없어요 | DACctl",
+  "meta.logoAlt": "DACctl 로고",
+  "meta.browserRequirements": "WebHID 필요: 컴퓨터의 Chrome이나 Edge",
+  "meta.andMore": "{list} 등",
 
   "setting.centre": "중앙",
   "setting.left": "L {value}",
@@ -466,6 +617,24 @@ export function tNodes(key: MessageKey, params: Readonly<Record<string, string |
       const value = /^\{\w+\}$/.test(part) ? params[part.slice(1, -1)] : undefined;
       return typeof value === "object" ? value : part;
     });
+}
+
+/**
+ * A message in `language` as markup, for the pre-rendered views (html.ts): the text is escaped, and each
+ * `{name}` whose param is `Html` becomes that markup.
+ */
+export function translateHtml(language: Lang, key: MessageKey, params: Readonly<Record<string, string | number | Html>> = {}): Html {
+  const text: Record<string, string | number> = {};
+  for (const [name, value] of Object.entries(params)) if (!(value instanceof Html)) text[name] = value;
+  const parts = fill(pick(language, CATALOGUES[language][key], text), text).split(/(\{\w+\})/);
+  return new Html(
+    parts
+      .map((part) => {
+        const value = /^\{\w+\}$/.test(part) ? params[part.slice(1, -1)] : undefined;
+        return value instanceof Html ? value.html : escapeHtml(part);
+      })
+      .join(""),
+  );
 }
 
 /** The `{name}` placeholders of a message, in all its forms. */

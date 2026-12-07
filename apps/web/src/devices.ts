@@ -1,7 +1,7 @@
 import type { ModelInfo, UnsupportedModelInfo } from "../wasm/dacctl_wasm.js";
 import { unsupportedText } from "./core-text.ts";
 import { t } from "./i18n.ts";
-import { icon, iconButton, svgIcon } from "./icons.ts";
+import { icon, iconButton, SEAL, SEAL_CHECK, svgIcon } from "./icons.ts";
 import { type ListSection, loadSectionOpen, saveSectionOpen } from "./prefs.ts";
 
 /**
@@ -39,17 +39,16 @@ export interface DeviceListOptions {
   models: readonly ModelInfo[];
   /** Models known not to be supported, listed with the reason under "Unsupported". */
   unsupported: readonly UnsupportedModelInfo[];
-  /** A supported model was clicked. */
-  onPick(model: ModelInfo): void;
+  /** The address of a supported model's page, which its row links to. */
+  href(model: ModelInfo): string;
+  /**
+   * A supported model's row was clicked. Its link is followed unless this calls `preventDefault` on the
+   * event (main.ts does while a device is open, to switch to the clicked model instead).
+   */
+  onPick(model: ModelInfo, event: MouseEvent): void;
   /** The report link of the help next to "Unverified": a new device report, without a model. */
   reportUrl: string;
 }
-
-/** An eight-lobed seal. */
-const SEAL =
-  "M15.06 4.61A3.43 3.43 0 0 1 19.39 8.94A3.43 3.43 0 0 1 19.39 15.06A3.43 3.43 0 0 1 15.06 19.39" +
-  "A3.43 3.43 0 0 1 8.94 19.39A3.43 3.43 0 0 1 4.61 15.06A3.43 3.43 0 0 1 4.61 8.94A3.43 3.43 0 0 1 8.94 4.61" +
-  "A3.43 3.43 0 0 1 15.06 4.61Z";
 
 /** A small box with a knob: the stand-in for a model without a picture. */
 const NO_PICTURE = [
@@ -73,7 +72,7 @@ export function seal(): HTMLElement {
   return el(
     "span",
     { className: "verified-mark" },
-    svgIcon({ d: SEAL, className: "seal" }, { d: "m8.6 12.3 2.3 2.3 4.5-4.6", className: "check" }),
+    svgIcon({ d: SEAL, className: "seal" }, { d: SEAL_CHECK, className: "check" }),
   );
 }
 
@@ -118,10 +117,10 @@ interface Row {
   li: HTMLLIElement;
 }
 
-/** A supported model's row: a button that opens it. */
+/** A supported model's row: a link to its page. */
 interface Item extends Row {
   model: ModelInfo;
-  button: HTMLButtonElement;
+  button: HTMLAnchorElement;
   status: HTMLElement;
 }
 
@@ -431,9 +430,11 @@ function reasonCard(container: () => HTMLElement) {
  * known not to work, each with its thumbnail and a short reason; they can't be opened, and their rows only
  * show the full reason. "Unverified" and "Unsupported" can be collapsed to a summary. A collapsed sidebar
  * shows the open device's thumbnail only, with a card of its details (vendor, name, Verified or not, status,
- * firmware) on hover or keyboard focus. Each device button's accessible name carries the same details.
+ * firmware) on hover or keyboard focus. Each device row's accessible name carries the same details.
+ *
+ * Each supported model's row is a link to its page (routes.ts); `onPick` may keep the click in place.
  */
-export function createDeviceList({ models, unsupported, onPick, reportUrl }: DeviceListOptions): DeviceList {
+export function createDeviceList({ models, unsupported, href, onPick, reportUrl }: DeviceListOptions): DeviceList {
   const items: Item[] = models.map((model) => {
     const thumb = thumbnail(model.id);
     const status = el("span", { className: "device-item-status" });
@@ -444,8 +445,8 @@ export function createDeviceList({ models, unsupported, onPick, reportUrl }: Dev
       ...(model.verified ? [verifiedMark()] : []),
     );
     const text = el("span", { className: "device-item-text" }, name, status);
-    const button = el("button", { type: "button", className: "device-item" }, thumb, text);
-    button.addEventListener("click", () => onPick(model));
+    const button = el("a", { className: "device-item", href: href(model) }, thumb, text);
+    button.addEventListener("click", (event) => onPick(model, event));
     // Escape hides the details card until the pointer or focus comes back (style.css).
     button.addEventListener("keydown", (event) => {
       if (event.key === "Escape") button.dataset.card = "closed";
