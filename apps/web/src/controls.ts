@@ -9,10 +9,11 @@ export interface Control {
   /** Shows a value from the device. `undefined` means unknown. */
   show(value: number | undefined): void;
   /**
-   * Greys the control out while the device would not take a change (`reason`, shown as its tooltip), and the
-   * choices `choiceUnavailable` names. `undefined`: available.
+   * Greys the control out while the device would not take a change (`reason`, its tooltip and, when `inline`, a
+   * line under its label), and the choices `choiceUnavailable` names (tooltip only). `undefined`: available.
+   * A reason most controls share is said once above them instead (`sharedReason`, `inline` false).
    */
-  lock(reason: string | undefined, choiceUnavailable?: (value: number) => boolean): void;
+  lock(reason: string | undefined, choiceUnavailable?: (value: number) => boolean, inline?: boolean): void;
 }
 
 type OnChange = (value: number) => void;
@@ -67,17 +68,49 @@ export function createControl(spec: SettingSpec, onChange: OnChange, options: Co
   }
 }
 
-/** Marks a control's card as locked, with the reason as its tooltip. */
-function markLocked(root: HTMLElement, reason: string | undefined): void {
+/**
+ * The lock reason to say once above the settings rather than in every card: the one most of `reasons` give (one
+ * per control, `undefined` when it is free), when at least half of them and two or more do. Such a reason locks
+ * the whole device: standby, busy in its menu, still sending its state after connecting.
+ */
+export function sharedReason(reasons: readonly (string | undefined)[]): string | undefined {
+  const counts = new Map<string, number>();
+  for (const reason of reasons) if (reason !== undefined) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  let most: [string, number] | undefined;
+  for (const entry of counts) if (!most || entry[1] > most[1]) most = entry;
+  return most && most[1] >= 2 && most[1] * 2 >= reasons.length ? most[0] : undefined;
+}
+
+/** A lock reason shown as a sentence of its own: capitalized, with a full stop. */
+export function reasonSentence(text: string): string {
+  const sentence = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.!?…]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
+/**
+ * Marks a control's card as locked: greyed out, with the reason as its tooltip and, when `inline`, as a line
+ * under its label, which touch screens show as well.
+ */
+function markLocked(root: HTMLElement, reason: string | undefined, inline = true): void {
   root.classList.toggle("locked", reason !== undefined);
   if (reason === undefined) root.removeAttribute("title");
   else root.title = reason;
+  const note = root.querySelector<HTMLElement>(".setting-reason");
+  if (!note) return;
+  const shown = inline && reason !== undefined;
+  note.hidden = !shown;
+  note.textContent = shown ? reasonSentence(reason) : "";
+}
+
+/** A card's head: its label, and under it why the control is locked (`markLocked`). */
+function head(label: HTMLElement): HTMLElement {
+  return el("div", { className: "setting-head" }, label, el("small", { className: "setting-reason", hidden: true }));
 }
 
 function row(spec: SettingSpec, id: string, wide = false): HTMLElement {
   const root = el("div", { className: wide ? "setting wide" : "setting" });
   root.dataset.key = spec.key;
-  root.append(el("label", { className: "setting-label", htmlFor: id }, settingLabel(spec)));
+  root.append(head(el("label", { className: "setting-label", htmlFor: id }, settingLabel(spec))));
   return root;
 }
 
@@ -168,9 +201,9 @@ function rangeControl(
         output.value = formatRange(spec, value);
       }
     },
-    lock(reason) {
+    lock(reason, _choiceUnavailable, inline) {
       locked = reason !== undefined;
-      markLocked(root, reason);
+      markLocked(root, reason, inline);
       enable();
     },
   };
@@ -193,9 +226,9 @@ function toggleControl(spec: SettingSpec, onChange: OnChange): Control {
       input.disabled = value === undefined || locked;
       input.checked = value === 1;
     },
-    lock(reason) {
+    lock(reason, _choiceUnavailable, inline) {
       locked = reason !== undefined;
-      markLocked(root, reason);
+      markLocked(root, reason, inline);
       input.disabled = known === undefined || locked;
     },
   };
@@ -228,10 +261,10 @@ function segmentedControl(spec: SettingSpec, choices: Choice[], onChange: OnChan
       for (const input of inputs) input.checked = input.value === String(value);
       enable();
     },
-    lock(reason, choiceUnavailable) {
+    lock(reason, choiceUnavailable, inline) {
       locked = reason !== undefined;
       off = choiceUnavailable ?? (() => false);
-      markLocked(root, reason);
+      markLocked(root, reason, inline);
       enable();
     },
   };
@@ -348,9 +381,9 @@ function selectControl(spec: SettingSpec, choices: Choice[], onChange: OnChange)
       select.disabled = value === undefined || locked;
       select.value = value === undefined ? "" : String(value);
     },
-    lock(reason, choiceUnavailable) {
+    lock(reason, choiceUnavailable, inline) {
       locked = reason !== undefined;
-      markLocked(root, reason);
+      markLocked(root, reason, inline);
       select.disabled = known === undefined || locked;
       for (const option of select.options) {
         if (option.value !== "") option.disabled = choiceUnavailable?.(Number(option.value)) ?? false;
@@ -398,9 +431,9 @@ function maskControl(spec: SettingSpec, bits: Choice[], minSet: number, onChange
       value = v;
       render();
     },
-    lock(reason) {
+    lock(reason, _choiceUnavailable, inline) {
       locked = reason !== undefined;
-      markLocked(root, reason);
+      markLocked(root, reason, inline);
       render();
     },
   };
@@ -441,13 +474,14 @@ function statusControl(spec: SettingSpec): Control {
 export interface ActionControl {
   readonly key: string;
   readonly root: HTMLElement;
-  lock(reason: string | undefined): void;
+  /** As `Control.lock`. */
+  lock(reason: string | undefined, inline?: boolean): void;
 }
 
 export function createAction(spec: ActionSpec, onAct: (value: number) => void): ActionControl {
   const root = el("div", { className: "setting action" });
   root.dataset.action = spec.key;
-  root.append(el("span", { className: "setting-label" }, actionLabel(spec)));
+  root.append(head(el("span", { className: "setting-label" }, actionLabel(spec))));
   const group = el("div", { className: "action-buttons" });
   const choices = spec.choices.length > 0 ? spec.choices : [{ value: 0, key: "", label: actionLabel(spec) }];
   const buttons = choices.map((choice) => {
@@ -460,8 +494,8 @@ export function createAction(spec: ActionSpec, onAct: (value: number) => void): 
   return {
     key: spec.key,
     root,
-    lock(reason) {
-      markLocked(root, reason);
+    lock(reason, inline) {
+      markLocked(root, reason, inline);
       for (const button of buttons) button.disabled = reason !== undefined;
     },
   };

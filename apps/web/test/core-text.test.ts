@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { Driver, models, type Update, unsupportedModels } from "../wasm/dacctl_wasm.js";
 import {
@@ -104,6 +105,32 @@ describe("Korean for the core's words", () => {
     expect(confirmText(ask, "", "ko").title).toBe("고정 0 dB를 활성화할까요?");
     expect(confirmText({ title: "Save to {choice}", body: "", button: "Save" }, "C2", "ko").title).toBe("C2에 저장");
     expect(coreText("Device is busy, controls are temporarily locked", "ko")).toBe("장치가 사용 중입니다. 제어가 일시적으로 잠겼습니다");
+  });
+
+  it("covers every reason a driver gives for a lock", () => {
+    // Read from the core's source, so that a new reason fails here before it shows in English on a Korean page:
+    // the string literals returned as `Some("…")` or `.then_some("…")`, or kept in a `&str` constant, in every
+    // file that says why something is locked (`unavailable`, `action_unavailable`,
+    // `create_eq_preset_unavailable`, a `lock_reason` helper), its tests left out.
+    const src = new URL("../../../crates/dacctl-core/src/", import.meta.url);
+    const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".rs"));
+    const literal = /"((?:[^"\\]|\\[\s\S])*)"/.source;
+    const patterns = [new RegExp(`(?:\\bSome|\\.then_some)\\(\\s*${literal}`, "g"), new RegExp(`:\\s*&(?:'static\\s+)?str\\s*=\\s*${literal}`, "g")];
+    const reasons = new Set<string>();
+    for (const file of files) {
+      const code = readFileSync(new URL(file, src), "utf8").split("#[cfg(test)]")[0];
+      if (!/fn (?:unavailable|action_unavailable|create_eq_preset_unavailable|lock_reason)\(/.test(code)) continue;
+      for (const pattern of patterns) {
+        for (const [, text] of code.matchAll(pattern)) reasons.add(text.replace(/\\\n\s*/g, ""));
+      }
+    }
+    // The default of `create_eq_preset_unavailable` and the DX1 II's are among them.
+    expect(reasons).toContain("this device does not create EQ presets");
+    expect(reasons).toContain("the DX1 II is still sending its state after connecting; wait a few seconds");
+    expect(reasons).toContain("Gain cannot be changed while HP output is off");
+    expect(reasons.size).toBeGreaterThan(15);
+    const missing = [...reasons].filter((text) => !hasKoreanText(text) || !HANGUL.test(coreText(text, "ko")));
+    expect(missing).toEqual([]);
   });
 
   it("keeps names as the core labels them", () => {

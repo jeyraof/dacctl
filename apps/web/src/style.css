@@ -2387,6 +2387,34 @@ select {
   opacity: 0.6;
 }
 
+/* A card's label, and under it why only this control is locked (controls.ts `markLocked`). */
+.setting-head {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.setting-reason {
+  /* Wraps within the head rather than widening it, so the control stays beside the label. */
+  contain: inline-size;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+/* Why most settings are locked at once (main.ts `refreshLocks`): one line above them, in view while scrolling. */
+.lock-status {
+  position: sticky;
+  top: 8px;
+  z-index: 2;
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--raised);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+}
+
 /* −/+ buttons beside a range that steps as the device does (`Driver.step`). */
 .range:has(.range-step) {
   gap: 8px;
@@ -2658,6 +2686,9 @@ a {
 
   .content {
     padding: 20px 16px 32px;
+    /* The page scrolls here, not the content: no scroll container, so that the lock line sticks to the window. */
+    overflow-x: clip;
+    overflow-y: visible;
   }
 
   .notice {
@@ -2936,7 +2967,8 @@ a {
 }
 
 /* A device that dropped off USB as expected after a change: its page waits, locked, until it is back. */
-#device.reconnecting :is(#settings, #eq-slot) {
+#device.reconnecting #settings,
+#device.reconnecting ~ #eq-slot {
   opacity: 0.5;
   pointer-events: none;
 }

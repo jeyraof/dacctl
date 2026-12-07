@@ -3,6 +3,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { Driver, hidFilters, identify, type Update } from "../wasm/dacctl_wasm.js";
 import { findSimulator } from "../src/mocks/index.ts";
 import { MockD900Link, MockDx1IiLink, MockDx5IiLink, MockDx9DiscreteLink, MockE50IiLink, parseToppingFrame, SIMULATORS } from "../src/mocks/topping.ts";
+import { reasonSentence, sharedReason } from "../src/controls.ts";
+import { coreText } from "../src/core-text.ts";
 import { ExpectedReconnect } from "../src/reconnect.ts";
 import { hex, type LogEntry, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
@@ -646,6 +648,34 @@ describe("Session with a TOPPING DX1 II", () => {
     expect(standby.filter((t) => t === "22 33 20 01 01 71 00 00 00 00 02 1D C9 66 77 00")).toHaveLength(3);
     expect(standby.filter((t) => t.startsWith("22 33 20 0C "))).toHaveLength(12);
     expect(session.driver.value("power")).toBe(0);
+    await session.close();
+  });
+
+  it("gives most controls one reason while connecting and in standby, and the gain its own with HP off", async () => {
+    const { session } = connectDx1Ii();
+    const d = session.driver;
+    // As the page asks (main.ts `refreshLocks`): every setting and action.
+    const reasons = () => [...d.model.settings.map((s) => d.unavailable(s.key)), ...d.actions().map((a) => d.actionUnavailable(a.key))];
+    const init = session.init();
+    // While the device still sends its state after the connect: one line above the settings.
+    let settling: string | undefined;
+    for (let i = 0; i < 100 && settling === undefined; i++) {
+      await vi.advanceTimersByTimeAsync(50);
+      settling = [sharedReason(reasons())].find((r) => r?.includes("still sending"));
+    }
+    expect(settling).toBe("the DX1 II is still sending its state after connecting; wait a few seconds");
+    expect(reasonSentence(coreText(settling!, "ko"))).toBe("DX1 II가 연결 직후 상태를 보내는 중이에요. 몇 초 뒤에 바꿀 수 있어요.");
+    await settle(init);
+    expect(sharedReason(reasons())).toBeUndefined();
+    // HP off (LO + OPT): only the gain is locked, and says why in its card.
+    await settle(session.set("output", 5));
+    expect(d.unavailable("gain")).toBe("Gain cannot be changed while HP output is off");
+    expect(reasons().filter((r) => r !== undefined)).toEqual(["Gain cannot be changed while HP output is off"]);
+    expect(sharedReason(reasons())).toBeUndefined();
+    // Standby: all but the power switch.
+    await settle(session.set("power", 0));
+    expect(sharedReason(reasons())).toBe("the DX1 II is in standby; power it on first");
+    expect(d.unavailable("power")).toBeUndefined();
     await session.close();
   });
 

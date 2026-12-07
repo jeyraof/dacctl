@@ -282,7 +282,7 @@ const TEXTS_KO: Readonly<Record<string, string>> = {
     "고정 0 dB가 활성화되어 있습니다. 이 씬을 불러오면 즉시 최대 볼륨으로 출력됩니다. 음소거 상태는 저장되지 않습니다.",
   Save: "저장",
   "the DX1 II has not said yet which commands it speaks": "DX1 II가 아직 명령 체계를 알려 주지 않았어요",
-  "the DX1 II is still sending its state after connecting; wait a few seconds": "DX1 II가 연결 직후의 상태를 아직 보내는 중이에요. 몇 초만 기다려 주세요",
+  "the DX1 II is still sending its state after connecting; wait a few seconds": "DX1 II가 연결 직후 상태를 보내는 중이에요. 몇 초 뒤에 바꿀 수 있어요",
   "the DX1 II's PEQ configs have not arrived yet": "DX1 II의 PEQ 설정을 아직 받지 못했어요",
   "the DX1 II keeps up to 3 PEQ configs and cannot delete one; overwrite one of them instead": "DX1 II는 PEQ 설정을 3개까지 두고 지울 수 없어요. 대신 그중 하나를 덮어쓰세요",
   "the DX1 II has not reported its PEQ config yet": "DX1 II가 아직 PEQ 설정을 알려 주지 않았어요",

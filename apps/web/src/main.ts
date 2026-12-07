@@ -23,7 +23,7 @@ import {
   noDeviceNotice,
   openFailedNotice,
 } from "./connect-text.ts";
-import { type ActionControl, type Control, createAction, createControl } from "./controls.ts";
+import { type ActionControl, type Control, createAction, createControl, reasonSentence, sharedReason } from "./controls.ts";
 import { actionLabel, choiceLabel, confirmText, coreText, sectionLabel, unsupportedText, warningText } from "./core-text.ts";
 import { createDeviceList, deviceImage, verifiedMark } from "./devices.ts";
 import { createEqPanel, EQ_PANEL_SETTINGS, type EqPanel } from "./eq.ts";
@@ -292,19 +292,35 @@ ui.logToggle.addEventListener("click", () => showLog(!logOpen));
 // Session lifecycle
 
 /**
+ * Why most of the settings are locked at once (`sharedReason`: standby, busy, still connecting, reconnecting),
+ * said once above them and kept in view, instead of in every card.
+ */
+const lockStatus = Object.assign(document.createElement("p"), { className: "notice lock-status", hidden: true });
+lockStatus.setAttribute("role", "status");
+ui.settings.before(lockStatus);
+
+function showLockStatus(text: string | null): void {
+  lockStatus.hidden = text === null;
+  lockStatus.textContent = text ?? "";
+}
+
+/**
  * Greys out what the device would not take now (`Driver.unavailable` and its kin), as the official apps do:
- * after every update and every change, since any of them can change what is locked.
+ * after every update and every change, since any of them can change what is locked. A reason most controls
+ * share goes in the line above them; the others show in their cards.
  */
 function refreshLocks(current: Active): void {
   const driver = current.session.driver;
-  for (const [key, control] of current.controls) {
-    const reason = driver.unavailable(key);
-    control.lock(reason === undefined ? undefined : coreText(reason), (value) => driver.choiceUnavailable(key, value));
+  const controls = [...current.controls].map(([key, control]) => ({ key, control, reason: driver.unavailable(key) }));
+  const actions = [...current.actions].map(([key, action]) => ({ action, reason: driver.actionUnavailable(key) }));
+  const shared = sharedReason([...controls, ...actions].map((c) => c.reason));
+  const text = (reason: string | undefined) => (reason === undefined ? undefined : coreText(reason));
+  for (const { key, control, reason } of controls) {
+    control.lock(text(reason), (value) => driver.choiceUnavailable(key, value), reason !== shared);
   }
-  for (const [key, action] of current.actions) {
-    const reason = driver.actionUnavailable(key);
-    action.lock(reason === undefined ? undefined : coreText(reason));
-  }
+  for (const { action, reason } of actions) action.lock(text(reason), reason !== shared);
+  // While it reconnects, the line says so (`showReconnecting`).
+  if (!ui.device.classList.contains("reconnecting")) showLockStatus(shared === undefined ? null : reasonSentence(coreText(shared)));
 }
 
 function applyUpdates(updates: Update[]): void {
@@ -363,6 +379,7 @@ function showReconnecting(on: boolean): void {
   ui.device.classList.toggle("reconnecting", on);
   ui.settings.inert = on;
   ui.eqSlot.inert = on;
+  if (on) showLockStatus(t("device.reconnecting"));
 }
 
 /**
@@ -637,6 +654,7 @@ async function stop(): Promise<void> {
   if (!current) return;
   active = null;
   showReconnecting(false);
+  showLockStatus(null);
   await current.session.close().catch(() => undefined);
   ui.device.hidden = true;
   ui.eqSlot.replaceChildren();
