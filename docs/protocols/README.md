@@ -195,6 +195,24 @@ PID를 모르는 모델은 product string으로 찾지만, 장치 선택 창의 
 | GM01 Pro | USB HID (2.4 GHz 수신기) | [moondrop/gm01-pro.md](moondrop/gm01-pro.md) | L2 구현 (공식 웹앱 1.11.2 기준: 무선 게이밍 헤드셋, 10밴드 PEQ와 필터 종류, 자동 프리게인, 장치에 저장, 단계마다 헤드셋 연결 확인) | Unverified |
 | GM01 | USB HID (2.4 GHz 수신기) | [moondrop/gm01.md](moondrop/gm01.md) | L2 구현 (GM01 Pro와 같음) | Unverified |
 
+### Fosi Audio
+
+프로토콜: [Fosi Audio XMOS HID](fosi/hid.md). 코어: `crates/dacctl-core/src/devices/fosi/`.
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| DS3 | USB HID | [fosi/ds3.md](fosi/ds3.md) | L2 구현 (공식 웹앱 기준: 볼륨, 게인, 디지털 필터, 업샘플링, LED, EQ 켬/끔, 모드, 8밴드 PEQ Custom1–3, 전체 게인. 응답은 기능 리포트) | Unverified |
+| C1 | USB HID | [fosi/c1.md](fosi/c1.md) | L2 구현 (공식 웹앱 기준: 볼륨, 게인, 마이크 켬/끔·볼륨·모니터·소음 감소. 게임 엔진·음성 변조·EQ는 뺌) | Unverified |
+| ZH3 | USB HID | [fosi/zh3.md](fosi/zh3.md) | L2 구현 (공식 웹앱 기준: EQ 켬/끔, 프리셋 ROCK·VOCAL·BASS·TREBLE·CLEAR·SOFT·Custom, 커스텀 슬롯의 8밴드 PEQ와 전체 게인·저장. 볼륨·필터는 공식 화면에 없어 뺌. product string으로만 식별) | Unverified |
+| ZH1 | USB HID | [fosi/zh1.md](fosi/zh1.md) | L2 구현 (공식 웹앱 기준: 볼륨, RCA 게인, 출력, 디지털 필터, 화면 밝기·꺼짐 시간, EQ 켬/끔, 프리셋, 사용자 모드 PEQ 1–3의 8밴드 PEQ와 전체 게인. 설정은 `55 AA` PARAMETER 프레임. 조명·AI PEQ·룸 보정·펌웨어 업데이트는 뺌) | Unverified |
+
+지원하지 않는 모델:
+
+| 모델 | 이유 | 출처 |
+| --- | --- | --- |
+| MD3 (뒷면 화면이 있는 휴대용 DAC) | 공식 웹앱의 MD3 화면은 장치 화면에 넣을 사진을 자르고 변환해 파일로 내보내는 도구일 뿐, 장치에 아무것도 보내지 않고 오디오 설정이 없습니다. USB ID와 product string도 공식 웹앱에 없습니다 | 공식 웹앱 정적 분석 (번들 `index-BFhAKBy3.js`의 `Md3View`와 문구 묶음, 2026-12-07) |
+| C3 (StepSense 게이밍 사운드카드·DAC·앰프) | 공식 웹앱은 볼륨·게인·필터를 쓰지 않습니다 (장치의 슬라이더). 펌웨어마다 화면이 셋이고, EQ는 USB 모드(UAC 2.0만)와 게임 모드(켜고 끌 때 장치가 다시 연결되기도 함)에 묶여 있으며, 연결할 때 값을 다시 쓰고, 마이크 스위치는 UAC 1.0에서만 다시 읽지 않고 씁니다. 안전하게 내놓을 부분이 없습니다 ([공통 문서](fosi/hid.md#c3-지원하지-않음)) | 공식 웹앱 정적 분석 (번들 `index-BFhAKBy3.js`의 `c3Store`, `C3View`, `C3PageContent`, `C3PageContentV141`, `C3NextPage`, 2026-12-07) |
+
 ## 공통 프로토콜 문서
 
 - [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite, DC07 Pro, DC07 Ultra, DC-Nunchaku가 쓰는 8바이트 HID 프로토콜
@@ -207,6 +225,7 @@ PID를 모르는 모델은 product string으로 찾지만, 장치 선택 창의 
 - [MOONDROP HID](moondrop/hid.md): MOONDROP HUB가 MOONRIVER3, DAWN PRO 2, FREEDSP PRO, FreeDSP Mini, DHA15 등에 쓰는 리포트 `0x4B` 프로토콜 (WalkPlay HID에서 갈라진 형태, 패딩한 프레임, EQ 번호와 자동 프리게인)
 - [MOONDROP KTMicro 레지스터](moondrop/ktmicro.md): MOONDROP HUB가 CHU II DSP, OLD FASHIONED에 쓰는 리포트 `0x4B`의 10바이트 레지스터 프레임 (밴드 레지스터 `0x26` ~ `0x2F` 읽기·쓰기와 저장만)
 - [MOONDROP 파라미터 HID](moondrop/param-hid.md): MOONDROP HUB가 MM3A 스피커와 Gaming Maestro 헤드셋(GM01 Pro, GM01)에 쓰는 같은 계열의 프로토콜 (밴드 값만 보내고 계수는 장치가 계산, 스피커의 펌웨어 조건, 헤드셋의 단계별 연결 확인)
+- [Fosi Audio XMOS HID](fosi/hid.md): Fosi Audio DS3, C1, ZH3, ZH1 (그리고 같은 프레임을 쓰는 C3)의 프로토콜 (`77 <명령>` 63바이트 출력 리포트 `0x01`, 응답은 기능 리포트 `0x01`. ZH1의 설정은 `55 AA` PARAMETER 프레임, 응답은 입력 리포트)
 
 ## 작성 규칙
 

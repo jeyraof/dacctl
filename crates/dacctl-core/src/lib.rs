@@ -12,6 +12,9 @@
 //!    and resend it up to [`Request::retries`] times. Then wait [`Request::settle_ms`] before the next one,
 //!    and send whatever [`Driver::take_requests`] returns before the remaining requests.
 //!    [`Packet::HidOutputPadded`] data is zero-padded to the device's output report length first.
+//!    When the reply is a feature report ([`Request::feature_report_id`]), read that feature report after
+//!    sending, again until [`Request::is_reply`] accepts it or the timeout passes, and pass each read,
+//!    without its report id prefix ([`Request::feature_data`]), to [`Driver::handle_input`].
 //! 3. Pass **every** input report, with its report id, to [`Driver::handle_input`], whether or not a
 //!    request is waiting.
 //! 4. Once the init requests are done, send what [`Driver::keepalive`] returns every

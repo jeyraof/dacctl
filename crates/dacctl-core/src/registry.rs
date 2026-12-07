@@ -1,4 +1,4 @@
-use crate::devices::{fiio, ibasso, jcally, moondrop, nicehck, tanchjim, topping};
+use crate::devices::{fiio, fosi, ibasso, jcally, moondrop, nicehck, tanchjim, topping};
 use crate::model::{DeviceModel, UnsupportedModel};
 use crate::transport::{HidDeviceInfo, HidFilter, HidId};
 
@@ -12,6 +12,7 @@ static BRANDS: &[&[&DeviceModel]] = &[
     jcally::MODELS,
     tanchjim::MODELS,
     moondrop::MODELS,
+    fosi::MODELS,
 ];
 
 /// Every brand's list of models it does not support, in the same brand order. Also kept per brand.
@@ -23,6 +24,7 @@ static UNSUPPORTED: &[&[&UnsupportedModel]] = &[
     jcally::UNSUPPORTED,
     tanchjim::UNSUPPORTED,
     moondrop::UNSUPPORTED,
+    fosi::UNSUPPORTED,
 ];
 
 /// Devices that no driver may open, whatever they are called: firmware bootloaders and repair modes that
@@ -83,17 +85,29 @@ fn identify_among<'a>(
     whole.or_else(|| NAME_RULES.iter().find_map(|rule| rule(info)))
 }
 
+/// USB vendor ids that many brands' devices use (`0x152A` is Thesycon's, whose USB audio stack many
+/// XMOS-based DACs ship with; Fosi Audio also uses `0x152B`). The picker asks for the models' own products
+/// there, never for the whole vendor, so that it does not list every other brand's DAC.
+static SHARED_VENDORS: &[u16] = &[0x152A, 0x152B];
+
 /// Filters for the platform's HID picker (for example WebHID `requestDevice`): every vendor in the
-/// models' `hid_ids`, and the models' `name_filters`. Sorted, without duplicates or filters that a
-/// vendor-wide one already covers.
+/// models' `hid_ids` (only the listed products for a [`SHARED_VENDORS`] vendor), and the models'
+/// `name_filters`. Sorted, without duplicates or filters that a vendor-wide one already covers.
 pub fn hid_filters() -> Vec<HidFilter> {
     filters_among(models())
 }
 
+fn picker_filter(id: &HidId) -> HidFilter {
+    if SHARED_VENDORS.contains(&id.vendor_id) {
+        HidFilter::product(id.vendor_id, id.product_id)
+    } else {
+        HidFilter::vendor(id.vendor_id)
+    }
+}
+
 fn filters_among<'a>(models: impl Iterator<Item = &'a DeviceModel>) -> Vec<HidFilter> {
-    let mut filters: Vec<HidFilter> = models
-        .flat_map(|m| m.hid_ids.iter().map(|h| HidFilter::vendor(h.vendor_id)).chain(m.name_filters.iter().copied()))
-        .collect();
+    let mut filters: Vec<HidFilter> =
+        models.flat_map(|m| m.hid_ids.iter().map(picker_filter).chain(m.name_filters.iter().copied())).collect();
     filters.sort_unstable();
     filters.dedup();
     let vendors: Vec<u16> = filters.iter().filter(|f| f.product_id.is_none()).map(|f| f.vendor_id).collect();
@@ -333,17 +347,30 @@ mod tests {
         for vendor_id in [0x0661, 0x2972, 0x2FC6, 0x3302, 0x35D8] {
             assert!(filters.contains(&HidFilter::vendor(vendor_id)));
         }
+        // Vendor ids many brands share are asked for product by product.
+        for &vendor_id in SHARED_VENDORS {
+            assert!(!filters.contains(&HidFilter::vendor(vendor_id)));
+        }
     }
 
     #[test]
     fn picker_filters_drop_products_a_vendor_filter_covers() {
         // The WalkPlay PIDs of the FiiO app's list are covered by NiceHCK's vendor id; the CSR one is not.
+        // Thesycon's vendor id (0x152A), and 0x152B, are never asked for as a whole.
         assert_eq!(
             filters_among(with_by_name()),
             [
                 HidFilter::vendor(0x0661),
                 HidFilter::product(0x0A12, 0x4007),
+                HidFilter::product(0x152A, 0x26C1),
+                HidFilter::product(0x152A, 0x27C1),
+                HidFilter::product(0x152A, 0x80D5),
                 HidFilter::product(0x152A, 0x8750),
+                HidFilter::product(0x152A, 0x889B),
+                HidFilter::product(0x152A, 0x8988),
+                HidFilter::product(0x152A, 0x8989),
+                HidFilter::product(0x152B, 0x26C1),
+                HidFilter::product(0x152B, 0x27C1),
                 HidFilter::vendor(0x2972),
                 HidFilter::vendor(0x2FC6),
                 HidFilter::product(0x31B2, 0x0111),
