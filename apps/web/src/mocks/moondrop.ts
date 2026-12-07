@@ -16,7 +16,7 @@ export const SIMULATORS: Simulators = {
   "moondrop.mm3a": { create: () => new MockMoondropParamLink({ kind: "speaker", bands: 8, index: 0, indexes: MM3A_INDEXES }) },
   // The headset linked to its receiver; `setLinked(false)` simulates it leaving.
   "moondrop.gm01-pro": { create: () => new MockMoondropParamLink({ kind: "headset", bands: 10 }) },
-  "moondrop.gaming-maestro": { create: () => new MockMoondropParamLink({ kind: "headset", bands: 10 }) },
+  "moondrop.gm01": { create: () => new MockMoondropParamLink({ kind: "headset", bands: 10 }) },
 };
 
 /** The FREEDSP PRO's and FreeDSP Mini's presets (0–4) and PEQ slot (7). */

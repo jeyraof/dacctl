@@ -102,7 +102,7 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 ### MOONDROP
 
 프로토콜: [MOONDROP HID](moondrop/hid.md) (`hid.rs`, 리포트 `0x4B`, 공식 웹앱 MOONDROP HUB). 코어: `crates/dacctl-core/src/devices/moondrop/`.
-프로토콜: [MOONDROP 파라미터 HID](moondrop/param-hid.md) (`param_hid.rs`, 같은 리포트와 프레임, 밴드 값만 보내고 계수는 장치가 계산): MM3A, GM01 Pro, Gaming Maestro.
+프로토콜: [MOONDROP 파라미터 HID](moondrop/param-hid.md) (`param_hid.rs`, 같은 리포트와 프레임, 밴드 값만 보내고 계수는 장치가 계산): MM3A, GM01 Pro, GM01.
 
 | 모델 | 전송 | 문서 | 단계 | 검증 |
 | --- | --- | --- | --- | --- |
@@ -113,7 +113,7 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | DHA15 | USB HID | [moondrop/dha15.md](moondrop/dha15.md) | L2 구현 (공식 웹앱 1.11.2 기준: 8밴드 PEQ와 필터 종류, 전체 게인, 자동 프리게인(쓰기만), 장치에 저장) | Unverified |
 | MM3A | USB HID | [moondrop/mm3a.md](moondrop/mm3a.md) | L2 구현 (공식 웹앱 1.11.2 기준: 액티브 스피커, 장치 프리셋 4개(PEQ 겹치기), 8밴드 PEQ와 필터 종류, 자동 프리게인, 장치에 저장. 펌웨어 1.2.3 미만이면 EQ 없음) | Unverified |
 | GM01 Pro | USB HID (2.4 GHz 수신기) | [moondrop/gm01-pro.md](moondrop/gm01-pro.md) | L2 구현 (공식 웹앱 1.11.2 기준: 무선 게이밍 헤드셋, 10밴드 PEQ와 필터 종류, 자동 프리게인, 장치에 저장, 단계마다 헤드셋 연결 확인) | Unverified |
-| Gaming Maestro (GM01) | USB HID (2.4 GHz 수신기) | [moondrop/gaming-maestro.md](moondrop/gaming-maestro.md) | L2 구현 (GM01 Pro와 같음) | Unverified |
+| GM01 | USB HID (2.4 GHz 수신기) | [moondrop/gm01.md](moondrop/gm01.md) | L2 구현 (GM01 Pro와 같음) | Unverified |
 
 ## 공통 프로토콜 문서
 

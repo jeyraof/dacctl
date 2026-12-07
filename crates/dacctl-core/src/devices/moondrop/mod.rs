@@ -7,7 +7,7 @@ pub mod dawn_pro_2;
 pub mod dha15;
 pub mod freedsp_mini;
 pub mod freedsp_pro;
-pub mod gaming_maestro;
+pub mod gm01;
 pub mod gm01_pro;
 pub mod hid;
 pub mod mm3a;
@@ -30,7 +30,7 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &dha15::DHA15,
     &mm3a::MM3A,
     &gm01_pro::GM01_PRO,
-    &gaming_maestro::GAMING_MAESTRO,
+    &gm01::GM01,
 ];
 
 /// MOONDROP models dacctl does not support, with the reason, in the order the web app lists them. None yet;

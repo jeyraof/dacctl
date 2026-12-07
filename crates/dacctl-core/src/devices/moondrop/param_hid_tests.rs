@@ -1,6 +1,6 @@
 //! Tests of the MOONDROP parameter HID protocol layer.
 //!
-//! No MM3A or Gaming Maestro headset has been seen yet. Expected write frames are the bytes the official web
+//! No MM3A, GM01 Pro or GM01 has been seen yet. Expected write frames are the bytes the official web
 //! app MOONDROP HUB 1.11.2 builds, worked out from its encoders (`mt`, `vt`, the classes' `writeSinglePEQ`)
 //! re-implemented in JavaScript (docs/protocols/moondrop/param-hid.md); the expected pre-gains are the
 //! documented examples of the official app's automatic pre-gain (docs/protocols/moondrop/hid.md). Replies use
@@ -10,7 +10,7 @@
 use std::collections::VecDeque;
 
 use super::*;
-use crate::devices::moondrop::gaming_maestro::GAMING_MAESTRO_PROFILE;
+use crate::devices::moondrop::gm01::GM01_PROFILE;
 use crate::devices::moondrop::gm01_pro::GM01_PRO_PROFILE;
 use crate::devices::moondrop::mm3a::MM3A_PROFILE;
 use crate::eq::FilterType;
@@ -342,15 +342,15 @@ fn the_gm01_pro_reads_the_link_status_before_every_call() {
 }
 
 #[test]
-fn the_gaming_maestro_is_the_same_headset_class() {
-    let (d, sent, _) = connect(&GAMING_MAESTRO_PROFILE, &mut Sim::headset());
+fn the_gm01_is_the_same_headset_class() {
+    let (d, sent, _) = connect(&GM01_PROFILE, &mut Sim::headset());
     assert_eq!(sent.len(), 17);
     assert_eq!(d.eq().unwrap().bands.len(), 10);
 }
 
 #[test]
 fn an_unlinked_headset_gets_nothing_but_the_link_status_read() {
-    for profile in [&GM01_PRO_PROFILE, &GAMING_MAESTRO_PROFILE] {
+    for profile in [&GM01_PRO_PROFILE, &GM01_PROFILE] {
         let mut sim = Sim::headset();
         sim.linked = Some(false);
         let (mut d, sent, updates) = connect(profile, &mut sim);
@@ -591,7 +591,7 @@ fn only_documented_commands_ever_go_out() {
     // the update mode (0xFF), OTA frames (byte 1 0x4F), the band commit (0x0A), the global gain (0x03), the
     // SKU read (0x2C) or the receiver's firmware (0x0D).
     let mut all = Vec::new();
-    for profile in [&MM3A_PROFILE, &GM01_PRO_PROFILE, &GAMING_MAESTRO_PROFILE] {
+    for profile in [&MM3A_PROFILE, &GM01_PRO_PROFILE, &GM01_PROFILE] {
         let mut sim = if profile.reachability_check { Sim::headset() } else { Sim::speaker() };
         let (mut d, sent, _) = connect(profile, &mut sim);
         all.extend(data(&sent).into_iter().map(|f| (profile.model.id, f)));

@@ -1,7 +1,7 @@
 # MOONDROP GM01 Pro
 
 공통 프레임 형식, 명령, 응답 해석, 적용 순서는 [MOONDROP 파라미터 HID 공통 문서](param-hid.md)를 따릅니다. 이 문서는 GM01 Pro 고유의 값만 다룹니다.
-같은 계열의 [Gaming Maestro (GM01)](gaming-maestro.md)와 프로토콜과 설정이 같습니다.
+같은 계열의 [GM01](gm01.md)과 프로토콜과 설정이 같습니다.
 
 ## 요약
 

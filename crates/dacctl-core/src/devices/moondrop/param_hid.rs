@@ -1,7 +1,7 @@
 //! MOONDROP parameter HID: the MOONDROP devices whose band frames carry only frequency, Q, gain and filter
 //! type, the device computing its own filter coefficients. The official web app MOONDROP HUB drives two
 //! classes this way: the MM3A desktop speakers, and the wireless gaming headsets of the Gaming Maestro
-//! series (GM01 Pro, Gaming Maestro) through their 2.4 GHz receiver.
+//! series (GM01 Pro, GM01) through their 2.4 GHz receiver.
 //!
 //! Spec: `docs/protocols/moondrop/param-hid.md`, model docs under `docs/protocols/moondrop/`.
 //!

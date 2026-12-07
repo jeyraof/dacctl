@@ -145,7 +145,7 @@ describe("Session with a MOONDROP HID device", () => {
       "moondrop.dha15",
       "moondrop.mm3a",
       "moondrop.gm01-pro",
-      "moondrop.gaming-maestro",
+      "moondrop.gm01",
     ]);
     for (const id of ids) {
       const simulator = findSimulator(id)!;
