@@ -174,6 +174,13 @@ pub trait Driver: Send {
         None
     }
 
+    /// An input report as a log shows it, for reports that carry something users should not paste into a public
+    /// report, such as a serial number: the report with those bytes replaced (zeroed, say). `None`: the report as
+    /// it is (most). The driver still gets the report as it came ([`Driver::handle_input`]).
+    fn log_redact(&self, _report_id: u8, _report: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
     /// One-shot commands the device offers, such as recalling a scene. Empty for most devices.
     fn actions(&self) -> &'static [ActionSpec] {
         &[]

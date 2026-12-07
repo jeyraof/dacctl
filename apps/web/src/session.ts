@@ -50,6 +50,9 @@ const CLOSE_MS = 500;
 /** How often a feature report is read again while it is not yet the reply (`readFeatureReply`). */
 const FEATURE_POLL_MS = 20;
 
+/** Follows a report logged with bytes hidden (`Driver.logRedact`). */
+const HIDDEN_NOTE = " (private data hidden)";
+
 /**
  * How often the log sums up the routine traffic it leaves out (see `Quiet`) while nothing else is logged. A
  * connected device then adds about two lines a minute, so the 1000-line log keeps hours of history.
@@ -126,6 +129,9 @@ interface WaitingSet {
  *   a row after the first, and keepalive ticks whose requests and replies repeat the last ones logged (replies
  *   compared without what changes on its own, `Driver.logKey`). Anything else is logged in full. The driver
  *   still gets every report.
+ * - A report that carries private data, such as a serial number, is logged with those bytes hidden
+ *   (`Driver.logRedact`); the driver gets it as it came.
+ * - Closing sends the driver's close requests (`Driver.closeRequests`) before the link closes.
  */
 export class Session {
   private queue: Promise<unknown> = Promise.resolve();
@@ -243,7 +249,8 @@ export class Session {
   /**
    * Sends the driver's close requests (`Driver.closeRequests`, such as the official app's "end session" command) in
    * order, without waiting for replies, and gives up after `CLOSE_MS` in all. Errors are ignored: the device may be
-   * gone already.
+   * gone already. Each is logged once `sendReport` took it: since a failure here is not logged, a line written
+   * before would claim a command that never reached a device already gone.
    */
   private async sendCloseRequests(): Promise<void> {
     // Stand-in drivers in tests may not have it.
@@ -252,8 +259,8 @@ export class Session {
     const send = async () => {
       for (const request of requests) {
         const data = this.payload(request);
-        this.log("tx", frame(request.reportId, data));
         await this.link.sendReport(request.reportId, data);
+        this.log("tx", frame(request.reportId, data));
       }
     };
     await Promise.race([send().catch(() => undefined), sleep(CLOSE_MS)]);
@@ -405,7 +412,11 @@ export class Session {
 
   /** Logs a report from the device and passes it to the driver. */
   private deliver(reportId: number, data: Uint8Array, note = ""): void {
-    this.logInput(reportId, data, note);
+    // What users should not paste into a public report, such as a serial number, is logged hidden
+    // (`Driver.logRedact`); the driver gets the report as it came.
+    const hidden = this.driver.logRedact?.(reportId, data);
+    if (hidden) this.logInput(reportId, hidden, `${note}${HIDDEN_NOTE}`);
+    else this.logInput(reportId, data, note);
     const updates = this.driver.handleInput(reportId, data);
     if (updates.length > 0) this.events.onUpdates?.(updates);
   }

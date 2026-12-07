@@ -50,6 +50,7 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | `Driver::confirmation(id, value)`, `Driver::action_confirmation(id, value)` | 위험한 변경 전에 물을 문구 (공식 앱의 경고 문구, 예: 고정 0 dB). 웹앱은 `confirm()`으로 묻고, 볼륨을 한 번에 10 dB 넘게 올릴 때도 따로 묻습니다 (안전 추가) |
 | `Driver::unavailable(id)`, `Driver::choice_unavailable(id, value)`, `Driver::action_unavailable(id)` | 지금 바꿀 수 없는 설정·선택지·동작과 그 이유 (공식 앱의 잠금: 대기, 장치 메뉴, 고정 0 dB, HP 꺼짐 등). `set`도 같은 이유로 거절. 웹앱은 업데이트·변경마다 다시 물어 회색으로 표시 |
 | `Driver::log_key(report_id, report)` | Protocol log가 반복되는 교환을 셀 때 비교할 리포트 모양: 스스로 바뀌는 부분(순번과 그 CRC)을 지운 것. 기본은 `None`(리포트 그대로) |
+| `Driver::log_redact(report_id, report)` | Protocol log에 적을 리포트 모양: 공개 이슈에 붙이면 안 되는 값(시리얼 번호 등)을 바꾼 것(예: 0으로). 러너는 그 바이트와 "(private data hidden)"을 적고, 드라이버에는 원래 리포트를 넘김. 기본은 `None`(리포트 그대로). 예: TOPPING D900 `0x7133` 응답 |
 | `Driver::reconnect_after(id, value)`, `AfterAction::Reconnect` | 이 변경(동작) 뒤 장치가 USB에서 빠졌다가 다시 나타남(`Reconnect`: 끊김을 기다릴 시간 `watch_ms`, 돌아오기를 기다릴 시간 `timeout_ms`). 예: TOPPING DX1 II를 대기에서 깨우면 다시 열거됨. 그 요청은 응답을 기다리지 않음. `set` 전에 물음 |
 | `Driver::step(id, value, up)` | 장치의 −/+ 단계가 고르지 않은 설정(DX1 II 볼륨: −10 dB까지 1 dB, 그 위 0.5 dB)의 다음 값. 있으면 웹앱이 −/+ 버튼을 그림 |
 | `Driver::eq_preset_name`, `rename_eq_preset`, `create_eq_preset` (+ `eq_preset_name_max`, `creates_eq_presets`, `create_eq_preset_unavailable`) | 장치가 저장하는 EQ 프리셋의 이름(EQ 패널 선택지에 "EQ1: 이름"), 이름 바꾸기, 새 프리셋 만들기 |
@@ -101,6 +102,7 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
   - **센 것은 한 줄로:** 다른 줄을 적기 전, 연결을 닫을 때, 아무것도 적지 않은 채 30초(`QUIET_SUMMARY_MS`)가 지날 때 `(N keepalives with the same reply, M more all-zero reports)` 한 줄을 적습니다.
   - 이유: TOPPING DX1 II는 보낼 것이 없을 때 16 ms마다 0 리포트를 보내고 하트비트마다 되풀이를, 마이크 상태 읽기마다 4프레임을 보내서, 그대로 적으면 1초에 몇 줄씩 쌓여 로그(1000줄)에서 연결 기록이 몇 분 만에 밀려납니다. 줄이면 쉬는 동안 1분에 두 줄입니다.
   - 연결을 닫을 때 아직 keepalive 간격이 지나지 않은 교환은 "응답 없음"이라고 적지 않습니다.
+- **가릴 값은 로그에서 가립니다.** 드라이버가 `logRedact`로 바꾼 리포트를 돌려주면 그 바이트에 ` (private data hidden)`을 붙여 적습니다. 드라이버에는 원래 리포트를 넘깁니다. 사용자가 Protocol log를 공개 이슈에 붙이기 때문입니다 (TOPPING D900 시리얼 번호).
 - **예상된 다시 연결 ([`reconnect.ts`](../apps/web/src/reconnect.ts), `main.ts`의 `expectReconnect`).** 바꾸기 전에 `reconnectAfter`(동작은 `after: "reconnect"`)를 묻고, 있으면 그 장치를 지켜봅니다.
   `watchMs` 안에 같은 장치가 빠지면 끊김·"응답 없음"으로 알리지 않고 세션만 닫은 채 페이지를 잠그고 "다시 연결하는 중" 알림을 띄웁니다.
   같은 장치(WebHID: VID, PID, product string. 다시 열거되면 새 `HIDDevice`이고 일련번호는 보이지 않음)의 `connect` 이벤트가 오면 300, 1000, 2500, 5000 ms에 열어 보고(공식 TOPPING 웹앱의 간격), 열리면 처음 연결처럼 페이지를 다시 그리고 초기 조회를 합니다.

@@ -721,6 +721,13 @@ impl JsDriver {
         self.inner.log_key(report_id, report)
     }
 
+    /// An input report as a log shows it, with what should not be pasted into a public report (a serial number)
+    /// replaced, or `undefined` to show it as it is. Pass the report as it came to `handleInput` all the same.
+    #[wasm_bindgen(js_name = logRedact)]
+    pub fn log_redact(&self, report_id: u8, report: &[u8]) -> Option<Vec<u8>> {
+        self.inner.log_redact(report_id, report)
+    }
+
     /// One-shot commands the device offers, such as recalling a scene (may change as the device reports its
     /// firmware).
     #[wasm_bindgen(unchecked_return_type = "ActionSpec[]")]

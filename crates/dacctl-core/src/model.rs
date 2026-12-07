@@ -138,13 +138,14 @@ pub enum SettingId {
     MicMute,
     // E50 II
     /// The USB audio class the device enumerates as (UAC 2.0 or 1.0). Changing it makes the device drop off USB
-    /// and come back (TOPPING E50 II; dacctl expects the same of the DX5 II). Choices are per model.
+    /// and come back (TOPPING E50 II; dacctl expects the same of the DX5 II and the D900). Choices are per model.
     UacMode,
     /// When the device's Bluetooth receiver is on, such as always, only on the Bluetooth input, or never (or just
-    /// off and on, or the TOPPING DX5 II's off, on, and on for the Bluetooth input only). Choices are per model.
+    /// off and on, as on the TOPPING D900, or the TOPPING DX5 II's off, on, and on for the Bluetooth input only).
+    /// Choices are per model.
     BluetoothMode,
     /// `1` allows the aptX codec on the device's Bluetooth receiver (the E50 II's: aptX Adaptive; the DX5 II's:
-    /// aptX).
+    /// aptX; the D900's: aptX, and LDAC when off).
     BluetoothAptx,
     /// Read only: whether a Bluetooth source is connected. Codes are per model ([`SettingKind::Status`]).
     BluetoothConnected,
@@ -191,7 +192,7 @@ pub enum SettingId {
     /// Orientation or arrangement of the device's screen, such as normal or inverted. Choices are per model.
     ScreenMode,
     /// The device's power trigger: what switches it, and the equipment on its 12 V trigger, on and off, such as
-    /// an audio signal, a 12 V trigger input, or nothing (TOPPING DX9 Discrete, DX5 II: Signal, 12V, Off).
+    /// an audio signal, a 12 V trigger input, or nothing (TOPPING DX9 Discrete, DX5 II, D900: Signal, 12V, Off).
     /// Choices are per model.
     PowerTrigger,
     /// Whether the device keeps a volume per input, per output, or one for all. Choices are per model.
@@ -215,10 +216,15 @@ pub enum SettingId {
     SpdifMode,
     /// How readily the device's DC protection trips. Choices are per model.
     DcDetectSensitivity,
+    // D900
+    /// Which USB port the device uses (USB-B, USB-C, either). Choices are per model.
+    UsbSelect,
+    /// Read only: whether the device's own screen is on (`1`) or off (`0`).
+    ScreenAwake,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 96] = [
+    pub const ALL: [SettingId; 98] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -318,6 +324,9 @@ impl SettingId {
         SettingId::CrossfeedMemory,
         SettingId::SpdifMode,
         SettingId::DcDetectSensitivity,
+        // D900
+        SettingId::UsbSelect,
+        SettingId::ScreenAwake,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -422,6 +431,9 @@ impl SettingId {
             SettingId::CrossfeedMemory => "crossfeed_memory",
             SettingId::SpdifMode => "spdif_mode",
             SettingId::DcDetectSensitivity => "dc_detect_sensitivity",
+            // D900
+            SettingId::UsbSelect => "usb_select",
+            SettingId::ScreenAwake => "screen_awake",
         }
     }
 

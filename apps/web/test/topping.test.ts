@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Driver, hidFilters, identify, type Update } from "../wasm/dacctl_wasm.js";
 import { findSimulator } from "../src/mocks/index.ts";
-import { MockD900Link, MockDx1IiLink, parseToppingFrame, SIMULATORS } from "../src/mocks/topping.ts";
+import { MockDx1IiLink, parseToppingFrame, SIMULATORS } from "../src/mocks/topping.ts";
 import { reasonSentence, sharedReason } from "../src/controls.ts";
 import { coreText } from "../src/core-text.ts";
 import { ExpectedReconnect } from "../src/reconnect.ts";
@@ -22,114 +22,7 @@ async function settle<T>(work: Promise<T>): Promise<T> {
   return work;
 }
 
-const HEARTBEAT = 0x7134;
-
-// The DX5 II's tests are in topping-dx5-ii.test.ts.
-
-function connectD900(setup: (link: MockD900Link) => void = () => undefined) {
-  const link = new MockD900Link();
-  setup(link);
-  const updates: Update[] = [];
-  const session = new Session(link, new Driver("topping.d900"), { onUpdates: (u) => updates.push(...u) });
-  const frames = () => link.sent.map((data) => parseToppingFrame(data)!);
-  /** What was sent, without the heartbeats that go out while time advances. */
-  const sent = () => link.sent.filter((data) => parseToppingFrame(data)?.cmd !== HEARTBEAT);
-  return { link, session, updates, frames, sent };
-}
-
-describe("Session with a TOPPING D900", () => {
-  it("connects in the official controller's order and reads the settings and the PEQ configs", async () => {
-    const { link, session, frames } = connectD900((l) => (l.busyConnects = 1));
-    expect(await settle(session.init())).toBe(0);
-    expect(frames().map((f) => f.cmd)).toEqual([0x7144, 0x1101, 0x1101, 0x1120, 0x710c, 0x1106]);
-    // The controller's frames are frame 0 of 1; the PEQ read keeps the shared path's 01 01.
-    expect(hex(link.sent[0])).toBe("22 33 20 01 00 71 44 00 00 00 00 00 00 66 77 00");
-    expect(hex(link.sent[1])).toBe("22 33 20 01 00 11 01 00 00 00 02 00 00 66 77 00");
-    expect(hex(link.sent[5])).toBe("22 33 20 01 01 11 06 00 00 00 00 00 00 66 77 00");
-    const d = session.driver;
-    expect(d.firmware).toBe("1.52");
-    for (const spec of d.model.settings) expect(d.value(spec.key), spec.key).toBeDefined();
-    expect([d.value("input"), d.value("gain"), d.value("balance"), d.value("eq_preset")]).toEqual([0, 1, 0, 1]);
-    const eq = d.eq()!;
-    expect(eq.bands).toHaveLength(10);
-    expect([eq.preset, eq.preampDb]).toEqual([1, -3]);
-    expect(eq.bands[0]).toEqual({ freqHz: 105, q: 0.707, gainDb: 3, filter: "low_shelf" });
-  });
-
-  it("keeps a heartbeat every 5 s as frame 0 of 1", async () => {
-    const { link, session } = connectD900();
-    await settle(session.init());
-    const before = link.heartbeats;
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(link.heartbeats - before).toBe(2);
-    expect(hex(link.sent.at(-1)!)).toBe("22 33 20 01 00 71 34 00 00 00 01 00 00 66 77 00");
-    await session.close();
-  });
-
-  it("writes a setting and takes the device's result frame", async () => {
-    const { link, session, sent } = connectD900();
-    await settle(session.init());
-    await settle(session.set("balance", -25));
-    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 00 71 16 FF FF FF E7 00 00 66 77 00");
-    expect(link.words[17] | 0).toBe(-25);
-    expect(session.driver.value("balance")).toBe(-25);
-  });
-
-  it("keeps the device's value when it refuses a write", async () => {
-    const { link, session, updates } = connectD900((l) => (l.resultStatus = 1));
-    await settle(session.init());
-    await settle(session.set("home_screen", 2));
-    expect(link.words[14]).toBe(0);
-    expect(session.driver.value("home_screen")).toBe(0);
-    expect(updates.some((u) => u.type === "warning" && u.text.includes("refused"))).toBe(true);
-  });
-
-  it("does not change the input while the device switches inputs by itself", async () => {
-    const { link, session } = connectD900((l) => (l.words[27] = 0));
-    await settle(session.init());
-    await expect(settle(session.set("input", 3))).rejects.toThrow("auto");
-    expect(link.words[11]).toBe(0);
-  });
-
-  it("saves an EQ into the selected config the way the official app does", async () => {
-    const { link, session, sent } = connectD900();
-    await settle(session.init());
-    const eq = session.driver.eq()!;
-    eq.bands[2] = { freqHz: 21_000, q: 12, gainDb: -3.5 };
-    eq.preampDb = 3;
-    const sentBefore = sent().length;
-    await settle(session.setEq(eq));
-    const frames = sent().slice(sentBefore).map((data) => parseToppingFrame(data)!);
-    expect(frames).toHaveLength(114);
-    expect(frames.every((f) => f.total === 1 && f.cur === 0)).toBe(true);
-    expect([frames[0].cmd, frames[0].data]).toEqual([0x9c01, Math.round(10 ** (3 / 20) * 0x2000000)]);
-    const stored = link.configs[1];
-    expect(stored.bandsL[2]).toEqual({ enabled: true, type: 1, gain: -35, freq: 21_000, q: 120_000 });
-    expect(stored.bandsR[2]).toEqual(stored.bandsL[2]);
-    // The low shelf and the hidden 11th band are written back as they were.
-    expect(stored.bandsL[0]).toEqual({ enabled: true, type: 4, gain: 30, freq: 105, q: 7070 });
-    expect(stored.bandsL[10]).toEqual({ enabled: false, type: 1, gain: 0, freq: 632, q: 7070 });
-    expect(stored.name).toBe("Warm");
-  });
-
-  it("switches the PEQ config and shows its EQ", async () => {
-    const { link, session, sent } = connectD900();
-    await settle(session.init());
-    await settle(session.set("eq_preset", 0));
-    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 00 11 0E 00 00 00 00 00 00 66 77 00");
-    expect(link.words[48]).toBe(0);
-    expect(session.driver.eq()).toMatchObject({ preset: 0, preampDb: 0 });
-    await expect(settle(session.set("eq_preset", 2))).rejects.toThrow("no PEQ config");
-  });
-
-  it("controls nothing when the capability block is not the official one", async () => {
-    const { session, frames, updates } = connectD900((l) => (l.capabilities[0] = 1));
-    await settle(session.init());
-    expect(frames().map((f) => f.cmd)).toEqual([0x7144]);
-    expect(updates.some((u) => u.type === "warning" && u.text.includes("V1.52"))).toBe(true);
-    await expect(settle(session.set("mute", 1))).rejects.toThrow("firmware");
-  });
-});
+// The DX5 II's tests are in topping-dx5-ii.test.ts, the D900's in topping-d900.test.ts.
 
 describe("TOPPING identification", () => {
   it("identifies the DX5 II by product name on 152A:8750 only", () => {
