@@ -842,11 +842,18 @@ impl JsDriver {
         self.inner.keepalive().map(|k| Keepalive { interval_ms: k.interval_ms, requests: k.requests })
     }
 
-    /// Requests to send when closing the device, before closing it (such as the official app's "end session"
-    /// command): once, without waiting for replies. Empty for most devices.
+    /// Requests to send when closing the device, before closing it, without waiting for replies (for example the
+    /// official app's "end session" command). Empty for most devices.
     #[wasm_bindgen(js_name = closeRequests)]
     pub fn close_requests(&self) -> Vec<DeviceRequest> {
         self.inner.close_requests().into_iter().map(DeviceRequest::from).collect()
+    }
+
+    // DX5 II
+    /// The name the device reports for itself (one it stores, such as its official app's "Model"), or `undefined`.
+    #[wasm_bindgen(getter, js_name = deviceName)]
+    pub fn device_name(&self) -> Option<String> {
+        self.inner.device_name()
     }
 }
 
@@ -907,6 +914,12 @@ impl DeviceRequest {
     #[wasm_bindgen(getter, js_name = expectsReply)]
     pub fn expects_reply(&self) -> bool {
         self.inner.reply.is_some()
+    }
+
+    /// Whether to go on, logging it, when the reply does not come in time (the device may leave it out).
+    #[wasm_bindgen(getter, js_name = replyOptional)]
+    pub fn reply_optional(&self) -> bool {
+        self.inner.reply_optional()
     }
 
     #[wasm_bindgen(getter, js_name = timeoutMs)]

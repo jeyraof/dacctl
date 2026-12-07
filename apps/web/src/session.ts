@@ -44,11 +44,11 @@ function frame(reportId: number, bytes: Uint8Array): string {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** How long closing waits in all for the driver's close requests to go out (`Driver.closeRequests`). */
+const CLOSE_MS = 500;
+
 /** How often a feature report is read again while it is not yet the reply (`readFeatureReply`). */
 const FEATURE_POLL_MS = 20;
-
-/** How long `Session.close` waits for the driver's close requests to go out, in all. */
-const CLOSE_REQUESTS_MS = 500;
 
 /** Follows a report logged with bytes hidden (`Driver.logRedact`). */
 const HIDDEN_NOTE = " (private data hidden)";
@@ -131,7 +131,7 @@ interface WaitingSet {
  *   still gets every report.
  * - A report that carries private data, such as a serial number, is logged with those bytes hidden
  *   (`Driver.logRedact`); the driver gets it as it came.
- * - Closing sends the driver's close requests first (`Driver.closeRequests`).
+ * - Closing sends the driver's close requests (`Driver.closeRequests`) before the link closes.
  */
 export class Session {
   private queue: Promise<unknown> = Promise.resolve();
@@ -236,32 +236,34 @@ export class Session {
     if (this.closed) return;
     this.closed = true;
     this.stopKeepalive();
-    await this.sendCloseRequests();
-    this.stopInput();
     // A keepalive tick still going is settled (logged in full unless it repeated; one the close cuts short is not
     // said to have got no reply); then what was left out is summed up.
     this.endTick(this.tick !== null && Date.now() - this.tick.start <= this.keepaliveMs);
     this.sumUp(Date.now());
+    await this.sendCloseRequests();
+    this.stopInput();
     this.reply?.resolve(false);
     await this.link.close();
   }
 
   /**
-   * Sends the driver's close requests (`Driver.closeRequests`, such as the official app's "end session" command)
-   * before the link closes: one after another, each `sendReport` awaited, giving up after `CLOSE_REQUESTS_MS` in
-   * all. Errors are ignored: the device may already be gone. Each is logged once it went out.
+   * Sends the driver's close requests (`Driver.closeRequests`, such as the official app's "end session" command) in
+   * order, without waiting for replies, and gives up after `CLOSE_MS` in all. Errors are ignored: the device may be
+   * gone already. Each is logged once `sendReport` took it: since a failure here is not logged, a line written
+   * before would claim a command that never reached a device already gone.
    */
   private async sendCloseRequests(): Promise<void> {
+    // Stand-in drivers in tests may not have it.
     const requests = this.driver.closeRequests?.() ?? [];
     if (requests.length === 0) return;
-    const sent = (async () => {
+    const send = async () => {
       for (const request of requests) {
         const data = this.payload(request);
         await this.link.sendReport(request.reportId, data);
         this.log("tx", frame(request.reportId, data));
       }
-    })().catch(() => undefined);
-    await Promise.race([sent, sleep(CLOSE_REQUESTS_MS)]);
+    };
+    await Promise.race([send().catch(() => undefined), sleep(CLOSE_MS)]);
   }
 
   /** Starts the driver's keepalive timer, if it wants one and none runs yet. */
@@ -364,7 +366,8 @@ export class Session {
       }
       this.log("warn", `no reply within ${request.timeoutMs} ms`);
     }
-    return false;
+    // A reply the device may leave out (`replyOptional`): the line above is all; the driver decides what follows.
+    return request.replyOptional;
   }
 
   /**

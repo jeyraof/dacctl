@@ -107,6 +107,11 @@ pub enum ReplyMatch {
     /// [`Request::timeout_ms`]. Every report read goes to [`crate::Driver::handle_input`] with `report_id`,
     /// like an input report, after [`ReplyMatch::feature_data`] has dropped the report id prefix.
     Feature { report_id: u8, bytes: Vec<(usize, u8)> },
+    /// A reply the device may leave out: the platform waits for it up to [`Request::timeout_ms`] as for any other,
+    /// and when none comes it logs that and goes on instead of failing (the TOPPING E50 II's official app does so
+    /// after a write whose echo does not come). The driver sees what came in
+    /// [`crate::Driver::take_requests`], called after the request as always.
+    Optional(Box<ReplyMatch>),
 }
 
 fn has_bytes(report: &[u8], bytes: &[(usize, u8)]) -> bool {
@@ -121,7 +126,13 @@ impl ReplyMatch {
                 *id == report_id && has_bytes(report, bytes)
             }
             ReplyMatch::Content { bytes } => has_bytes(report, bytes),
+            ReplyMatch::Optional(reply) => reply.matches(report_id, report),
         }
+    }
+
+    /// Whether the device may leave the reply out ([`ReplyMatch::Optional`]).
+    pub fn is_optional(&self) -> bool {
+        matches!(self, ReplyMatch::Optional(_))
     }
 
     /// The feature report to read for the reply ([`ReplyMatch::Feature`]).
@@ -164,6 +175,11 @@ pub struct Request {
 impl Request {
     pub fn is_reply(&self, report_id: u8, report: &[u8]) -> bool {
         self.reply.as_ref().is_some_and(|m| m.matches(report_id, report))
+    }
+
+    /// Whether the platform goes on when the reply does not come ([`ReplyMatch::Optional`]).
+    pub fn reply_optional(&self) -> bool {
+        self.reply.as_ref().is_some_and(ReplyMatch::is_optional)
     }
 
     /// The feature report the platform reads for the reply ([`ReplyMatch::Feature`]); `None` when the
