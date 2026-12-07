@@ -310,6 +310,7 @@ mod tests {
                 HidFilter::product(0x0A12, 0x4007),
                 HidFilter::vendor(0x2972),
                 HidFilter::vendor(0x2FC6),
+                HidFilter::product(0x31B2, 0x0113),
                 HidFilter::vendor(0x3302),
                 HidFilter::vendor(0x35D8)
             ]

@@ -18,6 +18,9 @@ export const SIMULATORS: Simulators = {
   "moondrop.position": { create: () => new MockMoondropLink({ indexes: [0, 7] }) },
   // PEQ in slot 4, after its four presets; starts on its built-in "FPS1" preset.
   "moondrop.es-combo": { create: () => new MockMoondropLink({ peqIndex: 4, index: 0, indexes: [0, 1, 2, 3, 4] }) },
+  // KTMicro register protocol (docs/protocols/moondrop/ktmicro.md).
+  "moondrop.chu-ii-dsp": { create: () => new MockKtmicroLink() },
+  "moondrop.old-fashioned": { create: () => new MockKtmicroLink() },
 };
 
 /** The FREEDSP PRO's and FreeDSP Mini's presets (0–4) and PEQ slot (7). */
@@ -152,6 +155,89 @@ export class MockMoondropLink implements HidLink {
   private emit(head: number[]): void {
     const report = Array<number>(63).fill(0);
     report.splice(0, head.length, ...head);
+    const data = Uint8Array.from(report);
+    for (const listener of this.listeners) listener(REPORT_ID, data);
+  }
+}
+
+/** The official app's default bands for 5 bands (peaking, Q 0.707, 0 dB), as the made-up start state. */
+const KTMICRO_DEFAULT_FREQS = [20, 112, 632, 3557, 20000];
+/** Band registers: band n keeps gain and frequency in 0x26 + 2n, its Q in 0x27 + 2n. */
+const KTMICRO_FIRST_REGISTER = 0x26;
+const KTMICRO_REGISTERS = 10;
+
+/**
+ * Simulated MOONDROP KTMicro register device (CHU II DSP, OLD FASHIONED): 10-byte frames on report 0x4B, padded
+ * to a 63-byte output report. The 63 bytes are made up (the real length is unknown).
+ *
+ * It answers a register read (`<addr> 00 00 00 52 …`, docs/protocols/moondrop/ktmicro.md) with a 63-byte report
+ * that echoes the read's address and command (assumed, from devicePEQ) and carries the register's bytes 6–9; the
+ * rest is zeros. It keeps bytes 6–9 of each band register write and counts saves (`53`). It keeps a gain in one
+ * byte, so byte 7 of a gain reply is `00` even for a cut (made up: the official app reads byte 6 only).
+ * Registers other than the bands (0x26–0x2F) are not simulated and get no answer. It starts on the official
+ * default bands (made up). It is not a reference for any real device's behaviour.
+ */
+export class MockKtmicroLink implements HidLink {
+  /**
+   * @param echoAddress Whether replies carry the read's address in byte 0 (assumed). `false` simulates a device
+   *   that puts 0 there instead, which dacctl does not take for a reply.
+   */
+  constructor(private readonly echoAddress = true) {}
+
+  readonly sent: Uint8Array[] = [];
+  latencyMs = 2;
+  /** Bytes 6–9 of registers 0x26–0x2F, as written. */
+  readonly registers: number[][] = Array.from({ length: KTMICRO_REGISTERS }, (_, i) =>
+    i % 2 === 0 ? [0, 0, ...le16(KTMICRO_DEFAULT_FREQS[i / 2])] : [...le16(707), 0, 0],
+  );
+  /** How many saves it received. */
+  saves = 0;
+  private listeners = new Set<InputListener>();
+
+  async sendReport(reportId: number, data: Uint8Array<ArrayBuffer>): Promise<void> {
+    if (reportId !== REPORT_ID) throw new Error("MOONDROP devices take report 0x4B only");
+    if (data.length !== 63) throw new Error("this simulated device takes 63-byte reports (the official app pads every frame)");
+    this.sent.push(data.slice());
+    const frame = Array.from(data);
+    setTimeout(() => this.handle(frame), this.latencyMs);
+  }
+
+  onInput(listener: InputListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  outputReportLength(reportId: number): number | null {
+    return reportId === REPORT_ID ? 63 : null;
+  }
+
+  async close(): Promise<void> {
+    this.listeners.clear();
+  }
+
+  /** Band `band` as stored: gain in tenths of a dB (one signed byte), frequency in Hz, Q in thousandths. */
+  band(band: number): { gain: number; freq: number; q: number } {
+    const [g, , f0, f1] = this.registers[2 * band];
+    const [q0, q1] = this.registers[2 * band + 1];
+    return { gain: g >= 0x80 ? g - 0x100 : g, freq: f0 | (f1 << 8), q: int16(q0 | (q1 << 8)) };
+  }
+
+  private handle(frame: number[]): void {
+    const [addr, , , , cmd] = frame;
+    if (cmd === 0x53) {
+      this.saves++;
+      return;
+    }
+    const register = this.registers[addr - KTMICRO_FIRST_REGISTER];
+    if (!register) return;
+    if (cmd === 0x57) {
+      register.splice(0, 4, ...frame.slice(6, 10));
+      return;
+    }
+    if (cmd !== 0x52) return;
+    const isGain = (addr - KTMICRO_FIRST_REGISTER) % 2 === 0;
+    const report = Array<number>(63).fill(0);
+    report.splice(0, 10, this.echoAddress ? addr : 0, 0, 0, 0, 0x52, 0, register[0], isGain ? 0 : register[1], register[2], register[3]);
     const data = Uint8Array.from(report);
     for (const listener of this.listeners) listener(REPORT_ID, data);
   }
