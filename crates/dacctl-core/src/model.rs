@@ -136,10 +136,39 @@ pub enum SettingId {
     /// `1` mutes the device's microphone input (its recording level), unlike [`SettingId::MicInput`], which turns
     /// the recording interface on or off.
     MicMute,
+    // E50 II
+    /// The USB audio class the device enumerates as (UAC 2.0 or 1.0). Changing it makes the device drop off USB
+    /// and come back. Choices are per model.
+    UacMode,
+    /// When the device's Bluetooth receiver is on, such as always, only on the Bluetooth input, or never. Choices
+    /// are per model.
+    BluetoothMode,
+    /// `1` allows the aptX Adaptive codec on the device's Bluetooth receiver.
+    BluetoothAptx,
+    /// Read only: whether a Bluetooth source is connected. Codes are per model ([`SettingKind::Status`]).
+    BluetoothConnected,
+    /// The ADAT sample-rate mode of the optical input (channels per frame). Choices are per model.
+    AdatRate,
+    /// The channel pair the optical input takes from an ADAT stream. Choices are per model.
+    AdatChannel,
+    /// What one press of the device's key does (TOPPING E50 II: SEL). Choices are per model.
+    KeyAction,
+    /// What a double press of the device's key does. Choices are per model.
+    KeyDoubleAction,
+    /// What the remote's first custom button (C1) does. Choices are per model.
+    RemoteC1Action,
+    /// What the remote's second custom button (C2) does. Choices are per model.
+    RemoteC2Action,
+    /// The inputs ([`SettingId::Input`]) the device's buttons cycle through: a [`SettingKind::Mask`].
+    InputOptions,
+    /// The screen brightness levels the device's buttons cycle through.
+    BrightnessOptions,
+    /// The DSD filters ([`SettingId::DsdFilter`]) the device's buttons cycle through.
+    DsdFilterOptions,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 62] = [
+    pub const ALL: [SettingId; 75] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -202,6 +231,20 @@ impl SettingId {
         SettingId::RemoteLrMode,
         SettingId::RemoteMuteMode,
         SettingId::MicMute,
+        // E50 II
+        SettingId::UacMode,
+        SettingId::BluetoothMode,
+        SettingId::BluetoothAptx,
+        SettingId::BluetoothConnected,
+        SettingId::AdatRate,
+        SettingId::AdatChannel,
+        SettingId::KeyAction,
+        SettingId::KeyDoubleAction,
+        SettingId::RemoteC1Action,
+        SettingId::RemoteC2Action,
+        SettingId::InputOptions,
+        SettingId::BrightnessOptions,
+        SettingId::DsdFilterOptions,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -269,6 +312,20 @@ impl SettingId {
             SettingId::RemoteLrMode => "remote_lr_mode",
             SettingId::RemoteMuteMode => "remote_mute_mode",
             SettingId::MicMute => "mic_mute",
+            // E50 II
+            SettingId::UacMode => "uac_mode",
+            SettingId::BluetoothMode => "bluetooth_mode",
+            SettingId::BluetoothAptx => "bluetooth_aptx",
+            SettingId::BluetoothConnected => "bluetooth_connected",
+            SettingId::AdatRate => "adat_rate",
+            SettingId::AdatChannel => "adat_channel",
+            SettingId::KeyAction => "key_action",
+            SettingId::KeyDoubleAction => "key_double_action",
+            SettingId::RemoteC1Action => "remote_c1_action",
+            SettingId::RemoteC2Action => "remote_c2_action",
+            SettingId::InputOptions => "input_options",
+            SettingId::BrightnessOptions => "brightness_options",
+            SettingId::DsdFilterOptions => "dsd_filter_options",
         }
     }
 
@@ -373,16 +430,31 @@ pub enum ActionId {
     SceneRecall,
     /// Stores the current state as a scene, in the device's flash. The value picks the scene.
     SceneSave,
+    // E50 II
+    /// Presses the device's key as a finger would (TOPPING E50 II: SEL), running whatever is assigned to it. The
+    /// value picks the press (one or two clicks).
+    SelPress,
+    /// Clears every Bluetooth pairing the device remembers. Cannot be taken back.
+    BtPairingClear,
 }
 
 impl ActionId {
-    pub const ALL: [ActionId; 2] = [ActionId::SceneRecall, ActionId::SceneSave];
+    pub const ALL: [ActionId; 4] = [
+        ActionId::SceneRecall,
+        ActionId::SceneSave,
+        // E50 II
+        ActionId::SelPress,
+        ActionId::BtPairingClear,
+    ];
 
     /// Stable string key for i18n lookups.
     pub const fn key(self) -> &'static str {
         match self {
             ActionId::SceneRecall => "scene_recall",
             ActionId::SceneSave => "scene_save",
+            // E50 II
+            ActionId::SelPress => "sel_press",
+            ActionId::BtPairingClear => "bt_pairing_clear",
         }
     }
 

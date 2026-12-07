@@ -39,7 +39,7 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   home_screen: "기본 화면",
   ambient_light: "앰비언트 조명",
   input: "입력",
-  output: { Output: "출력", "Output Selection": "출력 선택" },
+  output: { Output: "출력", "Output Selection": "출력 선택", "Output Port": "출력 포트" },
   mute: "음소거",
   polarity: "극성",
   crossfeed: "크로스피드",
@@ -63,24 +63,38 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   auto_power_off: "자동 전원 끄기",
   // TOPPING DX1 II, in the official app's Korean words where it has them.
   power: "전원",
-  line_out_mode: { "LO / OPT Fixed 0 dB": "LO / OPT 고정 0 dB" },
+  line_out_mode: { "LO / OPT Fixed 0 dB": "LO / OPT 고정 0 dB", "Decode Mode": "디코드 모드" },
   sample_rate: "샘플레이트",
   volume_link: "볼륨 연동",
   volume_target: "볼륨 조절 대상",
   opt_balance: "OPT 밸런스",
   opt_input_mode: "OPT 입력 모드",
   peq_output_route: "PEQ 출력 라우팅",
-  output_options: { "Output Selection (Normal)": "출력 선택(일반 모드)" },
+  output_options: { "Output Selection (Normal)": "출력 선택(일반 모드)", "Output-port Range": "출력 포트 범위" },
   fixed_output_options: { "Output Selection (Fixed 0 dB)": "출력 선택(고정 0 dB)" },
   peq_output_route_options: "PEQ 출력 라우팅",
-  pcm_filter_options: "PCM 필터",
-  peq_options: "로컬 PEQ",
+  pcm_filter_options: { "PCM Filter": "PCM 필터", "PCM Filter Range": "PCM 필터 범위" },
+  peq_options: { "Local PEQ": "로컬 PEQ", "PEQ Configuration Range": "PEQ 구성 범위" },
   scene_options: "씬 불러오기",
   knob_function: { "Knob Single-click": "기기 노브 한 번 누르기 기능" },
   knob_double_function: { "Knob Double-click": "기기 노브 두 번 누르기 기능" },
   remote_lr_mode: "리모컨 좌우 버튼 기능",
   remote_mute_mode: "리모컨 음소거 버튼",
   mic_mute: "마이크 음소거",
+  // E50 II, in the official app's Korean words where it has them.
+  uac_mode: "USB 오디오 모드",
+  bluetooth_mode: "블루투스 스위치",
+  bluetooth_aptx: "aptX Adaptive 코덱",
+  bluetooth_connected: "블루투스 연결 상태",
+  adat_rate: "ADAT 샘플레이트 모드",
+  adat_channel: "ADAT 수신 채널",
+  key_action: "SEL 한 번 클릭",
+  key_double_action: "SEL 두 번 클릭",
+  remote_c1_action: "리모컨 C1",
+  remote_c2_action: "리모컨 C2",
+  input_options: "입력 전환 범위",
+  brightness_options: "밝기 전환 범위",
+  dsd_filter_options: "DSD 필터 범위",
 };
 
 /** Settings whose choices are names, shown as the core labels them in every language. */
@@ -95,10 +109,16 @@ export const NAMED_CHOICES: ReadonlySet<string> = new Set([
   "scene_options",
   "scene_recall",
   "scene_save",
+  // E50 II
+  "uac_mode",
+  "adat_rate",
+  "adat_channel",
+  "brightness_options",
+  "dsd_filter_options",
 ]);
 
 /** Choices that are names in every setting that offers them (output names such as "LO + HP"). */
-export const NAMED_CHOICE_KEYS: ReadonlySet<string> = new Set(["lo_out", "hp_out", "opt_out", "lo_hp", "lo_opt", "hp_opt", "lo_hp_opt", "opt"]);
+export const NAMED_CHOICE_KEYS: ReadonlySet<string> = new Set(["lo_out", "hp_out", "opt_out", "lo_hp", "lo_opt", "hp_opt", "lo_hp_opt", "opt", "rca_se", "trs_bal", "rca_trs", "se", "bal", "se_bal"]);
 
 /**
  * Choices of the other settings by choice key (`Choice.key`), shared by the settings that offer the same
@@ -239,12 +259,36 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   previous_track: "이전 트랙",
   next_track: "다음 트랙",
   none: "기능 없음",
+  // E50 II (official app's Korean).
+  input_output: "입력 / 출력 전환",
+  switch_filter: "필터 전환",
+  switch_output_port: "출력 포트 전환",
+  switch_peq_config: "PEQ 구성 전환",
+  scene_c1: "씬 C1",
+  scene_c2: "씬 C2",
+  switch_scene: "씬 전환",
+  switch_polarity: "극성 전환",
+  switch_adat_channel: "ADAT 수신 채널 전환",
+  preamp_adjustable: "프리앰프 모드(볼륨 조절 가능)",
+  dac_fixed_0db: "DAC 모드(0 dB 고정)",
+  "bluetooth_mode.on": "켜기",
+  input_only: "블루투스 입력일 때만 켜기",
+  "bluetooth_mode.off": "블루투스 끄기",
+  disconnected: "연결 해제됨",
+  connected: "연결됨",
+  "bluetooth_connected.off": "꺼짐",
+  single_click: "한 번 클릭",
+  double_click: "두 번 클릭",
+  clear_all: "모두 삭제",
 };
 
 /** Actions by key (`ActionSpec.key`). */
 const ACTIONS_KO: Readonly<Record<string, Label>> = {
   scene_recall: "씬 불러오기",
   scene_save: "씬 저장",
+  // E50 II
+  sel_press: "SEL 누르기",
+  bt_pairing_clear: "블루투스 페어링 기록",
 };
 
 /** Section titles by key, and section notes by the core's English. */
@@ -257,6 +301,10 @@ const SECTIONS_KO: Readonly<Record<string, string>> = {
   cycle_range: "전환 항목",
   scenes: "씬",
   microphone: "마이크",
+  // E50 II
+  sel_control: "SEL 터치 제어",
+  bluetooth: "블루투스",
+  optical_input: "광 입력",
 };
 
 /**
@@ -300,6 +348,43 @@ const TEXTS_KO: Readonly<Record<string, string>> = {
   "this DX1 II firmware's microphone is set through the official helper app": "이 DX1 II 펌웨어의 마이크는 공식 도우미 앱으로 설정해요",
   "the microphone is off on the OPT input": "OPT 입력에서는 마이크를 쓸 수 없어요",
   "the microphone is not ready; wait for the DX1 II to report it again": "마이크가 준비되지 않았어요. DX1 II가 다시 알려 줄 때까지 기다려 주세요",
+  // E50 II, the official app's Korean where it has them.
+  "Single-click or double-click SEL to run the action assigned to it": "SEL을 한 번 또는 두 번 클릭해 지정된 기능을 실행합니다",
+  "Configure Bluetooth availability, codec, and pairing records.": "블루투스 연결 방식, 코덱 및 페어링 기록을 설정합니다.",
+  "The device detects S/PDIF or ADAT automatically. The channel settings apply to ADAT only.":
+    "S/PDIF 또는 ADAT를 자동 감지합니다. 채널 설정은 ADAT에만 적용됩니다.",
+  "Keep at least one item in each cycle range": "각 전환 항목에서 항목을 하나 이상 선택하세요",
+  "Clear Bluetooth pairing records?": "블루투스 페어링 기록을 지울까요?",
+  "This removes all pairing records and disconnects Bluetooth. Connection mode and codec settings remain unchanged.":
+    "모든 페어링 기록을 삭제하고 블루투스 연결을 해제합니다. 연결 모드와 코덱 설정은 유지됩니다.",
+  "Clear All": "모두 삭제",
+  "The current main device settings will be saved. Mute, Bluetooth pairing records, and remote control and SEL button functions will not be saved. PEQ saves only the local OFF/EQ1/EQ2/EQ3 selection.":
+    "현재 주요 기기 설정을 저장합니다. 음소거, 블루투스 페어링 기록, 리모컨 및 SEL 버튼 기능은 저장되지 않습니다. PEQ는 로컬 OFF/EQ1/EQ2/EQ3 선택만 저장합니다.",
+  "Switch the USB audio mode?": "USB 오디오 모드를 바꿀까요?",
+  "The E50 II restarts its USB connection in the new mode, so playback stops. dacctl waits up to 45 s for it to come back and reads it again.":
+    "E50 II가 새 모드로 USB 연결을 다시 시작해서 재생이 멈춰요. dacctl은 장치가 돌아올 때까지 최대 45초 기다렸다가 다시 읽어요.",
+  Switch: "바꾸기",
+  "Switch to DAC mode (fixed 0 dB)?": "DAC 모드(0 dB 고정)로 바꿀까요?",
+  "The outputs play at a fixed 0 dB, full level, and the volume is locked. Lower the volume on the connected amplifier or speakers first.":
+    "출력이 0 dB(최대 레벨)로 고정되고 볼륨을 조절할 수 없어요. 먼저 연결된 앰프나 스피커의 볼륨을 낮추세요.",
+  "Turn on an output at 0 dB?": "0 dB 출력을 켤까요?",
+  "DAC mode fixes the outputs at 0 dB, full level: the output you turn on plays at full level at once. Lower the volume on the equipment connected to it first.":
+    "DAC 모드에서는 출력이 0 dB(최대 레벨)로 고정되어, 켜는 출력이 바로 최대 레벨로 나와요. 먼저 그 출력에 연결된 기기의 볼륨을 낮추세요.",
+  "Turn On": "켜기",
+  "Syncing device state...": "장치 상태 동기화 중...",
+  "Failed to read device config. Click refresh and try again.": "장치 설정을 읽지 못했습니다. [새로 고침]을 클릭하여 다시 시도해 주세요.",
+  "This firmware version does not support device controls. Update to V1.52 or later, then reconnect the device.":
+    "현재 펌웨어 버전은 장치 제어를 지원하지 않습니다. V1.52 이상으로 업데이트한 후 장치를 다시 연결하세요.",
+  "Exit the device system settings before making changes": "기기 시스템 설정을 종료한 후 변경하세요",
+  "Wake the device before changing settings": "기기가 대기 모드 상태입니다. 먼저 기기를 켜고(전원을 켜고) 다시 시도해 주세요.",
+  "DAC mode is fixed at 0 dB. Volume is locked, but mute remains available.":
+    "DAC 모드는 0 dB로 고정됩니다. 볼륨은 조절할 수 없지만 음소거는 사용할 수 있습니다.",
+  "High output level is fixed to DSD F-1; switch to Low to choose a filter":
+    "높은 출력 레벨에서는 DSD F-1로 고정됩니다. 필터를 선택하려면 낮은 출력 레벨로 전환하세요",
+  "Bluetooth is off; turn it on to change aptX Adaptive": "블루투스가 꺼져 있어요. aptX Adaptive를 바꾸려면 먼저 켜세요",
+  "Local configs have reached the device limit (max 3). Overwrite an existing config instead.":
+    "로컬 설정이 장치 한도에 도달했습니다(최대 3). 기존 설정을 덮어쓰세요.",
+  "the E50 II's PEQ configs have not arrived yet": "E50 II의 PEQ 설정을 아직 받지 못했어요",
 };
 
 /**
@@ -400,6 +485,17 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
   {
     pattern: /^The E50 II's PEQ config EQ(\d+) has separate left and right channels, so dacctl only shows its name\. Edit it in the official app\.$/,
     ko: (n) => `E50 II의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로라서 dacctl은 이름만 보여 줘요. 공식 앱에서 편집해 주세요.`,
+  },
+  // E50 II
+  {
+    pattern: /^The E50 II did not send its settings and status as its official app expects, so dacctl changes nothing\. Re-read to try again\.$/,
+    ko: () => "E50 II가 공식 앱이 기다리는 설정과 상태를 보내지 않아서 dacctl은 아무것도 바꾸지 않아요. 다시 읽어 보세요.",
+  },
+  {
+    pattern:
+      /^The E50 II is playing a PEQ preview from its official app, so what you hear may differ from the PEQ config dacctl shows\. End the preview in the official app\.$/,
+    ko: () =>
+      "E50 II가 공식 앱의 PEQ 미리 듣기를 재생하고 있어서 들리는 소리가 dacctl이 보여 주는 PEQ 설정과 다를 수 있어요. 공식 앱에서 미리 듣기를 끝내 주세요.",
   },
   {
     pattern:
