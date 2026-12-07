@@ -2043,6 +2043,28 @@ select {
   cursor: not-allowed;
 }
 
+/*
+ * Segmented buttons too wide for their column span more columns (controls.ts, `segmentedFit`). When even
+ * the whole row is too narrow, they wrap onto more lines and share each line's width.
+ */
+.setting[data-fit="wrap"] .segmented {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.setting[data-fit="wrap"] .segmented label {
+  flex: 1 1 auto;
+  /* A line above and left of every button; the frame clips those on its edges. */
+  margin: -1px 0 0 -1px;
+}
+
+.setting[data-fit="wrap"] .segmented span {
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  text-align: center;
+}
+
 .switch {
   appearance: none;
   position: relative;
