@@ -33,7 +33,7 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | API | 역할 |
 | --- | --- |
 | `models()`, `identify(info)` | 지원 장비 목록, 연결된 장비 식별 (VID/PID → product string 순. product string은 같은 VID의 모델이나 `DeviceModel.name_filters`가 받아들이는 장치에서만. 펌웨어 부트로더·복구 장치는 식별하지 않음) |
-| `hid_filters()` | WebHID `requestDevice` 등 장치 선택 창의 필터 (모델의 VID 전체, 그리고 `name_filters`) |
+| `hid_filters()` | WebHID `requestDevice` 등 장치 선택 창의 필터 (모델의 VID 전체, 그리고 `name_filters`. 여러 브랜드가 같이 쓰는 VID(`SHARED_VENDORS`: Thesycon `0x152A`, `0x152B`)는 VID 전체가 아니라 모델의 PID만) |
 | `unsupported()`, `identify_unsupported(info)` | 지원하지 않는 모델 목록(`UnsupportedModel`: 이름, 영어로 짧게 쓴 이유(한두 문장)와 목록에 쓰는 몇 단어짜리 요약. 드라이버도 USB id도 없고 필터에 들어가지 않음), 식별되지 않은 장치가 그중 하나인지 product string으로 찾기 (UI가 이유를 알려 주는 데만 씀) |
 | `DeviceModel.settings` | 장비가 가진 설정과 값 범위·선택지·기본 라벨·단위 (UI 자동 생성용). 범위 값은 정수이고, 소수가 필요한 설정은 `Unit.decimals`로 표시 배율을 정함 (예: 마이크 게인 0.1 dB 단위) |
 | `Driver::init_requests()` | 연결 직후 보낼 조회 목록 |
@@ -207,7 +207,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
 - **파비콘:** `public/favicon.svg`(파란 타일 위 EQ 슬라이더 셋)와 이것을 헤드리스 Chrome으로 그린 `public/favicon-32.png`(SVG 파비콘을 쓰지 않는 Safari용), `public/apple-touch-icon.png`(180px, 모서리까지 채운 정사각형)입니다. SVG를 바꾸면 PNG도 다시 그립니다.
 - **제품 사진:** `src/assets/devices/<brand>/<model>.webp`가 모델 id `<brand>.<model>`의 사진입니다. `src/devices.ts`가 `import.meta.glob`으로 모두 읽으므로 사진만 넣으면 됩니다.
   원본 주소는 제조사 폴더의 `README.md`에 적습니다.
-- **장치 선택:** "Connect device"의 `requestDevice` 필터는 `hidFilters()`입니다: 모델들의 VID 전체와 `nameFilters`(FiiO는 공식 웹앱의 필터에서 부트로더·복구 장치를 뺀 것). 목록에서 장비를 누르면
+- **장치 선택:** "Connect device"의 `requestDevice` 필터는 `hidFilters()`입니다: 모델들의 VID 전체(여러 브랜드가 같이 쓰는 VID는 모델의 PID만)와 `nameFilters`(FiiO는 공식 웹앱의 필터에서 부트로더·복구 장치를 뺀 것). 목록에서 장비를 누르면
   이미 허용한 그 모델의 장치를 바로 열고, 없으면 그 모델의 VID·PID와 `nameFilters`로 거른 선택 창을 띄웁니다.
   고른 장치들 중 코어가 식별하는 첫 장치를 열되, 출력 리포트가 있는 인터페이스를 우선합니다.
   한 번 허용한 장치는 페이지를 다시 열거나 다시 꽂으면 자동으로 연결합니다.
