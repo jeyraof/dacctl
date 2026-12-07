@@ -75,6 +75,14 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
 - **기능 리포트 응답은 20ms마다 다시 읽습니다.** 요청에 `featureReportId`가 있으면 응답 대기를 등록하지 않고, 보낸 뒤 `HidLink.receiveFeatureReport`로 읽어
   `featureData`로 리포트 ID를 뗀 데이터를 `handleInput`과 로그(`01: 77 … (feature report)`)에 넘깁니다. 응답이면 끝, 아니면 `timeoutMs`까지 다시 읽고, 그래도 없으면 `retries`만큼 다시 보냅니다.
   `receiveFeatureReport`는 `HidLink`의 선택 메서드로, `WebHidLink`와 그런 장비의 시뮬레이터만 구현합니다 (없는데 필요하면 오류).
+- **되풀이되는 일상 통신은 로그에 적지 않고 셉니다.** 드라이버에는 모든 리포트를 넘기고, 로그만 줄입니다.
+  - **0 리포트:** 모든 바이트가 0인 입력 리포트가 같은 리포트 ID·길이로 연달아 오면 첫 것만 적고 나머지는 셉니다.
+  - **하트비트(keepalive):** 첫 교환은 그대로 적습니다(TX와 그 뒤 처음 오는 0이 아닌 리포트 = 응답). 그 뒤로는 TX 바이트가 같고 그 뒤 처음 오는 0이 아닌 리포트가 앞서 적은 응답과 바이트까지 같으면 TX와 응답을 모두 셉니다.
+    keepalive 간격 안에 0이 아닌 리포트가 오지 않으면 "응답 없음"으로 보고, 앞서도 그랬으면 셉니다. 셀 때는 0 리포트의 연속이 끊기지 않습니다.
+  - **다르면 모두 적습니다:** 응답이 다르거나, 앞서 오던 응답이 간격 안에 오지 않거나(`no reply to the keepalive within N ms`), keepalive가 아닌 TX, 그 밖의 0이 아닌 리포트.
+    붙잡아 두었던 keepalive TX는 보낸 시각으로 적고, 그 교환이 다음 비교의 기준이 됩니다.
+  - **센 것은 한 줄로:** 다른 줄을 적기 전, 연결을 닫을 때, 아무것도 적지 않은 채 30초(`QUIET_SUMMARY_MS`)가 지날 때 `(N keepalives with the same reply, M more all-zero reports)` 한 줄을 적습니다.
+  - 이유: TOPPING DX1 II는 보낼 것이 없을 때 16 ms마다 0 리포트를 보내고 하트비트마다 되풀이를 보내서, 그대로 적으면 1초에 몇 줄씩 쌓여 로그(1000줄)에서 연결 기록이 몇 분 만에 밀려납니다. 줄이면 쉬는 동안 1분에 두 줄입니다.
 
 ## 크레이트와 앱 구성 (계획)
 

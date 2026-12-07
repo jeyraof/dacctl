@@ -16,6 +16,7 @@ export const SIMULATORS: Simulators = {
 export const READ_NACK = 0x10;
 export const READ_ACK = 0x11;
 export const WRITE_NACK = 0x20;
+export const WRITE_ACK = 0x21;
 
 export const CONNECT_STATE = 0x1101;
 export const UPLOAD = 0x1106;
@@ -32,9 +33,24 @@ export interface ToppingFrame {
   data: number;
 }
 
-/** A frame in the shifted layout every `152A:8750` model uses: `22 33 type total cur cmd data 00 00 66 77 00`. */
-export function toppingFrame({ type, total, cur, cmd, data }: ToppingFrame): number[] {
-  return [0x22, 0x33, type, total, cur, (cmd >> 8) & 0xff, cmd & 0xff, (data >>> 24) & 0xff, (data >>> 16) & 0xff, (data >>> 8) & 0xff, data & 0xff, 0, 0, 0x66, 0x77, 0];
+/** CRC-16/MODBUS (initial `FFFF`, reflected polynomial `A001`), as TOPPING frames carry it. */
+export function crc16(bytes: readonly number[]): number {
+  let crc = 0xffff;
+  for (const b of bytes) {
+    crc ^= b;
+    for (let i = 0; i < 8; i++) crc = crc & 1 ? (crc >>> 1) ^ 0xa001 : crc >>> 1;
+  }
+  return crc;
+}
+
+/**
+ * A frame in the shifted layout every `152A:8750` model uses: `22 33 type total cur cmd data crc 66 77 00`.
+ * The CRC (over type … data) is `00 00` unless asked for; a real DX1 II puts it on every frame it sends.
+ */
+export function toppingFrame({ type, total, cur, cmd, data }: ToppingFrame, withCrc = false): number[] {
+  const fields = [type, total, cur, (cmd >> 8) & 0xff, cmd & 0xff, (data >>> 24) & 0xff, (data >>> 16) & 0xff, (data >>> 8) & 0xff, data & 0xff];
+  const crc = withCrc ? crc16(fields) : 0;
+  return [0x22, 0x33, ...fields, crc >> 8, crc & 0xff, 0x66, 0x77, 0];
 }
 
 /** The frame in a report in the shifted layout, or `undefined`. */
@@ -46,7 +62,8 @@ export function parseToppingFrame(bytes: ArrayLike<number>): ToppingFrame | unde
 
 /**
  * Base for simulated TOPPING devices: unnumbered 16-byte reports, replies in the shifted layout with the
- * protocol type `11` (assumed; no real device has been seen) and frames numbered from 0.
+ * protocol type `11` (assumed) and frames numbered from 0. The DX1 II simulator answers as a real one did
+ * instead (protocol types by command, CRCs, a connect dump).
  */
 export abstract class MockToppingLink implements HidLink {
   readonly sent: Uint8Array[] = [];
@@ -76,8 +93,13 @@ export abstract class MockToppingLink implements HidLink {
 
   /** Sends one device frame. */
   protected reply(cmd: number, data: number, total = 1, cur = 0): void {
-    const bytes = Uint8Array.from(toppingFrame({ type: READ_ACK, total, cur, cmd, data }));
-    for (const listener of this.listeners) listener(0, bytes);
+    this.emit(toppingFrame({ type: READ_ACK, total, cur, cmd, data }));
+  }
+
+  /** Sends one input report. */
+  protected emit(bytes: readonly number[]): void {
+    const data = Uint8Array.from(bytes);
+    for (const listener of this.listeners) listener(0, data);
   }
 
   /** Sends a multi-frame value, numbered from 0. */
@@ -695,135 +717,236 @@ const DX1II = {
   hardwareVersion: 0x1201,
   deviceId: 0x1203,
   eqEnableState: 0x1204,
+  sampling: 0x1107,
+  eqUi: 0x1112,
+  eqPreview: 0x111c,
   heartbeat: 0x111a,
   state: 0x7100,
   uacVersions: 0x8105,
   webFeatureFlag: 0x8107,
+  knobEvent: 0x8400,
   outputState: 0x810a,
   cycleRange: 0x810d,
+  remoteArrow: 0x810e,
+  remoteMute: 0x810f,
 } as const;
 
-/** Single-value settings the simulated DX1 II stores, echoes and sends after the state read (Next set). */
-const DX1II_SETTINGS = {
-  input: 0x7b00,
-  filter: 0x7300,
-  gain: 0x7500,
-  brightness: 0x7a00,
-  autoScreenOff: 0x7d00,
-  displayMode: 0x8109,
-  autoStandby: 0x7900,
-  remoteDisable: 0x8102,
-  analogBalance: 0x810b,
+/** What the user's DX1 II reported (firmware 16.19.23.19, 2026-12-07). */
+const DX1II_REAL = {
+  hardwareVersion: 0x0500,
+  softwareVersion: 0x0319,
+  deviceId: 0x54505460,
+  uacVersions: 0x23191619,
+  /** The upload header's second value, also among the words after the last config (bytes `54 50 44 5A`). */
+  uploadMark: 0x5450445a,
+  /** The `0x8400` answer: both knob presses. */
+  knobEvents: 3,
 } as const;
+
+/** Single values in the order the real one's connect dump sends them, with the user's values (2026-12-07). */
+const DX1II_VALUES: readonly [number, number][] = [
+  [0x7300, 4], // PCM filter F-5
+  [0x7500, 1], // high gain
+  [0x7900, 4], // auto standby: never
+  [0x7a00, 0], // brightness low
+  [0x7d00, 1], // auto screen-off 10 s
+  [0x7b00, 0], // input USB
+  [0x7c00, 0], // OPT input mode 1
+  [0x8109, 0], // resident display: volume
+  [0x810b, 0], // LO / HP balance centre
+  [0x810c, 0], // OPT balance centre
+  [0x8102, 0], // remote on
+  [0x810e, 0], // remote left / right: input
+  [0x810f, 0], // remote mute button: mute
+  [0x8200, 9 << 16], // knob single click: mute
+  [0x8300, 10 << 16], // knob double click: none
+  [0x8103, 0], // OPT not locked
+  [0x8104, 1], // USB locked
+];
+
+/** Words the device keeps per config; it sends 78 from where each starts, so the last 4 are the next one's. */
+const DX1II_STORED_WORDS = 74;
+
+/** The official app's empty band, as the real one's configs keep their unused bands. */
+const emptyBand = (enabled = false): RawBand => ({ enabled, type: 1, gain: 0, freq: 632, q: 7070 });
+
+/** A config of the user's DX1 II (2026-12-07): the bands in use first, then off ones; both channels alike. */
+function dx1Config(name: string, preamp: number, used: RawBand[]): Config {
+  const bands = [...used];
+  while (bands.length < 11) bands.push(emptyBand());
+  return { name, preampL: preamp, preampR: preamp, enabledL: true, enabledR: true, bandsL: bands, bandsR: bands.map((b) => ({ ...b })) };
+}
+
+const LOW_SHELF_150: RawBand = { enabled: true, type: 4, gain: 30, freq: 150, q: 7070 };
+const HIGH_SHELF_4K: RawBand = { enabled: true, type: 5, gain: 20, freq: 4000, q: 5000 };
+
+/** Preamps of the user's configs: −3 dB as the device stores it, and −2 dB. */
+const DX1II_PREAMP = { "-3": 0x016a77e5, "-2": 0x0196b228 } as const;
 
 /**
- * Simulated TOPPING DX1 II with current firmware (the "Next" command set). It answers the reads in
- * docs/protocols/topping/dx1-ii.md in the layouts the official app parses, echoes the writes, and applies
- * what dacctl sends. Its settings and PEQ configs are invented. When a real DX1 II sends its settings is
- * unconfirmed; this one sends them after the device state read (`0x7100`).
+ * Simulated TOPPING DX1 II that behaves as the user's did (firmware 16.19.23.19, 2026-12-07,
+ * docs/protocols/topping/dx1-ii.md): `0x1101` makes it send its whole state (the connect dump, in the logged
+ * order); it answers reads only after what it is sending, in order, with the protocol types the real one used;
+ * a `0x1106` read makes it send its PEQ configs again; and it fills the time between frames with all-zero
+ * reports. Every frame carries the CRC. Its values and PEQ configs ("Bass 1", "Airy", "Dynamic") are the real
+ * one's. That it echoes setting writes is assumed (the official Next controller waits for an echo).
+ *
+ * The real one sends a report every 16 ms; this one sends its queued frames every `pollMs` (4 ms), so that a
+ * demo connect takes about 2 s instead of 9, and its all-zero reports at the real rate.
  */
 export class MockDx1IiLink extends MockToppingLink {
-  /** `0x8107` answer: `0xc0` the Next set, `0x80` the older one, `null` no answer. */
+  /** `0x8107`: `0xc0` the Next set, `0x80` the older one, `null` none (neither in the dump nor as an answer). */
   flag: number | null = 0xc0;
-  /** Device state: 1 working, 2 standby. */
-  state = 1;
-  /** Invented values. */
-  readonly settings = new Map<number, number>([
-    [DX1II_SETTINGS.input, 0], // USB
-    [DX1II_SETTINGS.filter, 4], // F-5
-    [DX1II_SETTINGS.gain, 0], // low
-    [DX1II_SETTINGS.brightness, 1], // L-2
-    [DX1II_SETTINGS.autoScreenOff, 1], // 10 s
-    [DX1II_SETTINGS.displayMode, 0], // volume
-    [DX1II_SETTINGS.autoStandby, 5], // 1 min
-    [DX1II_SETTINGS.remoteDisable, 0], // remote on
-    [DX1II_SETTINGS.analogBalance, 0], // centre
-  ]);
-  /** Output state, 12 words: protocol 2; LO + HP + OPT with PEQ on both; volumes −30 dB and 0 dB (OPT); no mute. */
-  readonly output = [2, 7 | (2 << 6), 690, 690, 690, 990, 0, 0, 0, 0, 0, 0];
-  /** PEQ on (bit 2 says bit 1 is valid; bit 0 running). */
-  peqOn = true;
-  current = 0;
-  /** Invented configs in the three slots, 10 bands each. */
+  /** Whether the connect dump carries the flag, as the real one's does. */
+  flagInDump = true;
+  /** Whether `0x1101` makes it send the connect dump. */
+  dumps = true;
+  /** Device state: 1 working, 2 standby, 11 display off (the real one's). */
+  state = 11;
+  /** Single values, in dump order. */
+  readonly settings = new Map<number, number>(DX1II_VALUES);
+  /** Output state, 12 words: protocol 2 (capabilities 0x0F); LO + HP + OPT, PEQ on both; HP −32, LO −32, LO + HP −40, OPT 0 dB; no mute. */
+  readonly output = [0x0f02, 0x87, 670, 670, 590, 990, 0, 0, 0, 0, 0, 0];
+  /** Cycle ranges, 7 words: LO+OPT / HP+OPT / LO+HP+OPT, fixed L / P / LP, every PEQ route, filter, EQ and scene. */
+  readonly cycle = [0x0301, 0x70, 7, 7, 0xff, 0x0f, 7];
+  peqOn = false;
+  current = 2;
+  /** The user's configs. "Bass 1" and "Airy" also have a peaking 0 dB band on. */
   readonly configs: Config[] = [
-    config("EQ1", PREAMP["-4"], {
-      0: { enabled: true, type: 4, gain: 40, freq: 105, q: 7070 },
-      2: { enabled: true, type: 1, gain: -20, freq: 125, q: 10000 },
-      6: { enabled: true, type: 1, gain: 15, freq: 3000, q: 14000 },
-    }),
-    config("EQ2", PREAMP["-2.5"], { 6: { enabled: true, type: 1, gain: 25, freq: 2500, q: 12000 } }),
-    config("EQ3", PREAMP["0"], {}),
+    dx1Config("Bass 1", DX1II_PREAMP["-3"], [{ ...LOW_SHELF_150 }, emptyBand(true)]),
+    dx1Config("Airy", DX1II_PREAMP["-2"], [{ ...HIGH_SHELF_4K }, emptyBand(true)]),
+    dx1Config("Dynamic", DX1II_PREAMP["-3"], [{ ...LOW_SHELF_150 }, { ...HIGH_SHELF_4K }]),
   ];
+  /** Ms between the frames it sends. */
+  pollMs = 4;
   heartbeats = 0;
   /** Every write frame received: command, frame number and value. */
   readonly writes: [number, number, number][] = [];
+  private readonly outbox: number[][] = [];
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private idleMs = 0;
+  private samplingAfterHeartbeat = false;
+
+  onInput(listener: InputListener): () => void {
+    this.timer ??= setInterval(() => this.poll(), this.pollMs);
+    return super.onInput(listener);
+  }
+
+  async close(): Promise<void> {
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+    await super.close();
+  }
+
+  /** The configs as the device stores them (the 74 words of each, then the count and two marks). */
+  private stored(): number[] {
+    const n = this.configs.length;
+    return [...this.configs.flatMap((c) => configWords(c, 0).slice(0, DX1II_STORED_WORDS)), n, DX1II_REAL.uploadMark, DX1II_REAL.uploadMark, 0];
+  }
+
+  /** What it sends for a `0x1106` read and in the dump: `0x1206`, the header, 78 frames per config. */
+  upload(): number[][] {
+    const n = this.configs.length;
+    const stored = this.stored();
+    const out = [this.own(MCU_EQ_CURRENT_CONFIG, this.current), ...this.group(WRITE_NACK, UPLOAD, [n, DX1II_REAL.uploadMark], 0)];
+    for (let k = 0; k < n; k++) out.push(...this.group(WRITE_NACK, UPLOAD, stored.slice(k * DX1II_STORED_WORDS, k * DX1II_STORED_WORDS + 78), 0));
+    return out;
+  }
+
+  /** What `0x1101` makes it send after the echo, in the logged order. */
+  dump(): number[][] {
+    const out = [
+      this.own(DX1II.hardwareVersion, DX1II_REAL.hardwareVersion),
+      this.own(SOFTWARE_VERSION, DX1II_REAL.softwareVersion),
+      // Bits 6 and 7 are set here only, not in a read's answer (unexplained).
+      this.own(DX1II.eqEnableState, this.eqBits() | 0xc0),
+      this.own(DX1II.sampling, 0),
+      ...this.upload(),
+      this.own(DX1II.deviceId, DX1II_REAL.deviceId),
+      this.own(DX1II.eqUi, 0),
+      this.own(DX1II.state, this.state),
+      ...[...this.settings].map(([cmd, value]) => this.own(cmd, value)),
+      this.own(DX1II.uacVersions, DX1II_REAL.uacVersions),
+    ];
+    if (this.flag !== null && this.flagInDump) out.push(this.own(DX1II.webFeatureFlag, this.flag));
+    out.push(...this.group(WRITE_NACK, DX1II.outputState, this.output, 1));
+    out.push(...this.group(WRITE_NACK, DX1II.cycleRange, this.cycle, 1));
+    out.push(...this.group(WRITE_NACK, DX1II.eqPreview, [0x0000ff00, 0, 0], 0));
+    return out;
+  }
 
   protected handle(f: ToppingFrame): void {
-    if (f.type === WRITE_NACK) {
-      this.writes.push([f.cmd, f.cur, f.data]);
-      this.write(f);
-      return;
-    }
+    this.outbox.push(...(f.type === WRITE_NACK ? this.write(f) : this.answer(f)));
+  }
+
+  /** The answer to a read, with the protocol type the real one used for it. */
+  private answer(f: ToppingFrame): number[][] {
+    const reply = (type: number, data: number) => [this.frame(type, 1, 1, f.cmd, data)];
     switch (f.cmd) {
-      case DX1II.eqEnableState:
-        this.one(f.cmd, this.peqOn ? 7 : 4);
-        return;
       case UPLOAD:
-        this.reply(UPLOAD, this.configs.length, 2, 0);
-        this.reply(UPLOAD, 0, 2, 1);
-        for (const c of this.configs) this.replyWords(UPLOAD, configWords(c, 10).slice(0, 74));
-        return;
+        return this.upload();
       case DX1II.hardwareVersion:
-        this.one(f.cmd, 0x0100);
-        return;
+        return reply(READ_NACK, DX1II_REAL.hardwareVersion);
       case SOFTWARE_VERSION:
-        this.one(f.cmd, 0x0319);
-        return;
-      case DX1II.state:
-        this.one(f.cmd, this.state);
-        for (const [cmd, value] of this.settings) this.one(cmd, value);
-        return;
-      case DX1II.uacVersions:
-        this.one(f.cmd, 0x23191619);
-        return;
-      case DX1II.webFeatureFlag:
-        if (this.flag !== null) this.one(f.cmd, this.flag);
-        return;
-      case DX1II.outputState:
-        this.oneBased(f.cmd, this.output);
-        return;
-      case DX1II.cycleRange:
-        this.oneBased(f.cmd, [1, 0x70, 7, 7, 0xff, 0xf, 7]);
-        return;
+        return reply(READ_NACK, DX1II_REAL.softwareVersion);
+      case DX1II.deviceId:
+        return reply(READ_NACK, DX1II_REAL.deviceId);
+      case DX1II.eqEnableState:
+        return reply(READ_NACK, this.eqBits());
       case MCU_EQ_CURRENT_CONFIG:
-        this.one(f.cmd, this.current);
-        return;
-      default:
-        this.one(f.cmd, 0);
+        return reply(READ_NACK, this.current);
+      case DX1II.state:
+        return reply(WRITE_NACK, this.state);
+      case DX1II.uacVersions:
+        return reply(WRITE_ACK, DX1II_REAL.uacVersions);
+      case DX1II.webFeatureFlag:
+        return this.flag === null ? [] : reply(READ_NACK, this.flag);
+      case DX1II.knobEvent:
+        return reply(READ_NACK, DX1II_REAL.knobEvents);
+      case DX1II.outputState:
+        return this.group(READ_NACK, f.cmd, this.output, 1);
+      case DX1II.cycleRange:
+        return this.group(READ_NACK, f.cmd, this.cycle, 1);
+      case DX1II.remoteArrow:
+      case DX1II.remoteMute:
+        return reply(READ_NACK, this.settings.get(f.cmd) ?? 0);
+      default: {
+        const value = this.settings.get(f.cmd);
+        return value === undefined ? [] : reply(WRITE_NACK, value);
+      }
     }
   }
 
-  private write(f: ToppingFrame): void {
+  private write(f: ToppingFrame): number[][] {
+    this.writes.push([f.cmd, f.cur, f.data]);
+    const echo = this.frame(WRITE_NACK, f.total, f.cur, f.cmd, f.data);
     const current = this.configs[this.current];
-    if (f.cmd === DX1II.heartbeat) {
-      this.heartbeats++;
-      return;
-    }
-    if (f.cmd === SWITCH_MCU_CONFIG || f.cmd === MCU_EQ_CURRENT_CONFIG) {
-      if (f.data === 0xffffffff) this.peqOn = false;
-      else if (f.data < this.configs.length) [this.current, this.peqOn] = [f.data, true];
-      this.one(f.cmd, f.data);
-      return;
-    }
-    if (f.cmd === DX1II.outputState && f.total === 12 && f.cur >= 1 && f.cur <= 12) {
-      this.output[f.cur - 1] = f.data;
-      this.oneBased(f.cmd, this.output);
-      return;
+    switch (f.cmd) {
+      case CONNECT_STATE:
+        this.samplingAfterHeartbeat = true;
+        return [echo, ...(this.dumps ? this.dump() : [])];
+      case AGREEMENT_CONFIG:
+        return [];
+      case DX1II.heartbeat: {
+        // The echo; after the first heartbeat of a connect, then the sample rate (as the real one, twice).
+        this.heartbeats++;
+        const sampling = this.samplingAfterHeartbeat ? [this.own(DX1II.sampling, 0)] : [];
+        this.samplingAfterHeartbeat = false;
+        return [echo, ...sampling];
+      }
+      case SWITCH_MCU_CONFIG:
+      case MCU_EQ_CURRENT_CONFIG:
+        if (f.data === 0xffffffff) this.peqOn = false;
+        else if (f.data < this.configs.length) [this.current, this.peqOn] = [f.data, true];
+        return [echo];
+      case DX1II.outputState:
+        if (f.total !== 12 || f.cur < 1 || f.cur > 12) return [];
+        this.output[f.cur - 1] = f.data;
+        return this.group(WRITE_NACK, f.cmd, this.output, 1);
     }
     if (this.settings.has(f.cmd)) {
       this.settings.set(f.cmd, f.data);
-      this.one(f.cmd, f.data);
-      return;
+      return [echo];
     }
     if (f.cmd === 0x9c01) current.preampL = f.data;
     else if (f.cmd === 0x9c02) current.enabledL = f.data === 1;
@@ -851,15 +974,38 @@ export class MockDx1IiLink extends MockToppingLink {
           b.enabled = value === 1;
       }
     }
+    return [];
   }
 
-  /** One frame numbered 1, as the official Next handler requires. */
-  private one(cmd: number, data: number): void {
-    this.reply(cmd, data >>> 0, 1, 1);
+  /** `0x1204` as a read answers it: bit 2 says bit 1 (on) is valid; bit 0 running. */
+  private eqBits(): number {
+    return this.peqOn ? 7 : 4;
   }
 
-  /** A multi-frame value numbered from 1 (the Next groups). */
-  private oneBased(cmd: number, words: readonly number[]): void {
-    words.forEach((word, i) => this.reply(cmd, word >>> 0, words.length, i + 1));
+  /** One frame per poll: what it queued, else an all-zero report every 16 ms, as the real one. */
+  private poll(): void {
+    const next = this.outbox.shift();
+    if (next) {
+      this.idleMs = 0;
+      this.emit(next);
+      return;
+    }
+    this.idleMs += this.pollMs;
+    if (this.idleMs < 16) return;
+    this.idleMs = 0;
+    this.emit(Array<number>(16).fill(0));
+  }
+
+  private frame(type: number, total: number, cur: number, cmd: number, data: number): number[] {
+    return toppingFrame({ type, total, cur, cmd, data: data >>> 0 }, true);
+  }
+
+  /** A frame it sends by itself: everything in its dump has protocol type `20`. */
+  private own(cmd: number, data: number): number[] {
+    return this.frame(WRITE_NACK, 1, 1, cmd, data);
+  }
+
+  private group(type: number, cmd: number, words: readonly number[], base: number): number[][] {
+    return words.map((word, i) => this.frame(type, words.length, i + base, cmd, word));
   }
 }

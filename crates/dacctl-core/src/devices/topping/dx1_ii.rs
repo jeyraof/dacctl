@@ -3,15 +3,22 @@
 //! Spec: `docs/protocols/topping/dx1-ii.md`. Frames are in [`super::hid`], PEQ configs in [`super::peq`].
 //!
 //! Connecting follows the official app's `legacy-8750` profile: announce the PC session, the protocol
-//! agreement, read the PEQ switch and ask for the PEQ configs, then read the versions, the device state
-//! and the web feature flag (`0x8107`). The flag picks one of two command sets: `0xC0` is the "Next" set
-//! of current firmware; anything else, or no answer within 1.2 s, is the older set. Some command numbers
-//! mean different things in the two sets, so nothing is written before the flag is known, and with the
-//! older set only the settings both sets share (input, PCM filter, headphone gain) and the PEQ change.
-//! A heartbeat goes out every second ([`Driver::keepalive`]); nothing is sent on disconnect.
+//! agreement, read the PEQ switch and ask for the PEQ configs, then the official basic reads (versions,
+//! device state, firmware, the web feature flag `0x8107`, …). Like the official app, dacctl sends every one
+//! of them without waiting for an answer and takes each value from whatever frame brings it: a real DX1 II
+//! answers `0x1101` by sending all its state (286 frames over 4.6 s) and answers reads only after that,
+//! in order (2026-12-07). The order of the requests is fixed when connecting ([`hid::Sequence`]); frames the
+//! device sends never add to it, except that the first `0x8107` = `0xC0` of a connect queues the Next session
+//! reads.
 //!
-//! Most settings are not read by the official app: the device sends them by itself (what makes it do so
-//! is unconfirmed), so a value shows once its frame has come.
+//! The flag picks one of two command sets: `0xC0` is the "Next" set of current firmware, anything else the
+//! older set. A real DX1 II sends `0xC0` in its connect dump. dacctl takes the older set without a flag only
+//! once it is clear none is coming: the answer to the `0x8400` read, sent after the `0x8107` read and
+//! answered after it, has arrived; or, for a device that answers neither, 15 heartbeats have gone by. A flag
+//! that comes later still switches to Next. Some command numbers mean different things in the two sets, so
+//! nothing is written before the set is known, and with the older set only the settings both sets share
+//! (input, PCM filter, headphone gain) and the PEQ change. A heartbeat goes out every second
+//! ([`Driver::keepalive`]); nothing is sent on disconnect.
 //!
 //! Supported with the Next set: input, mute, PCM filter, headphone gain, LO / HP balance, screen
 //! brightness, auto screen-off, resident display, auto standby, remote control, the PEQ switch, the PEQ
@@ -20,7 +27,8 @@
 //! volume link and control target, scenes, standby, remote and knob button functions, cycle ranges, the
 //! microphone and factory reset (docs/protocols/topping/dx1-ii.md).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::cell::Cell;
+use std::collections::BTreeMap;
 
 use crate::driver::{Driver, Error, Keepalive, Update};
 use crate::eq::{DevicePresets, Eq, EqBand, EqSpec, Limits};
@@ -28,7 +36,7 @@ use crate::model::{Choice, DeviceModel, SettingId, SettingKind, SettingSpec, Uni
 use crate::transport::Request;
 
 use super::APP_FILTER;
-use super::hid::{self, Frame, Layout, cmd, query, send};
+use super::hid::{self, Frame, Layout, Sequence, cmd, send};
 use super::peq::{self, ConfigUpload, PeqConfig};
 
 const LAYOUT: Layout = Layout::Shifted;
@@ -80,10 +88,40 @@ const STATE_DISPLAY_OFF: u32 = 11;
 
 /// The official heartbeat (`legacy-8750` profile): `0x111A` = 1 every second.
 const HEARTBEAT_MS: u32 = 1000;
-/// How long the official app waits for the `0x8107` answer before taking the older set.
-const FLAG_TIMEOUT_MS: u32 = 1200;
-/// How long the official app waits for a Next group (`0x810A`) to arrive.
-const GROUP_TIMEOUT_MS: u32 = 1800;
+/// Heartbeats after the connect reads before asking for the PEQ configs again when no upload frame came: the
+/// official app asks again after 1.2 s.
+const CONFIGS_FALLBACK_TICKS: u32 = 1;
+/// Heartbeats after the connect reads before a device that answered neither the `0x8107` nor the `0x8400`
+/// read counts as one with the older set. A real DX1 II's dump and the answers after it take about 9 s
+/// (2026-12-07); its dump carries the flag at about 4.3 s.
+const FLAG_BACKSTOP_TICKS: u32 = 15;
+
+/// The official app's basic reads after the connect sequence (`requestBasicInfo` for a DX1-style device), in
+/// order.
+const BASIC_READS: [u16; 10] = [
+    cmd::HARDWARE_VERSION,
+    cmd::SOFTWARE_VERSION,
+    CMD_STATE,
+    CMD_UAC_VERSIONS,
+    CMD_WEB_FEATURE_FLAG,
+    CMD_OPT_LOCK,
+    CMD_USB_LOCK,
+    CMD_KNOB_EVENT,
+    CMD_DEVICE_ID,
+    cmd::MCU_EQ_ENABLE_STATE,
+];
+/// The official Next controller's reads when it starts (on `0x8107` = `0xC0`), in order.
+const NEXT_READS: [u16; 9] = [
+    CMD_OUTPUT_STATE,
+    CMD_CYCLE_RANGE,
+    CMD_STATE,
+    CMD_REMOTE_ARROW,
+    CMD_REMOTE_MUTE,
+    CMD_KNOB_SINGLE,
+    CMD_KNOB_DOUBLE,
+    cmd::MCU_EQ_ENABLE_STATE,
+    cmd::MCU_EQ_CURRENT_CONFIG,
+];
 
 /// Output state frames (Next, numbered from 1).
 const OUTPUT_FRAMES: u8 = 12;
@@ -232,26 +270,40 @@ pub static DX1_II: DeviceModel = DeviceModel {
     open: open_dx1_ii,
 };
 
-/// A queued step: a request, or a decision made when its turn comes.
-#[derive(Debug)]
-enum Step {
-    Send(Request),
-    /// After the `0x8107` read: take the older set if no flag came, then queue the reads of the set.
-    ResolveFlag,
-    /// Ask for the PEQ configs again unless they came (the official app's fallback after 1.2 s).
-    AskForConfigs,
-}
-
-fn read(cmd: u16, settle_ms: u32) -> Step {
-    Step::Send(send(Frame::read(cmd), LAYOUT, settle_ms))
-}
-
-fn ask(cmd: u16, timeout_ms: u32, retries: u8) -> Step {
-    Step::Send(query(Frame::read(cmd), LAYOUT, cmd, timeout_ms, retries, 0))
+/// A read as the official app sends every one to this model: without waiting for the answer.
+fn read(cmd: u16) -> Request {
+    send(Frame::read(cmd), LAYOUT, 0)
 }
 
 fn write(cmd: u16, data: u32, settle_ms: u32) -> Request {
     send(Frame::write(cmd, data), LAYOUT, settle_ms)
+}
+
+/// What goes out after `0x1101` (sent by [`Driver::init_requests`] with 100 ms after it): the rest of the
+/// official connect sequence (`0x1120`, 100 ms, the `0x1204` read, 250 ms, the `0x1106` read), then the basic
+/// reads.
+fn connect_requests() -> Vec<Request> {
+    let mut requests = vec![
+        write(cmd::AGREEMENT_CONFIG, 1, 100),
+        send(Frame::read(cmd::MCU_EQ_ENABLE_STATE), LAYOUT, 250),
+        read(cmd::UPLOAD),
+    ];
+    requests.extend(BASIC_READS.map(read));
+    requests
+}
+
+/// What one connect has seen and done so far.
+#[derive(Debug, Default)]
+struct Round {
+    /// The device echoed this connect's `0x1101`. What it sends before that may still be what it queued for
+    /// an earlier session (seen on a real DX1 II, 2026-12-07).
+    echoed: bool,
+    /// An upload frame came, so the PEQ configs are on their way.
+    upload_seen: bool,
+    /// The PEQ config fallback was decided.
+    configs_checked: bool,
+    /// The Next session reads were queued.
+    next_reads: bool,
 }
 
 /// The official app's PEQ save timing for this model: 60 ms after selecting the slot, nothing after the
@@ -406,8 +458,11 @@ impl OutputState {
 pub struct Dx1IiDriver {
     firmware: Option<String>,
     set: Option<CommandSet>,
-    /// Whether a flag came since the `0x8107` read went out.
-    flag_seen: bool,
+    /// Set by [`Driver::init_requests`], which sends `0x1101`: a new connect starts with whatever comes next.
+    init_pending: Cell<bool>,
+    /// The rest of the connect, handed out one request at a time, and the heartbeat clock.
+    sequence: Sequence,
+    round: Round,
     /// `0x7100`.
     state: Option<u32>,
     /// Last values of the single-value commands, as the device sent them (or dacctl wrote them).
@@ -422,9 +477,9 @@ pub struct Dx1IiDriver {
     warned_config: Option<u8>,
     /// Values last reported to the platform, to report only changes.
     reported: BTreeMap<SettingId, i32>,
-    /// Updates learned outside `handle_input` (when no flag came), reported with the next input.
+    /// Updates learned outside `handle_input` (when no flag came), reported with the next input. A real
+    /// DX1 II sends a report every 16 ms, all-zero ones when it has nothing else (2026-12-07).
     pending: Vec<Update>,
-    steps: VecDeque<Step>,
 }
 
 impl Dx1IiDriver {
@@ -432,50 +487,41 @@ impl Dx1IiDriver {
         Dx1IiDriver { outputs: hid::Words::new(hid::Start::One, Some(OUTPUT_FRAMES)), ..Dx1IiDriver::default() }
     }
 
-    /// The official app's reads after the software version: device state, firmware, the flag.
-    fn queue_reads(&mut self) {
-        self.flag_seen = false;
-        self.steps.extend([
-            ask(CMD_STATE, 1000, 1),
-            ask(CMD_UAC_VERSIONS, 1000, 1),
-            ask(CMD_WEB_FEATURE_FLAG, FLAG_TIMEOUT_MS, 0),
-            Step::ResolveFlag,
-        ]);
-    }
-
-    /// The rest of the official app's reads, once the command set is known.
-    fn queue_set_reads(&mut self) {
-        let mut steps = vec![
-            read(CMD_OPT_LOCK, 0),
-            read(CMD_USB_LOCK, 0),
-            read(CMD_KNOB_EVENT, 0),
-            read(CMD_DEVICE_ID, 0),
-            ask(cmd::MCU_EQ_ENABLE_STATE, 1000, 1),
-        ];
-        if self.set == Some(CommandSet::Next) {
-            steps.extend([
-                ask(CMD_OUTPUT_STATE, GROUP_TIMEOUT_MS, 1),
-                read(CMD_CYCLE_RANGE, 0),
-                read(CMD_STATE, 0),
-                read(CMD_REMOTE_ARROW, 0),
-                read(CMD_REMOTE_MUTE, 0),
-                read(CMD_KNOB_SINGLE, 0),
-                read(CMD_KNOB_DOUBLE, 0),
-                read(cmd::MCU_EQ_ENABLE_STATE, 0),
-                ask(cmd::MCU_EQ_CURRENT_CONFIG, 1000, 1),
-            ]);
-        }
-        steps.push(Step::AskForConfigs);
-        for step in steps.into_iter().rev() {
-            self.steps.push_front(step);
+    /// Starts a new connect once [`Driver::init_requests`] has handed out `0x1101`: queues the rest of the
+    /// connect and forgets what the last one saw. Called first by whichever of `handle_input` and
+    /// `take_requests` comes next, so that the echo of `0x1101` counts for this connect.
+    fn begin_round_if_pending(&mut self) {
+        if self.init_pending.replace(false) {
+            self.round = Round::default();
+            self.sequence.restart(connect_requests());
         }
     }
 
-    fn resolve_flag(&mut self, updates: &mut Vec<Update>) {
-        if !self.flag_seen && self.set.is_none() {
+    /// A heartbeat went out (or, once the set is known, a write): the official app's timed fallbacks.
+    fn tick(&mut self, updates: &mut Vec<Update>) {
+        let ticks = self.sequence.ticks();
+        // The official app asks for the configs again 1.2 s into the connect when no upload frame has come.
+        // Never while an upload is still coming in.
+        if !self.round.configs_checked && ticks >= CONFIGS_FALLBACK_TICKS {
+            self.round.configs_checked = true;
+            if !self.round.upload_seen && !self.upload.in_progress() {
+                self.sequence.extend([read(cmd::UPLOAD)]);
+            }
+        }
+        if self.set.is_none() && ticks >= FLAG_BACKSTOP_TICKS {
             self.take_set(CommandSet::Legacy, updates);
         }
-        self.queue_set_reads();
+    }
+
+    /// An `0x8107` frame the official app accepts: `0xC0` starts the Next session (its reads once per
+    /// connect), any other value is the older set (official app).
+    fn flag(&mut self, data: u32, updates: &mut Vec<Update>) {
+        let set = if data == NEXT_HOME { CommandSet::Next } else { CommandSet::Legacy };
+        self.take_set(set, updates);
+        if set == CommandSet::Next && !self.round.next_reads {
+            self.round.next_reads = true;
+            self.sequence.extend(NEXT_READS.map(read));
+        }
     }
 
     fn take_set(&mut self, set: CommandSet, updates: &mut Vec<Update>) {
@@ -547,17 +593,14 @@ impl Dx1IiDriver {
         }
     }
 
+    /// `0x1202`, shown until the UAC versions (`0x8105`) give the full firmware name. It queues nothing: the
+    /// device sends it by itself on connect too.
     fn version(&mut self, data: u32, updates: &mut Vec<Update>) {
         if self.firmware.is_none()
             && let Some(text) = decimal_version(data)
         {
             self.firmware = Some(text.clone());
             updates.push(Update::Firmware(text));
-        }
-        // The official app's next reads; once per round, so that a version the device sends again does
-        // not queue them twice.
-        if self.steps.is_empty() {
-            self.queue_reads();
         }
     }
 
@@ -711,47 +754,46 @@ impl Driver for Dx1IiDriver {
         &DX1_II
     }
 
-    /// The official connect sequence (`legacy-8750`), then the hardware and software versions. The
-    /// software version's answer queues the rest ([`Step`]).
+    /// `0x1101` = 1, the first frame of the official connect sequence (`legacy-8750`). The rest follows one
+    /// request at a time from [`Driver::take_requests`], each sent without waiting for an answer.
     fn init_requests(&self) -> Vec<Request> {
-        vec![
-            write(cmd::CONNECT_STATE, 1, 100),
-            write(cmd::AGREEMENT_CONFIG, 1, 100),
-            send(Frame::read(cmd::MCU_EQ_ENABLE_STATE), LAYOUT, 250),
-            send(Frame::read(cmd::UPLOAD), LAYOUT, 0),
-            query(Frame::read(cmd::HARDWARE_VERSION), LAYOUT, cmd::HARDWARE_VERSION, 1000, 1, 0),
-            query(Frame::read(cmd::SOFTWARE_VERSION), LAYOUT, cmd::SOFTWARE_VERSION, 1000, 2, 0),
-        ]
+        self.init_pending.set(true);
+        vec![write(cmd::CONNECT_STATE, 1, 100)]
     }
 
     fn handle_input(&mut self, report_id: u8, report: &[u8]) -> Vec<Update> {
         if report_id != 0 {
             return Vec::new();
         }
-        let Some(frame) = hid::parse(report) else { return Vec::new() };
-        let single = frame.total == 1 && frame.cur <= 1;
+        self.begin_round_if_pending();
         let mut updates = std::mem::take(&mut self.pending);
+        // A real DX1 II fills the time between frames with all-zero reports, which are no frame.
+        let Some(frame) = hid::parse(report) else { return updates };
+        let single = frame.total == 1 && frame.cur <= 1;
         match frame.cmd {
+            // The echo comes first in the connect dump; what comes before it may be an earlier session's.
+            cmd::CONNECT_STATE if single && frame.data == 1 => self.round.echoed = true,
             cmd::SOFTWARE_VERSION if single => self.version(frame.data, &mut updates),
             CMD_UAC_VERSIONS if single => self.uac_versions(frame.data, &mut updates),
             CMD_WEB_FEATURE_FLAG => {
                 // Only a single frame numbered 1 counts, as in the official app.
                 if frame.total == 1 && frame.cur == 1 && FLAG_TYPES.contains(&frame.protocol_type) {
-                    let set = match frame.data {
-                        NEXT_HOME => Some(CommandSet::Next),
-                        0x80 | 0x40 => Some(CommandSet::Legacy),
-                        _ => None,
-                    };
-                    if let Some(set) = set {
-                        self.flag_seen = true;
-                        self.take_set(set, &mut updates);
-                    }
+                    self.flag(frame.data, &mut updates);
+                }
+            }
+            // The answer to the `0x8400` read: the official app tells it from other `0x8400` frames by a read
+            // protocol type. It never comes in the connect dump, and the device answers reads in order, so the
+            // answer to the `0x8107` read, sent before, would have come first.
+            CMD_KNOB_EVENT if single && frame.protocol_type < hid::WRITE_NACK => {
+                if self.round.echoed && self.set.is_none() {
+                    self.take_set(CommandSet::Legacy, &mut updates);
                 }
             }
             // The older set's handler ignores 0.
             CMD_STATE if single && frame.data != 0 => self.state = Some(frame.data),
             CMD_OUTPUT_STATE => self.output_frame(&frame),
             cmd::UPLOAD => {
+                self.round.upload_seen = true;
                 if let Some(upload) = self.upload.push(&frame) {
                     // The header's second value is not the slot in use on this model (official app):
                     // the slot comes from `0x1206`.
@@ -781,24 +823,16 @@ impl Driver for Dx1IiDriver {
         updates
     }
 
+    /// The connect, one request at a time. Calls that follow a heartbeat drive the timed fallbacks; what they
+    /// learn (the older set's warning) is reported with the next input.
     fn take_requests(&mut self) -> Vec<Request> {
-        while let Some(step) = self.steps.pop_front() {
-            match step {
-                Step::Send(request) => return vec![request],
-                Step::ResolveFlag => {
-                    // What this learns (the older set's warning) goes out with the next input.
-                    let mut updates = Vec::new();
-                    self.resolve_flag(&mut updates);
-                    self.pending.extend(updates);
-                }
-                Step::AskForConfigs => {
-                    if self.configs.is_none() && !self.upload.in_progress() {
-                        return vec![query(Frame::read(cmd::UPLOAD), LAYOUT, cmd::UPLOAD, 2000, 0, 0)];
-                    }
-                }
-            }
+        self.begin_round_if_pending();
+        if self.sequence.note_call() {
+            let mut updates = Vec::new();
+            self.tick(&mut updates);
+            self.pending.extend(updates);
         }
-        Vec::new()
+        self.sequence.hand_out()
     }
 
     fn set(&mut self, id: SettingId, value: i32) -> Result<Vec<Request>, Error> {
@@ -870,28 +904,327 @@ impl Driver for Dx1IiDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::devices::topping::testing::{Exchange, device_frame, device_words, hex, run, run_init, sent};
+    use crate::devices::topping::testing::{self, Device, Wire, device_frame, hex, log_reports, real_frame, sent};
     use crate::eq::FilterType;
 
-    /// A device single-value frame, numbered 1 as the official Next handler requires.
+    /// What the user's DX1 II (firmware 16.19.23.19) sent after dacctl's `0x1101`, verbatim from its Protocol log
+    /// of 2026-12-07: the connect dump.
+    const CONNECT_LOG: &str = include_str!("testdata/dx1-ii-connect-2026-12-07.log");
+    /// This driver's connect, run against the same DX1 II through node-hid (2026-12-07): what it sent, and
+    /// everything the device sent meanwhile, also to another app that had it open.
+    const SEND_ONLY_LOG: &str = include_str!("testdata/dx1-ii-send-only-connect-2026-12-07.log");
+
+    const CMD_SAMPLING: u16 = 0x1107;
+    const CMD_OPT_MODE: u16 = 0x7C00;
+    const CMD_OPT_BALANCE: u16 = 0x810C;
+    const CMD_PREVIEW: u16 = 0x111C;
+
+    // What the user's DX1 II reported (2026-12-07).
+    const HARDWARE: u32 = 0x0500;
+    const SOFTWARE: u32 = 0x0319;
+    const DEVICE_ID: u32 = 0x5450_5460;
+    const UAC_VERSIONS: u32 = 0x2319_1619;
+    /// The upload header's second value; also among the words after the last config (bytes `54 50 44 5A`).
+    const UPLOAD_MARK: u32 = 0x5450_445A;
+    /// The `0x8400` answer: both knob presses.
+    const KNOB_EVENTS: u32 = 3;
+    /// Words the device keeps per config. It sends 78 from where each starts, so the last 4 are the next one's.
+    const STORED_WORDS: usize = 74;
+
+    /// A hand-made device frame, numbered 1 as the official Next handler requires.
     fn one(cmd: u16, data: u32) -> Vec<u8> {
         device_frame(cmd, 1, 1, data)
     }
 
-    /// A simulated DX1 II for flow tests. Its state is invented; replies follow the official parsers'
-    /// layouts (docs/protocols/topping/dx1-ii.md). When the device sends its settings is unconfirmed:
-    /// this one sends them after the `0x7100` read.
-    struct Sim {
-        /// `0x8107` answer; `None` answers nothing.
-        flag: Option<u32>,
-        state: u32,
-        settings: BTreeMap<u16, u32>,
-        output: [u32; 12],
-        configs: Vec<PeqConfig>,
-        current: u32,
-        eq_bits: u32,
+    /// A frame the device sends by itself: everything in its dump has protocol type 0x20.
+    fn own(cmd: u16, data: u32) -> Vec<u8> {
+        real_frame(hid::WRITE_NACK, 1, 1, cmd, data)
     }
 
+    fn group(protocol_type: u8, cmd: u16, words: &[u32], base: u8) -> Vec<Vec<u8>> {
+        let total = words.len() as u8;
+        words.iter().enumerate().map(|(i, &w)| real_frame(protocol_type, total, i as u8 + base, cmd, w)).collect()
+    }
+
+    /// The PEQ configs in the logged dump, as the device stores them: "Bass 1", "Airy" and "Dynamic".
+    fn logged_configs() -> Vec<Vec<u32>> {
+        let words: Vec<u32> = log_reports(CONNECT_LOG)
+            .iter()
+            .filter_map(|r| hid::parse(r))
+            .filter(|f| f.cmd == cmd::UPLOAD && f.total == 78)
+            .map(|f| f.data)
+            .collect();
+        words.chunks(78).map(|c| c[..STORED_WORDS].to_vec()).collect()
+    }
+
+    /// A simulated DX1 II that behaves as the user's did (2026-12-07). `0x1101` makes it send its whole state
+    /// (the connect dump, in the logged order); it answers reads only after what it is sending, in order, with
+    /// the protocol types the real one used; a `0x1106` read makes it send the PEQ configs again; and it sends
+    /// an all-zero report whenever it has nothing else. Its values are the real device's, cross-checked with
+    /// the official app's screen; tests change them. That it echoes setting writes is assumed (the official
+    /// Next controller waits for an echo).
+    struct Sim {
+        /// `0x8107`; `None` sends none, neither in the dump nor as an answer.
+        flag: Option<u32>,
+        /// Whether the dump carries the flag, as the real one's does.
+        flag_in_dump: bool,
+        /// Whether `0x1101` makes it send the dump.
+        dumps: bool,
+        /// Whether it answers reads.
+        answers: bool,
+        /// `0x1106` reads to ignore.
+        ignore_uploads: u32,
+        state: u32,
+        /// The single values, in the order the dump sends them.
+        values: Vec<(u16, u32)>,
+        output: [u32; 12],
+        cycle: [u32; 7],
+        configs: Vec<Vec<u32>>,
+        current: u32,
+        /// `0x1204` as a read answers it. The dump sends it with bits 6 and 7 set as well (unexplained).
+        eq_bits: u32,
+        eq_ui: u32,
+        preview: [u32; 3],
+        sample_rate: u32,
+        heartbeats: u32,
+        /// Whether the next heartbeat's echo is followed by the sample rate (the first after `0x1101`).
+        sampling_after_heartbeat: bool,
+    }
+
+    impl Sim {
+        /// The user's DX1 II as it was on 2026-12-07.
+        fn new() -> Sim {
+            Sim {
+                flag: Some(NEXT_HOME),
+                flag_in_dump: true,
+                dumps: true,
+                answers: true,
+                ignore_uploads: 0,
+                state: STATE_DISPLAY_OFF,
+                values: vec![
+                    (CMD_FILTER, 4),             // F-5
+                    (CMD_GAIN, 1),               // high
+                    (CMD_AUTO_STANDBY, 4),       // never
+                    (CMD_BRIGHTNESS, 0),         // low
+                    (CMD_AUTO_SCREEN_OFF, 1),    // 10 s
+                    (CMD_INPUT, 0),              // USB
+                    (CMD_OPT_MODE, 0),           // mode 1
+                    (CMD_DISPLAY_MODE, 0),       // volume
+                    (CMD_ANALOG_BALANCE, 0),     // centre
+                    (CMD_OPT_BALANCE, 0),        // centre
+                    (CMD_REMOTE_DISABLE, 0),     // remote on
+                    (CMD_REMOTE_ARROW, 0),       // input switch
+                    (CMD_REMOTE_MUTE, 0),        // mute
+                    (CMD_KNOB_SINGLE, 9 << 16),  // mute
+                    (CMD_KNOB_DOUBLE, 10 << 16), // none
+                    (CMD_OPT_LOCK, 0),
+                    (CMD_USB_LOCK, 1),
+                ],
+                // Protocol 2 (capabilities 0x0F); LO + HP + OPT with the PEQ on both; volumes HP −32, LO −32,
+                // LO + HP −40, OPT 0 dB; nothing muted.
+                output: [0x0F02, 0x87, 670, 670, 590, 990, 0, 0, 0, 0, 0, 0],
+                cycle: [0x0301, 0x70, 7, 7, 0xFF, 0x0F, 7],
+                configs: logged_configs(),
+                current: 2,
+                eq_bits: 4,
+                eq_ui: 0,
+                preview: [0x0000_FF00, 0, 0],
+                sample_rate: 0,
+                heartbeats: 0,
+                sampling_after_heartbeat: false,
+            }
+        }
+
+        fn value(&self, cmd: u16) -> Option<u32> {
+            self.values.iter().find(|(c, _)| *c == cmd).map(|&(_, v)| v)
+        }
+
+        fn config(&self, slot: usize) -> PeqConfig {
+            PeqConfig::parse(&self.configs[slot]).unwrap()
+        }
+
+        fn set_config(&mut self, slot: usize, config: &PeqConfig) {
+            self.configs[slot] = config.words()[..STORED_WORDS].to_vec();
+        }
+
+        /// `0x1206`, the upload header and every config: 78 frames read from where the config starts in the
+        /// device's storage, so the last 4 are the next config's first words, or what follows the last one.
+        fn upload(&self) -> Vec<Vec<u8>> {
+            let count = self.configs.len() as u32;
+            let mut stored = self.configs.concat();
+            stored.extend([count, UPLOAD_MARK, UPLOAD_MARK, 0]);
+            let mut out = vec![own(cmd::MCU_EQ_CURRENT_CONFIG, self.current)];
+            out.extend(group(hid::WRITE_NACK, cmd::UPLOAD, &[count, UPLOAD_MARK], 0));
+            for k in 0..self.configs.len() {
+                let start = k * STORED_WORDS;
+                out.extend(group(hid::WRITE_NACK, cmd::UPLOAD, &stored[start..start + 78], 0));
+            }
+            out
+        }
+
+        /// What `0x1101` makes it send after the echo, in the logged order.
+        fn dump(&self) -> Vec<Vec<u8>> {
+            let mut out = vec![
+                own(cmd::HARDWARE_VERSION, HARDWARE),
+                own(cmd::SOFTWARE_VERSION, SOFTWARE),
+                own(cmd::MCU_EQ_ENABLE_STATE, self.eq_bits | 0xC0),
+                own(CMD_SAMPLING, self.sample_rate),
+            ];
+            out.extend(self.upload());
+            out.extend([own(CMD_DEVICE_ID, DEVICE_ID), own(cmd::EQ_UI, self.eq_ui), own(CMD_STATE, self.state)]);
+            out.extend(self.values.iter().map(|&(c, v)| own(c, v)));
+            out.push(own(CMD_UAC_VERSIONS, UAC_VERSIONS));
+            if let Some(flag) = self.flag.filter(|_| self.flag_in_dump) {
+                out.push(own(CMD_WEB_FEATURE_FLAG, flag));
+            }
+            out.extend(group(hid::WRITE_NACK, CMD_OUTPUT_STATE, &self.output, 1));
+            out.extend(group(hid::WRITE_NACK, CMD_CYCLE_RANGE, &self.cycle, 1));
+            out.extend(group(hid::WRITE_NACK, CMD_PREVIEW, &self.preview, 0));
+            out
+        }
+
+        /// The answer to a read, with the protocol type the real one used for it.
+        fn answer(&mut self, f: Frame) -> Vec<Vec<u8>> {
+            const READ: u8 = hid::READ_NACK;
+            let reply = |protocol_type: u8, data: u32| vec![real_frame(protocol_type, 1, 1, f.cmd, data)];
+            match f.cmd {
+                cmd::UPLOAD if self.ignore_uploads > 0 => {
+                    self.ignore_uploads -= 1;
+                    Vec::new()
+                }
+                cmd::UPLOAD => self.upload(),
+                cmd::HARDWARE_VERSION => reply(READ, HARDWARE),
+                cmd::SOFTWARE_VERSION => reply(READ, SOFTWARE),
+                CMD_DEVICE_ID => reply(READ, DEVICE_ID),
+                cmd::MCU_EQ_ENABLE_STATE => reply(READ, self.eq_bits),
+                cmd::MCU_EQ_CURRENT_CONFIG => reply(READ, self.current),
+                CMD_STATE => reply(hid::WRITE_NACK, self.state),
+                CMD_UAC_VERSIONS => reply(hid::WRITE_ACK, UAC_VERSIONS),
+                CMD_WEB_FEATURE_FLAG => self.flag.map(|v| reply(READ, v)).unwrap_or_default(),
+                CMD_KNOB_EVENT => reply(READ, KNOB_EVENTS),
+                CMD_OUTPUT_STATE => group(READ, f.cmd, &self.output, 1),
+                CMD_CYCLE_RANGE => group(READ, f.cmd, &self.cycle, 1),
+                CMD_REMOTE_ARROW | CMD_REMOTE_MUTE => reply(READ, self.value(f.cmd).unwrap_or(0)),
+                c => self.value(c).map(|v| reply(hid::WRITE_NACK, v)).unwrap_or_default(),
+            }
+        }
+
+        fn write(&mut self, f: Frame) -> Vec<Vec<u8>> {
+            let echo = real_frame(hid::WRITE_NACK, f.total, f.cur, f.cmd, f.data);
+            let slot = self.current as usize;
+            match f.cmd {
+                cmd::CONNECT_STATE => {
+                    self.sampling_after_heartbeat = true;
+                    let mut out = vec![echo];
+                    if self.dumps {
+                        out.extend(self.dump());
+                    }
+                    out
+                }
+                cmd::AGREEMENT_CONFIG => Vec::new(),
+                // The echo; after the first heartbeat of a connect, then the sample rate (logged twice,
+                // 2026-12-07; the later heartbeats got the echo alone).
+                cmd::HEARTBEAT => {
+                    self.heartbeats += 1;
+                    let mut out = vec![echo];
+                    if std::mem::take(&mut self.sampling_after_heartbeat) {
+                        out.push(own(CMD_SAMPLING, self.sample_rate));
+                    }
+                    out
+                }
+                cmd::SWITCH_MCU_CONFIG | cmd::MCU_EQ_CURRENT_CONFIG => {
+                    if f.data == u32::MAX {
+                        self.eq_bits = 4;
+                    } else {
+                        self.current = f.data;
+                        self.eq_bits = 7;
+                    }
+                    vec![echo]
+                }
+                CMD_OUTPUT_STATE => {
+                    self.output[usize::from(f.cur) - 1] = f.data;
+                    group(hid::WRITE_NACK, f.cmd, &self.output, 1)
+                }
+                // L preamp, L on, R preamp, R on.
+                c @ 0x9C01..=0x9C04 => {
+                    self.configs[slot][[5, 4, 7, 6][usize::from(c - 0x9C01)]] = f.data;
+                    Vec::new()
+                }
+                c @ 0x9101..=0x9B0A => {
+                    let (band, param) = (usize::from((c >> 8) as u8 & 0x0F) - 1, usize::from(c as u8));
+                    let at = if param <= 5 { 8 } else { 41 } + 3 * band;
+                    let words = &mut self.configs[slot];
+                    let byte = |word: u32, shift: u32, value: u32| word & !(0xFF << shift) | (value & 0xFF) << shift;
+                    match (param - 1) % 5 {
+                        0 => words[at] = byte(words[at], 8, f.data),
+                        1 => words[at + 1] = f.data,
+                        2 => words[at] = byte(words[at], 16, f.data),
+                        3 => words[at + 2] = f.data,
+                        _ => words[at] = byte(words[at], 0, f.data),
+                    }
+                    Vec::new()
+                }
+                c => match self.values.iter_mut().find(|(v, _)| *v == c) {
+                    Some(value) => {
+                        value.1 = f.data;
+                        vec![echo]
+                    }
+                    None => Vec::new(),
+                },
+            }
+        }
+    }
+
+    impl Device for Sim {
+        fn receive(&mut self, report: &[u8]) -> Vec<Vec<u8>> {
+            let f = hid::parse(report).expect("a TOPPING frame");
+            if f.protocol_type == hid::WRITE_NACK {
+                self.write(f)
+            } else if self.answers {
+                self.answer(f)
+            } else {
+                Vec::new()
+            }
+        }
+
+        /// The real one sent an all-zero report whenever it had nothing else, also with nothing sent in the
+        /// session (2026-12-07).
+        fn idle(&mut self) -> Option<Vec<u8>> {
+            Some(vec![0; 16])
+        }
+    }
+
+    /// Connects as the web runner does and lets the heartbeats run until the device has sent everything: the
+    /// dump, the configs again for the `0x1106` read, and the answers (about 9 s on the real device).
+    fn connect(sim: Sim) -> Wire<Sim> {
+        let mut wire = Wire::new(DX1_II.open(), sim);
+        assert_eq!(wire.init(), 0);
+        wire.heartbeats(12);
+        // The last heartbeat's echo.
+        wire.wait(100);
+        assert!(wire.quiet());
+        wire
+    }
+
+    /// Sends what a change needs, and lets the device answer.
+    fn apply(wire: &mut Wire<Sim>, requests: Vec<Request>) {
+        wire.run(requests);
+        wire.wait(500);
+    }
+
+    fn frames(requests: &[Request]) -> Vec<(u16, u32)> {
+        requests.iter().map(sent).map(|f| (f.cmd, f.data)).collect()
+    }
+
+    fn warnings(updates: &[Update]) -> Vec<&str> {
+        updates.iter().filter_map(|u| if let Update::Warning(w) = u { Some(w.as_str()) } else { None }).collect()
+    }
+
+    fn uploads(wire: &Wire<Sim>) -> usize {
+        wire.frames().iter().filter(|f| f.cmd == cmd::UPLOAD).count()
+    }
+
+    /// For unit checks of the config rules.
     fn config(name: &str, gain: i8) -> PeqConfig {
         let mut bands = [peq::RawBand::OFF; peq::BANDS];
         bands[0] = peq::RawBand { enabled: gain != 0, filter: 1, gain, freq_hz: 1000, q: 14100 };
@@ -907,146 +1240,7 @@ mod tests {
         }
     }
 
-    impl Sim {
-        fn new() -> Sim {
-            let settings = BTreeMap::from([
-                (CMD_INPUT, 1),           // OPT
-                (CMD_FILTER, 4),          // F-5
-                (CMD_GAIN, 1),            // high
-                (CMD_BRIGHTNESS, 1),      // L-2
-                (CMD_AUTO_SCREEN_OFF, 2), // 30 s
-                (CMD_DISPLAY_MODE, 1),    // sample rate
-                (CMD_AUTO_STANDBY, 0),    // 5 min
-                (CMD_REMOTE_DISABLE, 1),  // remote off
-                (CMD_ANALOG_BALANCE, 22), // R 1.5 dB
-            ]);
-            let mut output = [0u32; 12];
-            output[0] = 2; // protocol 2
-            output[1] = 7 | 2 << 6; // LO + HP + OPT, PEQ on both
-            output[2..6].copy_from_slice(&[690, 690, 690, 990]);
-            Sim {
-                flag: Some(NEXT_HOME),
-                state: STATE_WORKING,
-                settings,
-                output,
-                configs: vec![config("EQ1", 30), config("EQ2", -20), config("EQ3", 0)],
-                current: 1,
-                eq_bits: 4 | 2 | 1,
-            }
-        }
-
-        fn upload(&self) -> Vec<Vec<u8>> {
-            let mut out =
-                vec![device_frame(cmd::UPLOAD, 2, 0, self.configs.len() as u32), device_frame(cmd::UPLOAD, 2, 1, 0)];
-            for c in &self.configs {
-                out.extend(device_words(cmd::UPLOAD, &c.words()[..74], 0));
-            }
-            out
-        }
-
-        fn answer(&mut self, data: &[u8]) -> Vec<Vec<u8>> {
-            let f = hid::parse(data).unwrap();
-            if f.protocol_type == hid::WRITE_NACK {
-                return self.write(f);
-            }
-            match f.cmd {
-                cmd::MCU_EQ_ENABLE_STATE => vec![one(f.cmd, self.eq_bits)],
-                cmd::UPLOAD => self.upload(),
-                cmd::HARDWARE_VERSION => vec![one(f.cmd, 0x0100)],
-                cmd::SOFTWARE_VERSION => vec![one(f.cmd, 0x0319)],
-                CMD_STATE => {
-                    let mut out = vec![one(CMD_STATE, self.state)];
-                    out.extend(self.settings.iter().map(|(&c, &v)| one(c, v)));
-                    out
-                }
-                CMD_UAC_VERSIONS => vec![one(f.cmd, 0x2319_1619)],
-                CMD_WEB_FEATURE_FLAG => self.flag.map(|v| one(f.cmd, v)).into_iter().collect(),
-                CMD_OUTPUT_STATE => device_words(f.cmd, &self.output, 1),
-                CMD_CYCLE_RANGE => device_words(f.cmd, &[1, 0x70, 7, 7, 0xFF, 0xF, 7], 1),
-                cmd::MCU_EQ_CURRENT_CONFIG => vec![one(f.cmd, self.current)],
-                _ => vec![one(f.cmd, 0)],
-            }
-        }
-
-        fn write(&mut self, f: Frame) -> Vec<Vec<u8>> {
-            match f.cmd {
-                cmd::SWITCH_MCU_CONFIG => {
-                    if f.data == u32::MAX {
-                        self.eq_bits = 4;
-                    } else {
-                        self.current = f.data;
-                        self.eq_bits = 7;
-                    }
-                    vec![one(f.cmd, f.data)]
-                }
-                cmd::MCU_EQ_CURRENT_CONFIG => {
-                    self.current = f.data;
-                    self.eq_bits = 7;
-                    vec![one(f.cmd, f.data)]
-                }
-                CMD_OUTPUT_STATE => {
-                    self.output[usize::from(f.cur) - 1] = f.data;
-                    device_words(f.cmd, &self.output, 1)
-                }
-                c if (0x9101..=0x9B0A).contains(&c) => {
-                    let (band, param) = (usize::from((c >> 8) as u8 & 0x0F) - 1, (c & 0xFF) as u8);
-                    let config = &mut self.configs[self.current as usize];
-                    let bands = if param <= 5 { &mut config.bands_l } else { &mut config.bands_r };
-                    let b = &mut bands[band];
-                    match (param - 1) % 5 {
-                        0 => b.filter = f.data as u8,
-                        1 => b.freq_hz = f.data,
-                        2 => b.gain = f.data as i32 as i8,
-                        3 => b.q = f.data,
-                        _ => b.enabled = f.data == 1,
-                    }
-                    Vec::new()
-                }
-                peq::CMD_PREAMP_L => {
-                    self.configs[self.current as usize].preamp_l = f.data;
-                    Vec::new()
-                }
-                peq::CMD_PREAMP_R => {
-                    self.configs[self.current as usize].preamp_r = f.data;
-                    Vec::new()
-                }
-                c if self.settings.contains_key(&c) => {
-                    self.settings.insert(c, f.data);
-                    vec![one(c, f.data)]
-                }
-                _ => Vec::new(),
-            }
-        }
-    }
-
-    fn connect(sim: &mut Sim) -> (Box<dyn Driver>, Exchange) {
-        let mut d = DX1_II.open();
-        let ex = run_init(d.as_mut(), |data| sim.answer(data));
-        (d, ex)
-    }
-
-    /// [`run`] without insisting on replies: a query the device does not answer is passed over, as the
-    /// runner does after its timeout.
-    fn run_lenient(d: &mut dyn Driver, sim: &mut Sim) -> Exchange {
-        let mut sent = Vec::new();
-        let mut updates = Vec::new();
-        let mut queue: VecDeque<Request> = d.init_requests().into();
-        while let Some(request) = queue.pop_front() {
-            for reply in sim.answer(request.packet.data()) {
-                updates.extend(d.handle_input(0, &reply));
-            }
-            sent.push(request);
-            for next in d.take_requests().into_iter().rev() {
-                queue.push_front(next);
-            }
-        }
-        Exchange { sent, updates }
-    }
-
-    fn frames(requests: &[Request]) -> Vec<(u16, u32)> {
-        requests.iter().map(sent).map(|f| (f.cmd, f.data)).collect()
-    }
-
+    /// The official connect sequence, the basic reads and the Next session reads.
     const NEXT_CONNECT: [(u16, u32); 23] = [
         (0x1101, 1),
         (0x1120, 1),
@@ -1073,42 +1267,193 @@ mod tests {
         (0x1206, 0),
     ];
 
+    /// The simulated device sends what the real one sent, byte for byte (protocol types and CRCs included).
     #[test]
-    fn connects_in_the_official_order() {
+    fn the_simulated_dump_is_the_logged_one() {
+        let logged: Vec<Vec<u8>> = log_reports(CONNECT_LOG).into_iter().filter(|r| r.iter().any(|&b| b != 0)).collect();
+        assert_eq!(logged.len(), 286);
         let mut sim = Sim::new();
-        let (d, ex) = connect(&mut sim);
-        assert_eq!(ex.frames(), NEXT_CONNECT);
-        // Frames as the official app sends them, shifted.
-        assert_eq!(ex.sent[0].packet.data(), hex("22 33 20 01 01 11 01 00 00 00 01 00 00 66 77 00"));
-        assert_eq!(ex.sent[1].packet.data(), hex("22 33 20 01 01 11 20 00 00 00 01 00 00 66 77 00"));
-        assert_eq!(ex.sent[2].packet.data(), hex("22 33 10 01 01 12 04 00 00 00 00 00 00 66 77 00"));
-        assert_eq!(ex.sent[3].packet.data(), hex("22 33 10 01 01 11 06 00 00 00 00 00 00 66 77 00"));
-        assert_eq!(ex.sent[8].packet.data(), hex("22 33 10 01 01 81 07 00 00 00 00 00 00 66 77 00"));
-        assert_eq!(ex.sent[..4].iter().map(|r| r.settle_ms).collect::<Vec<_>>(), [100, 100, 250, 0]);
-        assert_eq!(ex.sent[8].timeout_ms, 1200);
-        assert!(ex.updates.contains(&Update::Firmware("3.19".into())));
+        assert_eq!(sim.receive(write(cmd::CONNECT_STATE, 1, 0).packet.data()), logged);
+        // Asking for the configs sends them again, as at 22:19:45.324 in the log.
+        assert_eq!(sim.receive(read(cmd::UPLOAD).packet.data()), logged[5..242]);
+    }
+
+    /// The real device run (2026-12-07): fed what the device sent, in order, the driver sends what was logged,
+    /// and ends up with the values the official app showed. The run began with the tail of a dump the device
+    /// was sending for the other app (its flag came at 2.36 s, so the Next reads went out after the heartbeat
+    /// at 2.66 s); this connect's own dump followed from 2.92 s, byte for byte the one of the user's log.
+    #[test]
+    fn replays_a_real_send_only_connect() {
+        let mut d = DX1_II.open();
+        let replay = testing::replay(d.as_mut(), SEND_ONLY_LOG);
+        assert!(replay.pending.is_empty());
+        assert_eq!(warnings(&replay.updates), Vec::<&str>::new());
+        let tx: Vec<(u16, u32)> = SEND_ONLY_LOG
+            .lines()
+            .filter(|l| !l.starts_with('#') && l.contains(" TX "))
+            .filter_map(|l| hid::parse(&hex(l.split(" TX ").nth(1).unwrap())))
+            .filter(|f| f.cmd != cmd::HEARTBEAT)
+            .map(|f| (f.cmd, f.data))
+            .collect();
+        assert_eq!(tx, NEXT_CONNECT);
+        let own_dump: Vec<Vec<u8>> = log_reports(SEND_ONLY_LOG)
+            .into_iter()
+            .skip_while(|r| r != &own(cmd::CONNECT_STATE, 1))
+            .filter(|r| r.iter().any(|&b| b != 0))
+            .take(286)
+            .collect();
+        let logged: Vec<Vec<u8>> = log_reports(CONNECT_LOG).into_iter().filter(|r| r.iter().any(|&b| b != 0)).collect();
+        assert_eq!(own_dump, logged);
+        let values: Vec<_> = DX1_II.settings.iter().map(|s| d.value(s.id)).collect();
+        assert_eq!(values, [0, 2, 0, 0, 4, 1, 0, 0, 10, 0, 0, 1].map(Some));
         assert_eq!(d.firmware(), Some("16.19.23.19"));
+        assert_eq!(d.eq().map(|eq| eq.preset), Some(Some(2)));
+    }
+
+    /// Connecting to the user's DX1 II (2026-12-07): every request goes out in the official order without
+    /// waiting, and the values come from its dump, as the official app showed them.
+    #[test]
+    fn connects_to_a_real_dx1_ii_without_waiting_for_answers() {
+        let mut wire = connect(Sim::new());
+        assert!(wire.sent.iter().all(|(_, r)| r.reply.is_none()));
+        assert_eq!(wire.unanswered, 0);
+        assert_eq!(wire.frames_without(cmd::HEARTBEAT), NEXT_CONNECT);
+        let requests: Vec<&Request> = wire.sent.iter().map(|(_, r)| r).collect();
+        assert_eq!(requests[0].packet.data(), hex("22 33 20 01 01 11 01 00 00 00 01 00 00 66 77 00"));
+        assert_eq!(requests[1].packet.data(), hex("22 33 20 01 01 11 20 00 00 00 01 00 00 66 77 00"));
+        assert_eq!(requests[2].packet.data(), hex("22 33 10 01 01 12 04 00 00 00 00 00 00 66 77 00"));
+        assert_eq!(requests[3].packet.data(), hex("22 33 10 01 01 11 06 00 00 00 00 00 00 66 77 00"));
+        assert_eq!(requests[8].packet.data(), hex("22 33 10 01 01 81 07 00 00 00 00 00 00 66 77 00"));
+        assert_eq!(requests[..4].iter().map(|r| r.settle_ms).collect::<Vec<_>>(), [100, 100, 250, 0]);
+        // The connect takes 0.7 s. The dump brings the flag at 4.3 s; the Next reads follow the next heartbeat.
+        let at = |cmd: u16| wire.sent.iter().find(|(_, r)| sent(r).cmd == cmd).map(|&(t, _)| t).unwrap();
+        assert!(at(cmd::AGREEMENT_CONFIG) < 200 && at(CMD_DEVICE_ID) < 800);
+        assert!((4300..5400).contains(&at(CMD_OUTPUT_STATE)), "{}", at(CMD_OUTPUT_STATE));
+        // The configs were coming in (the dump) at the first heartbeat: not asked for again.
+        assert_eq!(uploads(&wire), 1);
+        let d = &wire.driver;
         let values: Vec<_> = DX1_II.settings.iter().map(|s| (s.id, d.value(s.id))).collect();
         assert_eq!(
             values,
             [
-                (SettingId::EqEnabled, Some(1)),
-                (SettingId::EqPreset, Some(1)),
-                (SettingId::Input, Some(1)),
+                (SettingId::EqEnabled, Some(0)),
+                (SettingId::EqPreset, Some(2)),
+                (SettingId::Input, Some(0)),
                 (SettingId::Mute, Some(0)),
                 (SettingId::DigitalFilter, Some(4)),
                 (SettingId::Gain, Some(1)),
-                (SettingId::Balance, Some(15)),
-                (SettingId::ScreenBrightness, Some(1)),
-                (SettingId::ScreenTimeout, Some(30)),
-                (SettingId::ResidentDisplay, Some(1)),
-                (SettingId::AutoStandby, Some(5)),
-                (SettingId::RemoteControl, Some(0)),
+                (SettingId::Balance, Some(0)),
+                (SettingId::ScreenBrightness, Some(0)),
+                (SettingId::ScreenTimeout, Some(10)),
+                (SettingId::ResidentDisplay, Some(0)),
+                (SettingId::AutoStandby, Some(0)),
+                (SettingId::RemoteControl, Some(1)),
             ]
         );
+        assert!(wire.updates.contains(&Update::Firmware("3.19".into())));
+        assert_eq!(d.firmware(), Some("16.19.23.19"));
+        // EQ3 "Dynamic": filter type 4 at 150 Hz +3 dB and type 5 at 4 kHz +2 dB, preamp −3 dB.
         let eq = d.eq().unwrap();
-        assert_eq!((eq.preset, eq.bands.len(), eq.bands[0]), (Some(1), 10, EqBand::peaking(1000.0, 1.41, -2.0)));
-        assert!(!ex.updates.iter().any(|u| matches!(u, Update::Warning(_))));
+        assert_eq!((eq.preset, eq.preamp_db, eq.bands.len()), (Some(2), -3.0, 10));
+        assert_eq!(eq.bands[0], EqBand { filter: FilterType::LowShelf, ..EqBand::peaking(150.0, 0.707, 3.0) });
+        assert_eq!(eq.bands[1], EqBand { filter: FilterType::HighShelf, ..EqBand::peaking(4000.0, 0.5, 2.0) });
+        assert_eq!(warnings(&wire.updates), Vec::<&str>::new());
+        // The Next set, with the display off: writable.
+        assert!(wire.driver.set(SettingId::ScreenBrightness, 1).is_ok());
+        assert_eq!(wire.device.heartbeats, 12);
+    }
+
+    /// A device whose dump lacks the flag: Next from the answer to the `0x8107` read, which comes after the
+    /// dump and the configs, without the older set's warning in between.
+    #[test]
+    fn takes_the_flag_from_a_late_answer() {
+        let mut wire = Wire::new(DX1_II.open(), Sim { flag_in_dump: false, ..Sim::new() });
+        assert_eq!(wire.init(), 0);
+        wire.heartbeats(6);
+        assert_eq!(wire.driver.set(SettingId::DigitalFilter, 1), Err(Error::NotReady(SettingId::DigitalFilter)));
+        wire.heartbeats(8);
+        assert_eq!(wire.frames_without(cmd::HEARTBEAT), NEXT_CONNECT);
+        assert_eq!(warnings(&wire.updates), Vec::<&str>::new());
+        assert_eq!(wire.driver.value(SettingId::ScreenTimeout), Some(10));
+    }
+
+    /// No flag at all: the older set once the answer to the `0x8400` read (sent after the `0x8107` read and
+    /// answered after it) has come, well before the backstop.
+    #[test]
+    fn no_flag_means_the_older_command_set() {
+        let mut wire = connect(Sim { flag: None, ..Sim::new() });
+        assert!(wire.now < FLAG_BACKSTOP_TICKS * HEARTBEAT_MS);
+        assert_eq!(wire.frames_without(cmd::HEARTBEAT), NEXT_CONNECT[..14]);
+        let w = warnings(&wire.updates);
+        assert!(w.len() == 1 && w[0].contains("older command set"), "{w:?}");
+        assert!(matches!(wire.driver.set(SettingId::ScreenBrightness, 1), Err(Error::NotAllowed { .. })));
+        assert!(wire.driver.set(SettingId::DigitalFilter, 1).is_ok());
+    }
+
+    /// A device that answers no read: the older set after the backstop, not before. A flag that comes later
+    /// still switches to Next and starts the Next reads.
+    #[test]
+    fn a_late_flag_switches_a_silent_device_to_next() {
+        let mut wire = Wire::new(DX1_II.open(), Sim { dumps: false, answers: false, ..Sim::new() });
+        assert_eq!(wire.init(), 0);
+        wire.heartbeats(FLAG_BACKSTOP_TICKS - 1);
+        assert_eq!(wire.driver.set(SettingId::Input, 0), Err(Error::NotReady(SettingId::Input)));
+        assert_eq!(warnings(&wire.updates), Vec::<&str>::new());
+        wire.heartbeat();
+        // The warning goes out with the next report the device sends.
+        wire.wait(50);
+        assert!(warnings(&wire.updates).iter().any(|w| w.contains("older command set")));
+        assert!(matches!(wire.driver.set(SettingId::ScreenBrightness, 1), Err(Error::NotAllowed { .. })));
+        // No upload frame by the first heartbeat: the configs were asked for once more (official fallback).
+        assert_eq!(uploads(&wire), 2);
+        let before = wire.sent.len();
+        let updates = wire.driver.handle_input(0, &real_frame(hid::READ_NACK, 1, 1, CMD_WEB_FEATURE_FLAG, NEXT_HOME));
+        assert_eq!(warnings(&updates), Vec::<&str>::new());
+        wire.heartbeat();
+        let after: Vec<u16> = wire.frames()[before..].iter().map(|f| f.cmd).filter(|&c| c != cmd::HEARTBEAT).collect();
+        assert_eq!(after, NEXT_READS);
+        assert!(wire.driver.set(SettingId::ScreenBrightness, 1).is_ok());
+    }
+
+    /// A real DX1 II goes on sending what it queued for an earlier session before answering a new one
+    /// (2026-12-07). An `0x8400` answer left from one does not decide this connect's set.
+    #[test]
+    fn frames_left_from_an_earlier_session_do_not_decide_the_set() {
+        let mut wire = Wire::new(DX1_II.open(), Sim::new());
+        // The answer to an 0x8400 read, as logged at 22:19:44.444 (2026-12-07).
+        wire.preload([hex("22 33 10 01 01 84 00 00 00 00 03 79 48 66 77 00")]);
+        assert_eq!(wire.init(), 0);
+        wire.heartbeats(12);
+        assert_eq!(wire.frames_without(cmd::HEARTBEAT), NEXT_CONNECT);
+        assert_eq!(warnings(&wire.updates), Vec::<&str>::new());
+    }
+
+    /// Re-read sends the connect again: the device dumps again, and nothing is unanswered.
+    #[test]
+    fn reading_again_repeats_the_connect() {
+        let mut wire = connect(Sim::new());
+        let before = wire.sent.len();
+        assert_eq!(wire.init(), 0);
+        wire.heartbeats(12);
+        let again: Vec<(u16, u32)> =
+            wire.frames()[before..].iter().filter(|f| f.cmd != cmd::HEARTBEAT).map(|f| (f.cmd, f.data)).collect();
+        assert_eq!(again, NEXT_CONNECT);
+        assert_eq!(warnings(&wire.updates), Vec::<&str>::new());
+        assert_eq!(wire.driver.value(SettingId::EqPreset), Some(2));
+    }
+
+    #[test]
+    fn asks_for_the_peq_configs_again_when_none_came() {
+        // A device without the connect dump that ignores the first 0x1106 read.
+        let mut wire = Wire::new(DX1_II.open(), Sim { dumps: false, ignore_uploads: 1, ..Sim::new() });
+        assert_eq!(wire.init(), 0);
+        assert_eq!(uploads(&wire), 1);
+        // The official app asks again after 1.2 s; dacctl at the first heartbeat, once.
+        wire.heartbeat();
+        assert_eq!(uploads(&wire), 2);
+        wire.heartbeats(6);
+        assert_eq!(uploads(&wire), 2);
+        assert_eq!(wire.driver.eq().map(|eq| eq.preset), Some(Some(2)));
     }
 
     #[test]
@@ -1124,35 +1469,29 @@ mod tests {
     /// Writes as the official Next setters send them: one frame each, write without acknowledgement.
     #[test]
     fn writes_next_settings_with_their_own_commands() {
-        let mut sim = Sim::new();
-        let (mut d, _) = connect(&mut sim);
+        let mut wire = connect(Sim::new());
+        let d = &mut wire.driver;
         let frame = |d: &mut Box<dyn Driver>, id, value| {
             let requests = d.set(id, value).unwrap();
             assert_eq!(requests.len(), 1);
             requests[0].packet.data().to_vec()
         };
-        assert_eq!(frame(&mut d, SettingId::Input, 0), hex("22 33 20 01 01 7B 00 00 00 00 00 00 00 66 77 00"));
-        assert_eq!(frame(&mut d, SettingId::DigitalFilter, 7), hex("22 33 20 01 01 73 00 00 00 00 07 00 00 66 77 00"));
-        assert_eq!(frame(&mut d, SettingId::Gain, 0), hex("22 33 20 01 01 75 00 00 00 00 00 00 00 66 77 00"));
-        assert_eq!(frame(&mut d, SettingId::Balance, -95), hex("22 33 20 01 01 81 0B 00 00 00 13 00 00 66 77 00"));
-        assert_eq!(frame(&mut d, SettingId::Balance, 25), hex("22 33 20 01 01 81 0B 00 00 00 18 00 00 66 77 00"));
-        assert_eq!(frame(&mut d, SettingId::Balance, 0), hex("22 33 20 01 01 81 0B 00 00 00 00 00 00 66 77 00"));
-        assert_eq!(
-            frame(&mut d, SettingId::ScreenBrightness, 2),
-            hex("22 33 20 01 01 7A 00 00 00 00 02 00 00 66 77 00")
-        );
-        assert_eq!(frame(&mut d, SettingId::ScreenTimeout, 5), hex("22 33 20 01 01 7D 00 00 00 00 00 00 00 66 77 00"));
-        assert_eq!(frame(&mut d, SettingId::ScreenTimeout, 0), hex("22 33 20 01 01 7D 00 00 00 00 04 00 00 66 77 00"));
-        assert_eq!(
-            frame(&mut d, SettingId::ResidentDisplay, 0),
-            hex("22 33 20 01 01 81 09 00 00 00 00 00 00 66 77 00")
-        );
-        assert_eq!(frame(&mut d, SettingId::AutoStandby, 1), hex("22 33 20 01 01 79 00 00 00 00 05 00 00 66 77 00"));
-        assert_eq!(frame(&mut d, SettingId::AutoStandby, 10), hex("22 33 20 01 01 79 00 00 00 00 01 00 00 66 77 00"));
-        assert_eq!(frame(&mut d, SettingId::AutoStandby, 0), hex("22 33 20 01 01 79 00 00 00 00 04 00 00 66 77 00"));
-        assert_eq!(frame(&mut d, SettingId::RemoteControl, 1), hex("22 33 20 01 01 81 02 00 00 00 00 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::Input, 1), hex("22 33 20 01 01 7B 00 00 00 00 01 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::DigitalFilter, 7), hex("22 33 20 01 01 73 00 00 00 00 07 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::Gain, 0), hex("22 33 20 01 01 75 00 00 00 00 00 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::Balance, -95), hex("22 33 20 01 01 81 0B 00 00 00 13 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::Balance, 25), hex("22 33 20 01 01 81 0B 00 00 00 18 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::Balance, 0), hex("22 33 20 01 01 81 0B 00 00 00 00 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::ScreenBrightness, 2), hex("22 33 20 01 01 7A 00 00 00 00 02 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::ScreenTimeout, 5), hex("22 33 20 01 01 7D 00 00 00 00 00 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::ScreenTimeout, 0), hex("22 33 20 01 01 7D 00 00 00 00 04 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::ResidentDisplay, 1), hex("22 33 20 01 01 81 09 00 00 00 01 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::AutoStandby, 1), hex("22 33 20 01 01 79 00 00 00 00 05 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::AutoStandby, 10), hex("22 33 20 01 01 79 00 00 00 00 01 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::AutoStandby, 0), hex("22 33 20 01 01 79 00 00 00 00 04 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::RemoteControl, 0), hex("22 33 20 01 01 81 02 00 00 00 01 00 00 66 77 00"));
         // Mute: the mute frame (7 of 12) of the output state.
-        assert_eq!(frame(&mut d, SettingId::Mute, 1), hex("22 33 20 0C 07 81 0A 00 00 00 01 00 00 66 77 00"));
+        assert_eq!(frame(d, SettingId::Mute, 1), hex("22 33 20 0C 07 81 0A 00 00 00 01 00 00 66 77 00"));
         assert_eq!(d.value(SettingId::Mute), Some(1));
         assert_eq!(d.value(SettingId::Balance), Some(0));
         assert_eq!(d.value(SettingId::AutoStandby), Some(0));
@@ -1167,8 +1506,8 @@ mod tests {
 
     #[test]
     fn follows_values_the_device_reports() {
-        let mut sim = Sim::new();
-        let (mut d, _) = connect(&mut sim);
+        let mut wire = connect(Sim { eq_bits: 7, ..Sim::new() });
+        let d = &mut wire.driver;
         let updates = d.handle_input(0, &one(CMD_FILTER, 2));
         assert_eq!(updates, vec![Update::Setting { id: SettingId::DigitalFilter, value: 2 }]);
         let updates = d.handle_input(0, &one(CMD_ANALOG_BALANCE, 3));
@@ -1185,6 +1524,7 @@ mod tests {
         let updates = d.handle_input(0, &one(cmd::MCU_EQ_CURRENT_CONFIG, 0));
         assert_eq!(updates[0], Update::Eq);
         assert_eq!(d.value(SettingId::EqPreset), Some(0));
+        // EQ1 "Bass 1": +3 dB at 150 Hz.
         assert_eq!(d.eq().unwrap().bands[0].gain_db, 3.0);
         // 0x1204: bit 1 when bit 2 says it is valid, bit 0 otherwise.
         d.handle_input(0, &one(cmd::MCU_EQ_ENABLE_STATE, 4 | 2));
@@ -1193,9 +1533,13 @@ mod tests {
         assert_eq!(d.value(SettingId::EqEnabled), Some(0));
         d.handle_input(0, &one(cmd::MCU_EQ_ENABLE_STATE, 1));
         assert_eq!(d.value(SettingId::EqEnabled), Some(1));
-        // Another report id, or not a frame.
+        // The dump's 0x1204 (bits 6 and 7 set, PEQ off), as logged at 22:19:39.789 (2026-12-07).
+        d.handle_input(0, &hex("22 33 20 01 01 12 04 00 00 00 C4 1C B1 66 77 00"));
+        assert_eq!(d.value(SettingId::EqEnabled), Some(0));
+        // Another report id, not a frame, or the device's all-zero filler.
         assert_eq!(d.handle_input(1, &one(CMD_FILTER, 1)), vec![]);
         assert_eq!(d.handle_input(0, &[0x01, 0x02]), vec![]);
+        assert_eq!(d.handle_input(0, &[0; 16]), vec![]);
     }
 
     #[test]
@@ -1226,69 +1570,78 @@ mod tests {
         assert!(OutputState::parse(&words).is_none());
         words[1] = OUT_LO | 3 << 6;
         assert!(OutputState::parse(&words).is_none());
+        // The user's DX1 II (2026-12-07): protocol 2 with capability bits 0x0F, LO + HP + OPT, PEQ on both.
+        let real = Sim::new().output;
+        assert_eq!(OutputState::parse(&real), Some(state(0x87, 0)));
+        assert!(!state(0x87, 0).muted());
     }
 
     #[test]
     fn high_gain_waits_for_the_headphone_output() {
         let mut sim = Sim::new();
         sim.output[1] = OUT_LO | OUT_OPT;
-        let (mut d, _) = connect(&mut sim);
-        assert!(matches!(d.set(SettingId::Gain, 1), Err(Error::NotAllowed { .. })));
+        let mut wire = connect(sim);
+        assert!(matches!(wire.driver.set(SettingId::Gain, 1), Err(Error::NotAllowed { .. })));
     }
 
     #[test]
     fn selects_peq_slots_as_the_next_selector_does() {
-        let mut sim = Sim::new();
-        let (mut d, _) = connect(&mut sim);
-        let requests = d.set(SettingId::EqEnabled, 0).unwrap();
+        let mut wire = connect(Sim { eq_bits: 7, ..Sim::new() });
+        let requests = wire.driver.set(SettingId::EqEnabled, 0).unwrap();
         assert_eq!(requests[0].packet.data(), hex("22 33 20 01 01 11 0E FF FF FF FF 00 00 66 77 00"));
         assert_eq!(frames(&requests), [(0x110E, u32::MAX), (0x1204, 0)]);
-        assert_eq!(d.value(SettingId::EqEnabled), Some(0));
-        let requests = d.set(SettingId::EqPreset, 2).unwrap();
-        assert_eq!(requests[0].packet.data(), hex("22 33 20 01 01 12 06 00 00 00 02 00 00 66 77 00"));
-        assert_eq!(frames(&requests), [(0x1206, 2), (0x1204, 0), (0x1206, 0)]);
+        apply(&mut wire, requests);
+        assert_eq!((wire.driver.value(SettingId::EqEnabled), wire.device.eq_bits), (Some(0), 4));
+        let requests = wire.driver.set(SettingId::EqPreset, 1).unwrap();
+        assert_eq!(requests[0].packet.data(), hex("22 33 20 01 01 12 06 00 00 00 01 00 00 66 77 00"));
+        assert_eq!(frames(&requests), [(0x1206, 1), (0x1204, 0), (0x1206, 0)]);
+        apply(&mut wire, requests);
         // Choosing a slot turns the PEQ on, as the official selector does.
-        assert_eq!((d.value(SettingId::EqEnabled), d.value(SettingId::EqPreset)), (Some(1), Some(2)));
-        assert_eq!(frames(&d.set(SettingId::EqEnabled, 1).unwrap())[0], (0x1206, 2));
+        let d = &mut wire.driver;
+        assert_eq!((d.value(SettingId::EqEnabled), d.value(SettingId::EqPreset)), (Some(1), Some(1)));
+        assert_eq!((wire.device.current, wire.device.eq_bits), (1, 7));
+        assert_eq!(frames(&wire.driver.set(SettingId::EqEnabled, 1).unwrap())[0], (0x1206, 1));
     }
 
     #[test]
     fn applies_an_eq_to_the_selected_slot_as_the_official_app_saves_it() {
-        let mut sim = Sim::new();
-        sim.configs[1].bands_l[0] = peq::RawBand { enabled: true, filter: 4, gain: -10, freq_hz: 105, q: 7070 };
-        sim.configs[1].bands_r[0] = sim.configs[1].bands_l[0];
+        let mut sim = Sim { current: 1, eq_bits: 7, ..Sim::new() };
+        let mut airy = sim.config(1);
+        airy.bands_l[0] = peq::RawBand { enabled: true, filter: 4, gain: -10, freq_hz: 105, q: 7070 };
+        airy.bands_r[0] = airy.bands_l[0];
         // The 11th band, off, with values of its own: written back as read.
-        sim.configs[1].bands_l[10] = peq::RawBand { freq_hz: 16000, ..peq::RawBand::OFF };
-        sim.configs[1].bands_r[10] = sim.configs[1].bands_l[10];
-        let (mut d, _) = connect(&mut sim);
-        let mut eq = d.eq().unwrap();
+        airy.bands_l[10] = peq::RawBand { freq_hz: 16000, ..peq::RawBand::OFF };
+        airy.bands_r[10] = airy.bands_l[10];
+        sim.set_config(1, &airy);
+        let mut wire = connect(sim);
+        let mut eq = wire.driver.eq().unwrap();
         assert_eq!(eq.bands[0].filter, FilterType::LowShelf);
         eq.preamp_db = -3.5;
         eq.bands[0].gain_db = -2.5;
         eq.bands[1] = EqBand::peaking(1000.0, 1.41, 3.0);
-        let requests = d.set_eq(&eq).unwrap();
+        let requests = wire.driver.set_eq(&eq).unwrap();
         assert_eq!(sent(&requests[0]), Frame::write(cmd::SWITCH_MCU_CONFIG, 1));
         assert_eq!(requests.len(), 1 + 4 + 10 * peq::BANDS);
         // The official timing for this model: 60 ms after the slot, 10 ms after every second band, 20 ms
         // at the end.
         let settles: Vec<u32> = requests.iter().map(|r| r.settle_ms).filter(|&s| s > 0).collect();
         assert_eq!(settles, [vec![60], vec![10; 5], vec![20]].concat());
-        run(d.as_mut(), requests, |data| sim.answer(data));
-        let stored = &sim.configs[1];
+        apply(&mut wire, requests);
+        let stored = wire.device.config(1);
         assert_eq!(stored.preamp_l, 0x0156310D);
         assert_eq!(stored.bands_l[0], peq::RawBand { enabled: true, filter: 4, gain: -25, freq_hz: 105, q: 7070 });
         assert_eq!(stored.bands_r[1], peq::RawBand { enabled: true, filter: 1, gain: 30, freq_hz: 1000, q: 14100 });
         assert_eq!(stored.bands_r[2], peq::RawBand::OFF);
         assert_eq!(stored.bands_l[10], peq::RawBand { freq_hz: 16000, ..peq::RawBand::OFF });
-        assert_eq!(stored.name, "EQ2");
-        let shown = d.eq().unwrap();
+        assert_eq!(stored.name, "Airy");
+        let shown = wire.driver.eq().unwrap();
         assert_eq!((shown.preset, shown.preamp_db, shown.bands[1].gain_db), (Some(1), -3.5, 3.0));
     }
 
     #[test]
     fn refuses_eqs_it_cannot_store() {
-        let mut sim = Sim::new();
-        let (mut d, _) = connect(&mut sim);
+        let mut wire = connect(Sim { eq_bits: 7, ..Sim::new() });
+        let d = &mut wire.driver;
         let eq = d.eq().unwrap();
         let mut loud = eq.clone();
         loud.preamp_db = 1.0;
@@ -1306,13 +1659,20 @@ mod tests {
 
     #[test]
     fn shows_configs_it_cannot_edit_read_only() {
-        let mut sim = Sim::new();
-        sim.configs[1].bands_r[0].gain = 10;
-        sim.configs[2].bands_l[10] = peq::RawBand { enabled: true, gain: 20, ..peq::RawBand::OFF };
-        sim.configs[2].bands_r[10] = sim.configs[2].bands_l[10];
-        let (mut d, ex) = connect(&mut sim);
-        assert_eq!(d.eq(), None);
-        assert!(ex.updates.iter().any(|u| matches!(u, Update::Warning(w) if w.contains("EQ2"))));
+        let mut sim = Sim { current: 1, eq_bits: 7, ..Sim::new() };
+        let mut airy = sim.config(1);
+        airy.bands_r[0].gain = 10;
+        sim.set_config(1, &airy);
+        let mut dynamic = sim.config(2);
+        dynamic.bands_l[10] = peq::RawBand { enabled: true, gain: 20, ..peq::RawBand::OFF };
+        dynamic.bands_r[10] = dynamic.bands_l[10];
+        sim.set_config(2, &dynamic);
+        let mut wire = connect(sim);
+        assert_eq!(wire.driver.eq(), None);
+        // Once, though the configs came twice.
+        let w = warnings(&wire.updates);
+        assert!(w.len() == 1 && w[0].contains("EQ2"), "{w:?}");
+        let d = &mut wire.driver;
         assert!(matches!(d.set_eq(&DX1_II_EQ.default_eq()), Err(Error::InvalidEq(_))));
         // An 11th band in use.
         d.set(SettingId::EqPreset, 2).unwrap();
@@ -1331,12 +1691,13 @@ mod tests {
     #[test]
     fn the_older_command_set_changes_only_shared_settings() {
         let mut sim = Sim { flag: Some(0x80), ..Sim::new() };
-        sim.settings.insert(CMD_OUTPUT_LEGACY, 0);
-        let (mut d, ex) = connect(&mut sim);
-        assert_eq!(ex.frames(), NEXT_CONNECT[..14]);
-        assert!(ex.updates.iter().any(|u| matches!(u, Update::Warning(w) if w.contains("older command set"))));
+        sim.values.push((CMD_OUTPUT_LEGACY, 0));
+        let mut wire = connect(sim);
+        assert_eq!(wire.frames_without(cmd::HEARTBEAT), NEXT_CONNECT[..14]);
+        assert!(warnings(&wire.updates).iter().any(|w| w.contains("older command set")));
+        let d = &mut wire.driver;
         assert_eq!(d.value(SettingId::DigitalFilter), Some(4));
-        assert_eq!(d.value(SettingId::ResidentDisplay), Some(1));
+        assert_eq!(d.value(SettingId::ResidentDisplay), Some(0));
         // Read differently by the two sets: not shown.
         for id in [SettingId::ScreenBrightness, SettingId::ScreenTimeout, SettingId::AutoStandby, SettingId::Balance] {
             assert_eq!(d.value(id), None, "{id:?}");
@@ -1352,7 +1713,7 @@ mod tests {
         ] {
             assert!(matches!(d.set(id, value), Err(Error::NotAllowed { .. })), "{id:?}");
         }
-        assert_eq!(sent(&d.set(SettingId::Input, 0).unwrap()[0]), Frame::write(CMD_INPUT, 0));
+        assert_eq!(sent(&d.set(SettingId::Input, 1).unwrap()[0]), Frame::write(CMD_INPUT, 1));
         // The older selector: the slot twice when the PEQ was off.
         assert_eq!(frames(&d.set(SettingId::EqEnabled, 0).unwrap()), [(0x110E, u32::MAX), (0x1204, 0)]);
         let requests = d.set(SettingId::EqPreset, 0).unwrap();
@@ -1362,33 +1723,6 @@ mod tests {
         // High gain is off on the line out.
         d.handle_input(0, &one(CMD_OUTPUT_LEGACY, 1));
         assert!(matches!(d.set(SettingId::Gain, 1), Err(Error::NotAllowed { .. })));
-    }
-
-    #[test]
-    fn no_flag_means_the_older_command_set() {
-        let mut sim = Sim { flag: None, ..Sim::new() };
-        let mut d = DX1_II.open();
-        let ex = run_lenient(d.as_mut(), &mut sim);
-        assert_eq!(ex.frames(), NEXT_CONNECT[..14]);
-        assert!(ex.updates.iter().any(|u| matches!(u, Update::Warning(w) if w.contains("older command set"))));
-        assert!(matches!(d.set(SettingId::ScreenBrightness, 1), Err(Error::NotAllowed { .. })));
-        assert!(d.set(SettingId::DigitalFilter, 1).is_ok());
-    }
-
-    #[test]
-    fn asks_for_the_peq_configs_again_when_none_came() {
-        let mut sim = Sim::new();
-        let mut d = DX1_II.open();
-        let mut first = true;
-        let ex = run_init(d.as_mut(), |data| {
-            // The device ignores the first upload request.
-            if hid::parse(data).unwrap().cmd == cmd::UPLOAD && std::mem::take(&mut first) {
-                return Vec::new();
-            }
-            sim.answer(data)
-        });
-        assert_eq!(ex.frames().last(), Some(&(cmd::UPLOAD, 0)));
-        assert!(d.eq().is_some());
     }
 
     #[test]
@@ -1407,14 +1741,17 @@ mod tests {
         let mut d = DX1_II.open();
         d.handle_input(0, &device_frame(CMD_WEB_FEATURE_FLAG, 1, 0, NEXT_HOME));
         assert_eq!(d.set(SettingId::Input, 0), Err(Error::NotReady(SettingId::Input)));
+        // Nor does an answer to the 0x8400 read before this connect's echo.
+        d.handle_input(0, &device_frame(CMD_KNOB_EVENT, 1, 1, KNOB_EVENTS));
+        assert_eq!(d.set(SettingId::Input, 0), Err(Error::NotReady(SettingId::Input)));
     }
 
     #[test]
     fn standby_and_the_device_menu_block_writes() {
-        let mut sim = Sim { state: 2, ..Sim::new() };
-        let (mut d, _) = connect(&mut sim);
+        let mut wire = connect(Sim { state: 2, ..Sim::new() });
+        let d = &mut wire.driver;
         assert!(matches!(d.set(SettingId::DigitalFilter, 1), Err(Error::NotAllowed { .. })));
-        d.handle_input(0, &one(CMD_STATE, STATE_DISPLAY_OFF));
+        d.handle_input(0, &one(CMD_STATE, STATE_WORKING));
         assert!(d.set(SettingId::DigitalFilter, 1).is_ok());
         d.handle_input(0, &one(CMD_STATE, 3));
         assert!(matches!(d.set(SettingId::DigitalFilter, 1), Err(Error::NotAllowed { .. })));
@@ -1423,6 +1760,7 @@ mod tests {
     #[test]
     fn reads_versions_and_balance_as_the_official_app_does() {
         assert_eq!(decimal_version(0x0319).as_deref(), Some("3.19"));
+        assert_eq!(decimal_version(0x0500).as_deref(), Some("5.00"));
         assert_eq!(decimal_version(0x1_0319).as_deref(), Some("103.19"));
         assert_eq!(decimal_version(0x031A), None);
         assert_eq!(decimal_version(0), None);
@@ -1436,8 +1774,9 @@ mod tests {
     /// The forbidden commands never leave the driver, whatever is asked of it.
     #[test]
     fn never_sends_forbidden_commands() {
-        let mut sim = Sim::new();
-        let (mut d, mut ex) = connect(&mut sim);
+        let mut wire = connect(Sim { eq_bits: 7, ..Sim::new() });
+        let mut all: Vec<Request> = wire.sent.iter().map(|(_, r)| r.clone()).collect();
+        let d = &mut wire.driver;
         for spec in DX1_II.settings {
             let values: Vec<i32> = match spec.kind {
                 SettingKind::Choice(c) => c.iter().map(|c| c.value).collect(),
@@ -1446,26 +1785,35 @@ mod tests {
             };
             for v in values {
                 if let Ok(r) = d.set(spec.id, v) {
-                    ex.sent.extend(r);
+                    all.extend(r);
                 }
             }
         }
         d.set(SettingId::EqPreset, 0).unwrap();
-        ex.sent.extend(d.set_eq(&DX1_II_EQ.default_eq()).unwrap());
-        ex.sent.extend(d.keepalive().unwrap().requests);
+        all.extend(d.set_eq(&DX1_II_EQ.default_eq()).unwrap());
+        all.extend(d.keepalive().unwrap().requests);
         // Factory resets, firmware update, scenes, shutdown, line mode, the older volume, output, mute and
         // balance, OPT balance, PEQ create/delete/rename/save, temporary preview, microphone, button
-        // functions, and writes to what is only read (state = standby, knob event = a press).
+        // functions, other models' commands, and writes to what is only read (state = standby, knob event =
+        // a press).
         let forbidden = [
-            0x7F00, 0x8106, 0x712E, 0x710B, 0x7700, 0x7800, 0x1111, 0x8101, 0x7200, 0x7400, 0x7601, 0x7602, 0x7603,
-            0x8108, 0x810C, 0x110A, 0x110B, 0x110C, 0x110D, 0x110F, 0x1110, 0x111B, 0x111C, 0x9E01, 0x8110, 0x8111,
-            0x8112, 0x810D, 0x810E, 0x810F, 0x8200, 0x8300, 0x7100, 0x8400,
+            0x7F00, 0x8106, 0x712E, 0x710B, 0x7139, 0x7138, 0x7109, 0x7127, 0x7101, 0x7111, 0x7112, 0x7135, 0x7136,
+            0x7700, 0x7800, 0x1111, 0x8101, 0x7200, 0x7400, 0x7601, 0x7602, 0x7603, 0x8108, 0x810C, 0x110A, 0x110B,
+            0x110C, 0x110D, 0x110F, 0x1110, 0x111B, 0x111C, 0x9E01, 0x8110, 0x8111, 0x8112, 0x810D, 0x810E, 0x810F,
+            0x8200, 0x8300, 0x7100, 0x8400,
         ];
-        for f in ex.sent.iter().map(sent) {
+        for f in all.iter().map(sent) {
             if f.protocol_type == hid::WRITE_NACK {
                 assert!(!forbidden.contains(&f.cmd), "wrote {:04X}", f.cmd);
                 // Of the output state, only the mute frame.
                 assert!(f.cmd != CMD_OUTPUT_STATE || f.cur == OUT_MUTE_FRAME, "wrote 810A frame {}", f.cur);
+            } else {
+                // No microphone session reads (0x1120 is only ever the connect's write).
+                assert!(
+                    !(0x8110..=0x8112).contains(&f.cmd) && !(0x111E..=0x1120).contains(&f.cmd),
+                    "read {:04X}",
+                    f.cmd
+                );
             }
         }
     }

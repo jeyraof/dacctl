@@ -1,8 +1,9 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Driver, hidFilters, identify, type Update } from "../wasm/dacctl_wasm.js";
 import { findSimulator } from "../src/mocks/index.ts";
 import { MockD900Link, MockDx1IiLink, MockDx5IiLink, MockDx9DiscreteLink, MockE50IiLink, parseToppingFrame, SIMULATORS } from "../src/mocks/topping.ts";
-import { hex, Session } from "../src/session.ts";
+import { hex, type LogEntry, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
 
 beforeAll(initWasm);
@@ -428,35 +429,85 @@ describe("TOPPING identification", () => {
 
 const DX1_HEARTBEAT = 0x111a;
 
+/**
+ * What the user's DX1 II (firmware 16.19.23.19) sent after dacctl's `0x1101`, from its Protocol log of 2026-12-07
+ * (the core's test data): the connect dump.
+ */
+const DX1_CONNECT_LOG = readFileSync(new URL("../../../crates/dacctl-core/src/devices/topping/testdata/dx1-ii-connect-2026-12-07.log", import.meta.url), "utf8");
+
 function connectDx1Ii(setup: (link: MockDx1IiLink) => void = () => undefined) {
   const link = new MockDx1IiLink();
   setup(link);
   const updates: Update[] = [];
-  const session = new Session(link, new Driver("topping.dx1-ii"), { onUpdates: (u) => updates.push(...u) });
+  const log: LogEntry[] = [];
+  const session = new Session(link, new Driver("topping.dx1-ii"), { onUpdates: (u) => updates.push(...u), onLog: (e) => log.push(e) });
   /** What was sent, without the heartbeats that go out while time advances. */
   const sent = () => link.sent.filter((data) => parseToppingFrame(data)?.cmd !== DX1_HEARTBEAT);
   const commands = () => sent().map((data) => parseToppingFrame(data)?.cmd);
-  return { link, session, updates, commands, sent };
+  return { link, session, updates, log, commands, sent };
 }
 
 describe("Session with a TOPPING DX1 II", () => {
-  it("connects in the official order and reads the Next settings and the PEQ configs", async () => {
-    const { link, session, commands } = connectDx1Ii();
+  it("simulates the real device's connect dump byte for byte", () => {
+    const logged = DX1_CONNECT_LOG.split("\n")
+      .filter((line) => /^[\d:.]+ +RX /.test(line) && !/^[\d:.]+ +RX +(00 ?)+$/.test(line))
+      .map((line) => line.split(/ RX +/)[1].trim());
+    expect(logged).toHaveLength(286);
+    const echo = "22 33 20 01 01 11 01 00 00 00 01 7C BD 66 77 00";
+    expect([echo, ...new MockDx1IiLink().dump().map((f) => hex(Uint8Array.from(f)))]).toEqual(logged);
+  });
+
+  it("connects in the official order without waiting, and reads the Next settings and the PEQ configs", async () => {
+    const { link, session, commands, log, updates } = connectDx1Ii();
     expect(await settle(session.init())).toBe(0);
     expect(commands()).toEqual([
       0x1101, 0x1120, 0x1204, 0x1106, 0x1201, 0x1202, 0x7100, 0x8105, 0x8107, 0x8103, 0x8104, 0x8400, 0x1203, 0x1204, 0x810a, 0x810d,
       0x7100, 0x810e, 0x810f, 0x8200, 0x8300, 0x1204, 0x1206,
     ]);
     expect(hex(link.sent[0])).toBe("22 33 20 01 01 11 01 00 00 00 01 00 00 66 77 00");
+    expect(log.filter((e) => e.kind === "warn")).toEqual([]);
+    expect(updates.filter((u) => u.type === "warning")).toEqual([]);
     const d = session.driver;
     expect(d.firmware).toBe("16.19.23.19");
     for (const spec of d.model.settings) expect(d.value(spec.key), spec.key).toBeDefined();
-    expect([d.value("digital_filter"), d.value("screen_timeout"), d.value("auto_standby"), d.value("remote_control")]).toEqual([4, 10, 1, 1]);
+    // As the official app showed the user's DX1 II.
+    expect([d.value("input"), d.value("digital_filter"), d.value("gain"), d.value("screen_brightness"), d.value("screen_timeout")]).toEqual([0, 4, 1, 0, 10]);
+    expect([d.value("resident_display"), d.value("auto_standby"), d.value("remote_control"), d.value("balance"), d.value("mute")]).toEqual([0, 0, 1, 0, 0]);
+    expect([d.value("eq_enabled"), d.value("eq_preset")]).toEqual([0, 2]);
     const eq = d.eq()!;
-    expect(eq.preset).toBe(0);
-    expect(eq.preampDb).toBe(-4);
+    expect(eq.preset).toBe(2);
+    expect(eq.preampDb).toBe(-3);
     expect(eq.bands).toHaveLength(10);
-    expect(eq.bands[0]).toEqual({ freqHz: 105, q: 0.707, gainDb: 4, filter: "low_shelf" });
+    expect(eq.bands[0]).toEqual({ freqHz: 150, q: 0.707, gainDb: 3, filter: "low_shelf" });
+    expect(eq.bands[1]).toEqual({ freqHz: 4000, q: 0.5, gainDb: 2, filter: "high_shelf" });
+  });
+
+  it("logs the device's all-zero filler once per run, with a count", async () => {
+    const { session, log } = connectDx1Ii();
+    await settle(session.init());
+    const rx = log.filter((e) => e.kind === "rx").map((e) => e.text);
+    const zero = Array<string>(16).fill("00").join(" ");
+    expect(rx.filter((t) => t === zero).length).toBeGreaterThan(0);
+    expect(rx.some((t) => /^\(.*\d+ more all-zero reports?\)$/.test(t))).toBe(true);
+    // Never two in a row: the second of a run is counted, not logged.
+    expect(rx.some((t, i) => t === zero && rx[i + 1] === zero)).toBe(false);
+  });
+
+  it("keeps the log still while idle: heartbeats with the same echo and the zero filler are summed up every 30 s", async () => {
+    const { link, session, log } = connectDx1Ii();
+    await settle(session.init());
+    const connect = log.length;
+    const heartbeats = link.heartbeats;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(link.heartbeats - heartbeats).toBe(60);
+    const idle = log.slice(connect).map((e) => `${e.kind} ${e.text}`);
+    expect(idle).toEqual([
+      expect.stringMatching(/^rx \(\d+ keepalives with the same reply, \d+ more all-zero reports\)$/),
+      expect.stringMatching(/^rx \(\d+ keepalives with the same reply, \d+ more all-zero reports\)$/),
+    ]);
+    // The first heartbeat exchange after the connect is in the log in full, echo included.
+    expect(log.map((e) => e.text)).toContain("22 33 20 01 01 11 1A 00 00 00 01 7E D9 66 77 00");
+    await session.close();
   });
 
   it("keeps a heartbeat every second once connected, and stops it on close", async () => {
@@ -486,7 +537,10 @@ describe("Session with a TOPPING DX1 II", () => {
   });
 
   it("applies an EQ to the selected slot the way the official app saves one", async () => {
-    const { link, session, sent } = connectDx1Ii();
+    const { link, session, sent } = connectDx1Ii((link) => {
+      link.peqOn = true;
+      link.current = 0;
+    });
     await settle(session.init());
     const eq = session.driver.eq()!;
     eq.bands[1] = { freqHz: 800, q: 2, gainDb: -3.5 };
@@ -502,8 +556,8 @@ describe("Session with a TOPPING DX1 II", () => {
     expect(stored.bandsL[1]).toEqual({ enabled: true, type: 1, gain: -35, freq: 800, q: 20000 });
     expect(stored.bandsR[1]).toEqual(stored.bandsL[1]);
     // The low shelf read from the device is written back as it was, and so is the 11th band.
-    expect(stored.bandsL[0]).toEqual({ enabled: true, type: 4, gain: 40, freq: 105, q: 7070 });
-    expect(stored.bandsL[10]).toEqual({ enabled: false, type: 1, gain: 0, freq: 16000, q: 7070 });
+    expect(stored.bandsL[0]).toEqual({ enabled: true, type: 4, gain: 30, freq: 150, q: 7070 });
+    expect(stored.bandsL[10]).toEqual({ enabled: false, type: 1, gain: 0, freq: 632, q: 7070 });
     expect(stored.preampL).toBe(0x1009b95);
   });
 
@@ -511,8 +565,8 @@ describe("Session with a TOPPING DX1 II", () => {
     const { link, session, sent } = connectDx1Ii();
     await settle(session.init());
     await settle(session.set("eq_preset", 1));
-    expect(link.current).toBe(1);
-    expect(session.driver.eq()).toMatchObject({ preset: 1, preampDb: -2.5 });
+    expect([link.current, link.peqOn]).toEqual([1, true]);
+    expect(session.driver.eq()).toMatchObject({ preset: 1, preampDb: -2 });
     await settle(session.set("eq_enabled", 0));
     expect(sent().map((data) => hex(data))).toContain("22 33 20 01 01 11 0E FF FF FF FF 00 00 66 77 00");
     expect(link.peqOn).toBe(false);
@@ -520,8 +574,10 @@ describe("Session with a TOPPING DX1 II", () => {
   });
 
   it("changes only the shared settings when the device does not report the Next set", async () => {
-    const { session } = connectDx1Ii((link) => (link.flag = null));
-    expect(await settle(session.init())).toBe(1);
+    const { session, updates } = connectDx1Ii((link) => (link.flag = null));
+    // Nothing waits for an answer, so nothing is unanswered; the answer to the 0x8400 read shows none is coming.
+    expect(await settle(session.init())).toBe(0);
+    expect(updates.filter((u) => u.type === "warning").map((u) => u.text)).toEqual([expect.stringContaining("older command set")]);
     await expect(settle(session.set("screen_brightness", 2))).rejects.toThrow("older command set");
     await settle(session.set("digital_filter", 2));
     expect(session.driver.value("digital_filter")).toBe(2);
