@@ -102,7 +102,8 @@ PID가 같으므로 공식 앱은 `HIDDevice.productName`으로 모델 **프로�
   **DX1 II는 공식 앱처럼 모든 읽기를 보내기만 합니다** (`Sequence`): 응답을 1초씩 기다리면 덤프 동안 모두 시간 초과가 되고, 장치가 먼저 보낸 버전 프레임이 다음 읽기를 미리 꺼내 순서가 바뀌었습니다.
   **E50 II도 공식 앱처럼 연결 순서와 설정 읽기를 보내기만 합니다** (`Sequence`; 상태 프레임 `7134`·`7135`가 와야 쓰기를 엶, [E50 II](e50-ii.md#연결-절차)).
   **DX9 Discrete도 공식 앱처럼 연결 요청을 모두 보내기만 하고**, 설정 블록이 오지 않으면 두 번째 하트비트마다 다시 읽습니다 (공식 앱은 8초마다, [DX9 Discrete](dx9-discrete.md#연결-dacctl)).
-  다른 모델의 드라이버(DX5 II, D900)는 아직 연결 때 응답을 기다리는 요청(`query`)을 씁니다. 그 장비도 연결 덤프를 보낸다면 같은 문제가 생길 수 있습니다.
+  **DX5 II도 공식 앱처럼 보내기만 합니다** ([DX5 II](dx5-ii.md#연결)).
+  다른 모델의 드라이버(D900)는 아직 연결 때 응답을 기다리는 요청(`query`)을 씁니다. 그 장비도 연결 덤프를 보낸다면 같은 문제가 생길 수 있습니다.
 
 ### 여러 프레임 값
 
@@ -122,8 +123,8 @@ PID가 같으므로 공식 앱은 `HIDDevice.productName`으로 모델 **프로�
 | `1101` | connectState | 쓰기 | PC 세션 알림. DX5 II·DX9 Discrete는 값 2, E50 II·legacy는 1 |
 | `1106` | upload | 장치 → 앱 | PEQ 설정 목록 (아래 "PEQ 설정"). legacy는 이 명령을 읽기로 보내 요청 |
 | `110A` | deleteConfig | 쓰기 | PEQ 설정 지우기 (dacctl은 보내지 않음) |
-| `110B` | downloadSingleConfig | 쓰기 (여러 프레임) | PEQ 설정 새로 만들기 (dacctl은 보내지 않음) |
-| `110C`, `110D` | renameConfigIndex, renameConfigName | 쓰기 | PEQ 설정 이름 바꾸기 (dacctl은 보내지 않음) |
+| `110B` | downloadSingleConfig | 쓰기 (여러 프레임) | PEQ 설정 새로 만들기 (dacctl은 공식 순서를 따르는 모델만 보냄, 아래 "보내면 안 되는 명령") |
+| `110C`, `110D` | renameConfigIndex, renameConfigName | 쓰기 | PEQ 설정 이름 바꾸기 (dacctl은 공식 순서를 따르는 모델만 보냄) |
 | `110E` | switchMcuConfig | 쓰기 | 쓸 PEQ 설정을 번호로 고름 |
 | `110F`, `1110` | deviceSaveIndex, deviceSaveConfig | 쓰기 | legacy·E50 계열의 설정 저장 경로 (DX5 II는 쓰지 않음) |
 | `1111` | shutdownState | 쓰기 | 일부 프로필의 연결 끊기 명령 (아래 "세션"). dacctl은 공식 프로필이 보내는 모델에서 닫을 때 보냄 (`Driver::close_requests`) |
@@ -210,8 +211,8 @@ dacctl은 음수 쪽 표를 그대로 갖고(`peq::PREAMP_TABLE`) −12 ~ 0 dB�
 오른쪽 해석(모듈 `85759`, 이 문서의 예전 판은 `48978`로 잘못 적음)은 AutoEQ 헤드룸 추정에만 쓰이고 장치에 쓰는 값을 만들지 않습니다.
 **실기기 근거 (DX1 II, 2026-12-07):** 장치에 저장된 "Bass 1"(종류 4, 150 Hz, +3 dB), "Airy"(종류 5, 4 kHz, +2 dB), "Dynamic"(둘 다)이 편집기의 번호와 맞습니다 ([DX1 II](dx1-ii.md#개요)).
 **dacctl:** 공통 표 `FILTER_CODES`가 편집기와 같습니다. DX1 II는 다섯 종류를 모두 고를 수 있습니다 (`FILTER_TYPES`, `PeqConfig::with_eq_filters`).
-DX9 Discrete도 다섯 종류를 모두 고를 수 있습니다 (`peq::FILTER_TYPES`, [DX9 Discrete](dx9-discrete.md#dacctl의-eq)).
-다른 모델(DX5 II, E50 II, D900)은 아직 피킹만 고르게 두었습니다 (`EDITABLE_FILTER_TYPES`, 장치에서 읽은 2–5번은 그대로 되씀). 같은 코덱을 쓰므로 그 모델의 작업에서 엽니다.
+DX9 Discrete도 다섯 종류를 모두 고를 수 있습니다 (`peq::FILTER_TYPES`, [DX9 Discrete](dx9-discrete.md#dacctl의-eq)). DX5 II도 다섯 종류를 모두 고를 수 있습니다 ([DX5 II](dx5-ii.md#peq)).
+다른 모델(E50 II, D900)은 아직 피킹만 고르게 두었습니다 (`EDITABLE_FILTER_TYPES`, 장치에서 읽은 2–5번은 그대로 되씀). 같은 코덱을 쓰므로 그 모델의 작업에서 엽니다.
 
 ### 설정 고르기와 쓰기 (DX5 II, `27215`)
 
@@ -221,7 +222,7 @@ DX9 Discrete도 다섯 종류를 모두 고를 수 있습니다 (`peq::FILTER_TY
   명령 = `0x9000 | 밴드 << 8 | 값 번호`. 값: 종류 1–5로 자름, 주파수 반올림 20–20000, 게인 `round(10 × dB)`(±12 dB로 자르고 32비트 2의 보수), Q `round(10000 × Q)`(0.1–20), 켬 0/1.
   모두 writeNack, `01 01`, 응답 없음. 115개 프레임입니다. 별도 저장 명령은 없습니다 (이 쓰기가 플래시에 남는지는 미확인).
 - 좌우 차이가 생기거나 없어지면 그 뒤에 `1112`로 마스크를 고칩니다. dacctl은 좌우가 같은 설정만 쓰므로 보내지 않습니다.
-- 만들기(`110B` 여러 프레임 + `110E`), 지우기(`110A` → `110E` → `1120`), 이름 바꾸기(`110C`, `110D`)는 dacctl이 보내지 않습니다.
+- 만들기(목록을 다시 받은 뒤 `110B` 74프레임 + 이름, DX5 II는 `110E` 없음), 지우기(`110A` → `110E` → `1120`), 이름 바꾸기(`110C`, `110D`). dacctl은 DX5 II의 만들기와 이름 바꾸기를 공식 순서로 보내고, 지우기는 보내지 않습니다 ([DX5 II](dx5-ii.md#peq)).
 
 ## 세션: 연결, 하트비트, 연결 끊기
 
@@ -240,7 +241,7 @@ DX9 Discrete도 다섯 종류를 모두 고를 수 있습니다 (`peq::FILTER_TY
 - **연결 끊기(`1111`):** 공식 앱은 사용자가 "연결 끊기"를 누를 때 보내고(장치 권한도 지움, 최대 1.5초 기다린 뒤 닫음), 탭을 닫을 때와 재연결 감시가 스스로 끊을 때는 보내지 않습니다 (`1-w_:1052–1076`).
   장치에서 무엇을 하는지는 알 수 없습니다 (세션만 끝내는지, 대기 상태로 가는지 미확인).
   **dacctl은 공식 프로필이 이 명령을 두는 모델에서 세션을 닫을 때 보냅니다** (사용자 결정 2026-12-08): 드라이버의 `Driver::close_requests`가 돌려주고, 웹 러너가 응답을 기다리지 않고 보내며 모두 합쳐 500 ms가 지나면 포기합니다.
-  dacctl의 닫기는 연결 끊기 버튼, 다른 장치로 바꾸기, 장치가 사라졌을 때, 예상한 재연결로 빠졌을 때 모두 같으므로, 장치가 이미 없으면 보내기가 실패하고 그냥 닫힙니다. 지금 보내는 모델: E50 II, DX9 Discrete ([DX9 Discrete](dx9-discrete.md#연결-끊기)).
+  dacctl의 닫기는 연결 끊기 버튼, 다른 장치로 바꾸기, 장치가 사라졌을 때, 예상한 재연결로 빠졌을 때 모두 같으므로, 장치가 이미 없으면 보내기가 실패하고 그냥 닫힙니다. 지금 보내는 모델: E50 II, DX9 Discrete ([DX9 Discrete](dx9-discrete.md#연결-끊기)), DX5 II ([DX5 II](dx5-ii.md#dacctl-dx5_iirs)).
   DX1 II(legacy)는 공식 앱도 보내지 않습니다.
 
 ## 보내면 안 되는 명령
@@ -248,7 +249,7 @@ DX9 Discrete도 다섯 종류를 모두 고를 수 있습니다 (`peq::FILTER_TY
 모델과 상관없이:
 
 - `1111` shutdownState: 세션을 닫을 때(`close_requests`) 말고는 보내지 않고, 공식 프로필에 끊기 명령이 없는 모델(legacy, DX1 II)에는 보내지 않습니다.
-- `110A` deleteConfig, `110B` downloadSingleConfig, `110C`/`110D` 이름 바꾸기, `110F`/`1110` legacy 저장: dacctl이 지원하지 않는 설정 관리.
+- `110A` deleteConfig, `110F`/`1110` legacy 저장: dacctl이 지원하지 않는 설정 관리. `110B` downloadSingleConfig, `110C`/`110D` 이름 바꾸기는 공식 순서를 따르는 모델(DX1 II, DX5 II, E50 II, DX9 Discrete)만.
 - 모델이 정해지기 전의 모든 `0x71xx` 이상 명령 (모델마다 뜻이 다름).
 - 공식 앱에서 찾지 못한 명령, 용도를 모르는 명령.
 

@@ -43,7 +43,7 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | `DeviceModel.eq`, `Driver::eq()`, `Driver::set_eq(eq)` | 파라메트릭 EQ가 있는 장비의 범위, 현재 값, 적용 요청. 밴드 계산과 응답 곡선은 `eq` 모듈 |
 | `Request` | 보낼 바이트, 응답 판별 규칙(입력 리포트, 또는 보낸 뒤 읽는 기능 리포트), 타임아웃, 재시도 횟수, 다음 요청까지 기다릴 시간(`settle_ms`). 장치가 빠뜨릴 수 있는 응답(`ReplyMatch::Optional`, 예: TOPPING E50 II 쓰기의 되풀이)은 오지 않아도 실패가 아님 |
 | `Driver::keepalive()` | 연결해 있는 동안 주기적으로 보낼 요청과 주기(`Keepalive`). 공식 앱이 하트비트를 보내는 장비(TOPPING)만. 코어는 타이머가 없으므로 러너가 보냄 |
-| `Driver::close_requests()` | 러너가 장치를 닫기 전에 한 번 보낼 요청 (공식 앱이 연결을 끊을 때 보내는 명령, 예: TOPPING E50 II의 `1111`). 응답을 기다리지 않음. 기본은 없음 |
+| `Driver::close_requests()` | 러너가 장치를 닫기 전에 한 번 보낼 요청 (공식 앱이 연결을 끊을 때 보내는 명령, 예: TOPPING E50 II·DX5 II의 `1111`). 응답을 기다리지 않음. 기본은 없음 |
 | `SettingKind::Mask`, `SettingKind::Status` | 여러 항목을 고르는 설정(값 = 비트 마스크, `min_set`개 이상 남김. 예: TOPPING DX1 II 전환 항목)과 읽기만 하는 값(`Status::SampleRate`, 코드표 `Status::Choices`). 웹앱은 체크 버튼 묶음과 표시 칸으로 그림 |
 | `Driver::actions()`, `Driver::act(id, value)` | 설정이 아닌 한 번짜리 동작(`ActionSpec`: 씬 불러오기·저장 등, 값마다 버튼, 확인 문구 `Confirm`, 뒤에 할 일 `AfterAction`) |
 | `Driver::sections()` | 공식 앱의 화면 묶음과 순서(`Section`: 제목, 안내 문구, 설정·동작). 비어 있으면 한 묶음 |
@@ -53,6 +53,7 @@ I/O를 코어 밖으로 빼야 같은 코드를 모든 곳에서 쓸 수 있습�
 | `Driver::reconnect_after(id, value)`, `AfterAction::Reconnect` | 이 변경(동작) 뒤 장치가 USB에서 빠졌다가 다시 나타남(`Reconnect`: 끊김을 기다릴 시간 `watch_ms`, 돌아오기를 기다릴 시간 `timeout_ms`). 예: TOPPING DX1 II를 대기에서 깨우면 다시 열거됨. 그 요청은 응답을 기다리지 않음. `set` 전에 물음 |
 | `Driver::step(id, value, up)` | 장치의 −/+ 단계가 고르지 않은 설정(DX1 II 볼륨: −10 dB까지 1 dB, 그 위 0.5 dB)의 다음 값. 있으면 웹앱이 −/+ 버튼을 그림 |
 | `Driver::eq_preset_name`, `rename_eq_preset`, `create_eq_preset` (+ `eq_preset_name_max`, `creates_eq_presets`, `create_eq_preset_unavailable`) | 장치가 저장하는 EQ 프리셋의 이름(EQ 패널 선택지에 "EQ1: 이름"), 이름 바꾸기, 새 프리셋 만들기 |
+| `Driver::device_name()` | 장치가 스스로 알리는 이름 (장치에 저장된 이름, 공식 앱의 "Model". 예: TOPPING DX5 II 설정 블록 1–8). 웹앱은 장치 머리글의 펌웨어 옆에 "모델 …"으로 보임. 없으면 `None` |
 
 설정은 제조사와 상관없이 같은 `SettingId`(예: `volume`, `digital_filter`, `balance`)로 표현합니다.
 그래서 UI 컴포넌트와 프리셋을 장비 사이에서 공유할 수 있습니다.
@@ -84,7 +85,7 @@ WebHID 러너는 [`apps/web/src/session.ts`](../apps/web/src/session.ts)에 있�
 - **하트비트(`keepalive`)는 초기 조회가 끝난 뒤 시작합니다.** 같은 큐로 보내므로 다른 요청과 섞이지 않고, 앞 하트비트가 아직 차례를 기다리면 새로 쌓지 않습니다.
   Protocol log에도 남습니다. 연결을 닫으면 멈춥니다.
 - **닫기(`Session.close`)는 `close_requests()`를 먼저 보냅니다.** 하트비트를 멈추고, 요청마다 `sendReport`를 기다리되 모두 합쳐 500 ms(`CLOSE_MS`)가 지나면 포기하고 오류는 무시한 뒤 입력을 멈추고 장치를 닫습니다.
-  공식 앱이 사용자의 연결 끊기에 장치 명령을 보내는 모델만 돌려줍니다 (TOPPING E50 II의 `1111`, [TOPPING HID](protocols/topping/hid.md#세션-연결-하트비트-연결-끊기)).
+  공식 앱이 사용자의 연결 끊기에 장치 명령을 보내는 모델만 돌려줍니다 (TOPPING E50 II·DX5 II의 `1111`, [TOPPING HID](protocols/topping/hid.md#세션-연결-하트비트-연결-끊기)).
   연결 끊기 버튼, 다른 장치로 바꿀 때, 장치가 사라졌을 때, 예상한 재연결로 장치가 빠졌을 때 모두 같은 닫기를 거치고, 장치가 이미 없으면 보내기가 실패하고 그냥 닫힙니다.
 - **기능 리포트 응답은 20ms마다 다시 읽습니다.** 요청에 `featureReportId`가 있으면 응답 대기를 등록하지 않고, 보낸 뒤 `HidLink.receiveFeatureReport`로 읽어
   `featureData`로 리포트 ID를 뗀 데이터를 `handleInput`과 로그(`01: 77 … (feature report)`)에 넘깁니다. 응답이면 끝, 아니면 `timeoutMs`까지 다시 읽고, 그래도 없으면 `retries`만큼 다시 보냅니다.

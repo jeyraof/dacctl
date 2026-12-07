@@ -138,12 +138,13 @@ pub enum SettingId {
     MicMute,
     // E50 II
     /// The USB audio class the device enumerates as (UAC 2.0 or 1.0). Changing it makes the device drop off USB
-    /// and come back. Choices are per model.
+    /// and come back (TOPPING E50 II; dacctl expects the same of the DX5 II). Choices are per model.
     UacMode,
     /// When the device's Bluetooth receiver is on, such as always, only on the Bluetooth input, or never (or just
-    /// off and on). Choices are per model.
+    /// off and on, or the TOPPING DX5 II's off, on, and on for the Bluetooth input only). Choices are per model.
     BluetoothMode,
-    /// `1` allows the aptX codec on the device's Bluetooth receiver (the E50 II's: aptX Adaptive).
+    /// `1` allows the aptX codec on the device's Bluetooth receiver (the E50 II's: aptX Adaptive; the DX5 II's:
+    /// aptX).
     BluetoothAptx,
     /// Read only: whether a Bluetooth source is connected. Codes are per model ([`SettingKind::Status`]).
     BluetoothConnected,
@@ -184,12 +185,14 @@ pub enum SettingId {
     VuMeterReference,
     /// The look of the device's VU meter. Choices are per model.
     VuMeterStyle,
-    /// The level meter (bar) the device's screen shows. Choices are per model.
+    /// The level meter (bar) the device's screen shows, or where it shows it (TOPPING DX5 II: VU Bar). Choices
+    /// are per model.
     LevelMeter,
     /// Orientation or arrangement of the device's screen, such as normal or inverted. Choices are per model.
     ScreenMode,
-    /// What makes the device's 12 V trigger (power trigger) switch other equipment on and off. Choices are per
-    /// model.
+    /// The device's power trigger: what switches it, and the equipment on its 12 V trigger, on and off, such as
+    /// an audio signal, a 12 V trigger input, or nothing (TOPPING DX9 Discrete, DX5 II: Signal, 12V, Off).
+    /// Choices are per model.
     PowerTrigger,
     /// Whether the device keeps a volume per input, per output, or one for all. Choices are per model.
     VolumeMemory,
@@ -199,10 +202,23 @@ pub enum SettingId {
     RemoteButtonA,
     /// What the remote control's button B does. Choices are per model.
     RemoteButtonB,
+    // DX5 II
+    /// The crossfeed settings ([`SettingId::Crossfeed`]) the device's buttons cycle through.
+    CrossfeedOptions,
+    /// What the screen shows once it turns itself off. Choices are per model.
+    ScreenOffDisplay,
+    /// What the device's 12 V trigger output follows, such as its power or its line output. Choices are per model.
+    TriggerOutput,
+    /// Whether the device keeps a crossfeed choice per input, per output, or one for all. Choices are per model.
+    CrossfeedMemory,
+    /// Mode of the S/PDIF (optical and coaxial) receiver. Choices are per model.
+    SpdifMode,
+    /// How readily the device's DC protection trips. Choices are per model.
+    DcDetectSensitivity,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 90] = [
+    pub const ALL: [SettingId; 96] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -295,6 +311,13 @@ impl SettingId {
         SettingId::EqMemory,
         SettingId::RemoteButtonA,
         SettingId::RemoteButtonB,
+        // DX5 II
+        SettingId::CrossfeedOptions,
+        SettingId::ScreenOffDisplay,
+        SettingId::TriggerOutput,
+        SettingId::CrossfeedMemory,
+        SettingId::SpdifMode,
+        SettingId::DcDetectSensitivity,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -392,6 +415,13 @@ impl SettingId {
             SettingId::EqMemory => "eq_memory",
             SettingId::RemoteButtonA => "remote_button_a",
             SettingId::RemoteButtonB => "remote_button_b",
+            // DX5 II
+            SettingId::CrossfeedOptions => "crossfeed_options",
+            SettingId::ScreenOffDisplay => "screen_off_display",
+            SettingId::TriggerOutput => "trigger_output",
+            SettingId::CrossfeedMemory => "crossfeed_memory",
+            SettingId::SpdifMode => "spdif_mode",
+            SettingId::DcDetectSensitivity => "dc_detect_sensitivity",
         }
     }
 
@@ -500,7 +530,7 @@ pub enum ActionId {
     /// Presses the device's key as a finger would (TOPPING E50 II: SEL), running whatever is assigned to it. The
     /// value picks the press (one or two clicks).
     SelPress,
-    /// Clears every Bluetooth pairing the device remembers. Cannot be taken back.
+    /// Clears every Bluetooth pairing the device remembers (TOPPING E50 II, DX5 II). Cannot be taken back.
     BtPairingClear,
 }
 

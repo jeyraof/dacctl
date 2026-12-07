@@ -232,4 +232,11 @@ pub trait Driver: Send {
     fn step(&self, _id: SettingId, _value: i32, _up: bool) -> Option<i32> {
         None
     }
+
+    // DX5 II
+    /// The name the device reports for itself (one it stores, such as its official app's "Model"), once read.
+    /// `None` for devices that report none.
+    fn device_name(&self) -> Option<String> {
+        None
+    }
 }

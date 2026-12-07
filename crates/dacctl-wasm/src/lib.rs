@@ -841,6 +841,13 @@ impl JsDriver {
     pub fn close_requests(&self) -> Vec<DeviceRequest> {
         self.inner.close_requests().into_iter().map(DeviceRequest::from).collect()
     }
+
+    // DX5 II
+    /// The name the device reports for itself (one it stores, such as its official app's "Model"), or `undefined`.
+    #[wasm_bindgen(getter, js_name = deviceName)]
+    pub fn device_name(&self) -> Option<String> {
+        self.inner.device_name()
+    }
 }
 
 /// Requests to repeat while connected, and how often.
