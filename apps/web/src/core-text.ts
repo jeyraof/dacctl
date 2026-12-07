@@ -45,6 +45,7 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   crossfeed: "크로스피드",
   resident_display: "상시 표시",
   auto_standby: "자동 대기",
+  remote_control: "리모컨",
   device_language: "장치 언어",
   theme_color: "장치 테마 색상",
   theme_mode: "테마 모드",
@@ -79,6 +80,8 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   "5min": "5분",
   "10min": "10분",
   never: "사용 안 함",
+  // Short, so that five screen-off times fit on one row.
+  "screen_timeout.never": "끔",
   always_on: "항상 켜짐",
   tube: "진공관",
   class_ab: "AB급",
@@ -245,6 +248,20 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
     pattern:
       /^The DX9 Discrete's PEQ config EQ(\d+) has separate left and right channels or fewer than 11 bands, so dacctl only shows its name\. Edit it in the official app\.$/,
     ko: (n) => `DX9 Discrete의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로이거나 밴드가 11개보다 적어서 dacctl은 이름만 보여 줘요. 공식 앱에서 편집해 주세요.`,
+  },
+  {
+    pattern:
+      /^This DX1 II reports the older command set \(or no command set\), so dacctl changes only its input, PCM filter, headphone gain and PEQ\. Update the firmware to change the rest\.$/,
+    ko: () => "이 DX1 II는 이전 명령 체계를 쓰거나 체계를 알려 주지 않아서 dacctl은 입력, PCM 필터, 헤드폰 게인, PEQ만 바꿔요. 나머지를 바꾸려면 펌웨어를 업데이트해 주세요.",
+  },
+  {
+    pattern: /^The DX1 II's PEQ config EQ(\d+) did not arrive in full\. Re-read to try again\.$/,
+    ko: (n) => `DX1 II의 PEQ 설정 EQ${n}을 다 받지 못했어요. 다시 읽어 보세요.`,
+  },
+  {
+    pattern:
+      /^The DX1 II's PEQ config EQ(\d+) has separate left and right channels or uses an 11th band, so dacctl only shows its number\. Edit it in the official app\.$/,
+    ko: (n) => `DX1 II의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로이거나 11번째 밴드를 써서 dacctl은 번호만 보여 줘요. 공식 앱에서 편집해 주세요.`,
   },
 ];
 

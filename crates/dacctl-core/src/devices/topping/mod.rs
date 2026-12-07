@@ -8,6 +8,7 @@
 //! the official app does ([`identify_by_name`]).
 
 pub mod d900;
+pub mod dx1_ii;
 pub mod dx5_ii;
 pub mod dx9_discrete;
 pub mod e50_ii;
@@ -36,6 +37,7 @@ pub const APP_FILTER: HidFilter = HidFilter::product(VENDOR_ID, PRODUCT_ID);
 // One model per line, so that changes adding models touch separate lines.
 #[rustfmt::skip]
 pub(crate) static MODELS: &[&DeviceModel] = &[
+    &dx1_ii::DX1_II,
     &dx5_ii::DX5_II,
     &e50_ii::E50_II,
     &d900::D900,
@@ -124,6 +126,11 @@ mod tests {
         }
         // The official rule: equal to D900 or ending with it.
         assert_eq!(found(PRODUCT_ID, "D900 Pro"), None);
+        // DX1 II: the official model code rule (letters and digits only), not taken by the DX5 II's `DX5`.
+        for name in ["DX1 II", "TOPPING DX1 II", "TOPPING DX1Ⅱ", "dx1-ii", "DX12", "DX1 II (UAC2)"] {
+            assert_eq!(found(PRODUCT_ID, name), Some("topping.dx1-ii"), "{name}");
+        }
+        assert_eq!(found(PRODUCT_ID, "DX1"), None);
         assert_eq!(found(PRODUCT_ID, "TOPPING D10 III"), None);
         assert_eq!(found(PRODUCT_ID, "TOPPING UC5"), None);
         assert_eq!(found(PRODUCT_ID, ""), None);

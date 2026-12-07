@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Driver, hidFilters, identify, type Update } from "../wasm/dacctl_wasm.js";
 import { findSimulator } from "../src/mocks/index.ts";
-import { MockD900Link, MockDx5IiLink, MockDx9DiscreteLink, MockE50IiLink, parseToppingFrame, SIMULATORS } from "../src/mocks/topping.ts";
+import { MockD900Link, MockDx1IiLink, MockDx5IiLink, MockDx9DiscreteLink, MockE50IiLink, parseToppingFrame, SIMULATORS } from "../src/mocks/topping.ts";
 import { hex, Session } from "../src/session.ts";
 import { initWasm } from "./wasm.ts";
 
@@ -416,7 +416,114 @@ describe("TOPPING identification", () => {
     expect(hidFilters()).not.toContainEqual({ vendorId: 0x152a });
   });
 
+  it("identifies the DX1 II by the official model code rule", () => {
+    for (const name of ["DX1 II", "TOPPING DX1Ⅱ", "dx1-ii", "DX12"]) expect(identify(0x152a, 0x8750, name), name).toBe("topping.dx1-ii");
+    expect(identify(0x152a, 0x8750, "DX1")).toBeUndefined();
+  });
+
   it("has a simulator for every TOPPING model", () => {
     for (const id of Object.keys(SIMULATORS)) expect(findSimulator(id)?.modelId).toBe(id);
+  });
+});
+
+const DX1_HEARTBEAT = 0x111a;
+
+function connectDx1Ii(setup: (link: MockDx1IiLink) => void = () => undefined) {
+  const link = new MockDx1IiLink();
+  setup(link);
+  const updates: Update[] = [];
+  const session = new Session(link, new Driver("topping.dx1-ii"), { onUpdates: (u) => updates.push(...u) });
+  /** What was sent, without the heartbeats that go out while time advances. */
+  const sent = () => link.sent.filter((data) => parseToppingFrame(data)?.cmd !== DX1_HEARTBEAT);
+  const commands = () => sent().map((data) => parseToppingFrame(data)?.cmd);
+  return { link, session, updates, commands, sent };
+}
+
+describe("Session with a TOPPING DX1 II", () => {
+  it("connects in the official order and reads the Next settings and the PEQ configs", async () => {
+    const { link, session, commands } = connectDx1Ii();
+    expect(await settle(session.init())).toBe(0);
+    expect(commands()).toEqual([
+      0x1101, 0x1120, 0x1204, 0x1106, 0x1201, 0x1202, 0x7100, 0x8105, 0x8107, 0x8103, 0x8104, 0x8400, 0x1203, 0x1204, 0x810a, 0x810d,
+      0x7100, 0x810e, 0x810f, 0x8200, 0x8300, 0x1204, 0x1206,
+    ]);
+    expect(hex(link.sent[0])).toBe("22 33 20 01 01 11 01 00 00 00 01 00 00 66 77 00");
+    const d = session.driver;
+    expect(d.firmware).toBe("16.19.23.19");
+    for (const spec of d.model.settings) expect(d.value(spec.key), spec.key).toBeDefined();
+    expect([d.value("digital_filter"), d.value("screen_timeout"), d.value("auto_standby"), d.value("remote_control")]).toEqual([4, 10, 1, 1]);
+    const eq = d.eq()!;
+    expect(eq.preset).toBe(0);
+    expect(eq.preampDb).toBe(-4);
+    expect(eq.bands).toHaveLength(10);
+    expect(eq.bands[0]).toEqual({ freqHz: 105, q: 0.707, gainDb: 4, filter: "low_shelf" });
+  });
+
+  it("keeps a heartbeat every second once connected, and stops it on close", async () => {
+    const { link, session } = connectDx1Ii();
+    await settle(session.init());
+    const before = link.heartbeats;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(link.heartbeats - before).toBe(3);
+    expect(hex(link.sent.at(-1)!)).toBe("22 33 20 01 01 11 1A 00 00 00 01 00 00 66 77 00");
+    await session.close();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(link.heartbeats - before).toBe(3);
+  });
+
+  it("writes Next settings with their own commands", async () => {
+    const { link, session, sent } = connectDx1Ii();
+    await settle(session.init());
+    await settle(session.set("screen_timeout", 30));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 01 7D 00 00 00 00 02 00 00 66 77 00");
+    expect(link.settings.get(0x7d00)).toBe(2);
+    await settle(session.set("balance", -25));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 01 01 81 0B 00 00 00 05 00 00 66 77 00");
+    await settle(session.set("mute", 1));
+    expect(hex(sent().at(-1)!)).toBe("22 33 20 0C 07 81 0A 00 00 00 01 00 00 66 77 00");
+    expect(link.output[6]).toBe(1);
+    expect(session.driver.value("mute")).toBe(1);
+  });
+
+  it("applies an EQ to the selected slot the way the official app saves one", async () => {
+    const { link, session, sent } = connectDx1Ii();
+    await settle(session.init());
+    const eq = session.driver.eq()!;
+    eq.bands[1] = { freqHz: 800, q: 2, gainDb: -3.5 };
+    eq.preampDb = -6;
+    const sentBefore = sent().length;
+    await settle(session.setEq(eq));
+    const frames = sent()
+      .slice(sentBefore)
+      .map((data) => parseToppingFrame(data)!);
+    expect(frames).toHaveLength(1 + 4 + 110);
+    expect([frames[0].cmd, frames[0].data]).toEqual([0x110e, 0]);
+    const stored = link.configs[0];
+    expect(stored.bandsL[1]).toEqual({ enabled: true, type: 1, gain: -35, freq: 800, q: 20000 });
+    expect(stored.bandsR[1]).toEqual(stored.bandsL[1]);
+    // The low shelf read from the device is written back as it was, and so is the 11th band.
+    expect(stored.bandsL[0]).toEqual({ enabled: true, type: 4, gain: 40, freq: 105, q: 7070 });
+    expect(stored.bandsL[10]).toEqual({ enabled: false, type: 1, gain: 0, freq: 16000, q: 7070 });
+    expect(stored.preampL).toBe(0x1009b95);
+  });
+
+  it("switches the PEQ slot with the Next selector and turns the PEQ off", async () => {
+    const { link, session, sent } = connectDx1Ii();
+    await settle(session.init());
+    await settle(session.set("eq_preset", 1));
+    expect(link.current).toBe(1);
+    expect(session.driver.eq()).toMatchObject({ preset: 1, preampDb: -2.5 });
+    await settle(session.set("eq_enabled", 0));
+    expect(sent().map((data) => hex(data))).toContain("22 33 20 01 01 11 0E FF FF FF FF 00 00 66 77 00");
+    expect(link.peqOn).toBe(false);
+    await expect(settle(session.setEq(session.driver.eq()!))).rejects.toThrow("turn the PEQ on first");
+  });
+
+  it("changes only the shared settings when the device does not report the Next set", async () => {
+    const { session } = connectDx1Ii((link) => (link.flag = null));
+    expect(await settle(session.init())).toBe(1);
+    await expect(settle(session.set("screen_brightness", 2))).rejects.toThrow("older command set");
+    await settle(session.set("digital_filter", 2));
+    expect(session.driver.value("digital_filter")).toBe(2);
   });
 });
