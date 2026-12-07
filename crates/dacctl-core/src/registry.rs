@@ -319,4 +319,27 @@ mod tests {
             ]
         );
     }
+    /// SHANLING's H7, H5, H2, H0 and EH3 share PID `0x301F` with the UA1s, which their official app drives
+    /// with USB vendor requests. Only the product string tells them apart.
+    #[test]
+    fn the_ua1s_is_not_an_h_series_model() {
+        let ua1s = info(0x20B1, 0x301F, "Shanling UA1s");
+        assert_eq!(identify(&ua1s).map(|m| m.id), None);
+        assert_eq!(identify_unsupported(&ua1s).map(|m| m.id), Some("shanling.ua1s"));
+        for (name, id) in [
+            ("Shanling H7", "shanling.h7"),
+            ("Shanling H5", "shanling.h5"),
+            ("Shanling H2", "shanling.h2"),
+            ("Shanling H0", "shanling.h0"),
+            ("Shanling EH3", "shanling.eh3"),
+        ] {
+            let device = info(0x20B1, 0x301F, name);
+            assert_eq!(identify(&device).map(|m| m.id), Some(id));
+            assert_eq!(identify_unsupported(&device).map(|m| m.id), None);
+            // Another PID of the same vendor is not one of them.
+            assert_eq!(identify(&info(0x20B1, 0x3039, name)).map(|m| m.id), None);
+        }
+        // The ONIX models of the same screen are another brand's.
+        assert_eq!(identify(&info(0x20B1, 0x301F, "ONIX XP10")).map(|m| m.id), None);
+    }
 }

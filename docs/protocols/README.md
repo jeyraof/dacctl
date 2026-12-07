@@ -114,6 +114,16 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 | UA1 II | USB HID | [shanling/ua1-ii.md](shanling/ua1-ii.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, 디지털 필터, 밸런스, 화면 설정. 화면 오프셋은 뺌) | Unverified |
 | EH50 | USB HID | [shanling/eh50.md](shanling/eh50.md) | L2 구현 (같은 앱 기준, 리포트 `0x03`: 볼륨, 켤 때 볼륨, 게인, 디지털 필터, 밸런스, 화면 설정, LED. PEQ·스테레오 강화·크로스피드(리포트 `0x01` 텍스트 명령)는 구현하지 않음) | Unverified |
 
+프로토콜: [SHANLING C7 A3 HID](shanling/c7a3.md) (`c7a3.rs`, 리포트 ID 없는 8바이트 `C7 A3` 프레임. 모두 PID `0x301F`라서 product string으로 구분).
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| H7 | USB HID (추정) | [shanling/h7.md](shanling/h7.md) | L2 구현 (공식 Android 앱 Eddict Player 2.3.8 기준: 볼륨, 게인, 디지털 필터, 밸런스, 자동 전원 끄기, 화면 설정. SyncLink·재생 모드는 뺌) | Unverified |
+| H5 | USB HID (추정) | [shanling/h5.md](shanling/h5.md) | L2 구현 (같은 앱 기준: H7과 같고 싱글·듀얼 DAC 추가) | Unverified |
+| H2 | USB HID (추정) | [shanling/h2.md](shanling/h2.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, 디지털 필터, 밸런스, 자동 전원 끄기, 화면 설정. 재생 모드는 뺌) | Unverified |
+| H0 | USB HID (추정) | [shanling/h0.md](shanling/h0.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, 디지털 필터, 밸런스, 화면 설정) | Unverified |
+| EH3 | USB HID (추정) | [shanling/eh3.md](shanling/eh3.md) | L2 구현 (같은 앱 기준: 볼륨, 게인, 디지털 필터, 밸런스, 화면 밝기. SRC·출력 선택·I2S 입력·SyncLink·재생 모드는 뺌) | Unverified |
+
 지원하지 않는 모델 (product string은 공식 앱의 것. 이 문자열의 장치를 고르면 웹앱이 아래 이유를 알려 줌):
 
 | 모델 | 이유 | 출처 |
@@ -127,6 +137,8 @@ dacctl이 지원하거나 지원할 장비의 제어 프로토콜을 정리한 �
 - [iBasso HID64](ibasso/hid64.md): DC04 Ultra, Macchiato, D18이 쓰는 리포트 `0x4B` 프로토콜 (63바이트, 명령 `0x3F`가 HID8 그룹 명령을 실어 나름)
 - [WalkPlay HID](walkplay/hid.md): NiceHCK Octave 등 여러 브랜드의 DSP 동글이 쓰는 리포트 `0x4B` 프로토콜
 - [FiiO HID](fiio/hid.md): FiiO BTR25 등 FiiO·JadeAudio·SNOWSKY 장비가 쓰는 프로토콜 (`AA 0A` / `BB 0B` 프레임, CRC-8, 리포트 `0x07` 등). 장치는 product string으로 식별
+- [SHANLING AA 55 HID](shanling/aa55.md): SHANLING UA6, UA6 II, UA7, UA1 II, EH50이 쓰는 40바이트 `AA 55` 프레임 (리포트 `0x01`, EH50은 `0x03`)
+- [SHANLING C7 A3 HID](shanling/c7a3.md): SHANLING H7, H5, H2, H0, EH3이 쓰는 리포트 ID 없는 8바이트 `C7 A3` 프레임
 
 ## 작성 규칙
 

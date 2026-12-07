@@ -46,6 +46,7 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   button_function: "버튼 기능",
   power_on_volume: "전원을 켤 때 볼륨",
   led: "LED 조명",
+  auto_power_off: "자동 전원 끄기",
 };
 
 /** Settings whose choices are names, shown as the core labels them in every language. */
@@ -109,6 +110,10 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   theme_6: "테마 6",
   theme_7: "테마 7",
   theme_8: "테마 8",
+  "15min": "15분",
+  "30min": "30분",
+  "1h": "1시간",
+  "2h": "2시간",
 };
 
 /**

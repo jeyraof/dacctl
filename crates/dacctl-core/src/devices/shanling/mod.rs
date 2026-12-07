@@ -8,7 +8,11 @@
 pub mod aa55;
 #[cfg(test)]
 mod aa55_testing;
+pub mod c7a3;
+pub mod eh3;
 pub mod eh50;
+pub mod h0;
+pub mod h7;
 pub mod ua1_ii;
 pub mod ua6;
 pub mod ua7;
@@ -26,6 +30,10 @@ pub const PRODUCT_ID_UA6_B: u16 = 0x303A;
 pub const PRODUCT_ID_UA7: u16 = 0x3021;
 pub const PRODUCT_ID_UA1_II: u16 = 0x3033;
 
+/// The PID the official app opens for the H7, H5, H2, H0 and EH3 (and the EH50 and UA1s), which it tells
+/// apart by the product string.
+pub const PRODUCT_ID_H_SERIES: u16 = 0x301F;
+
 /// SHANLING models, in the order the web app lists them. The registry picks this list up.
 // One model per line, so that changes adding models touch separate lines.
 #[rustfmt::skip]
@@ -34,6 +42,11 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
     &ua6::UA6_II,
     &ua7::UA7,
     &ua1_ii::UA1_II,
+    &h7::H7,
+    &h7::H5,
+    &h7::H2,
+    &h0::H0,
+    &eh3::EH3,
     &eh50::EH50,
 ];
 

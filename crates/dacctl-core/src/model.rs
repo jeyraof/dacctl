@@ -59,10 +59,12 @@ pub enum SettingId {
     PowerOnVolume,
     /// `1` turns on the device's LED light, such as a status indicator or an ambient light.
     Led,
+    /// Idle time after which a battery-powered device switches itself off. Choice values are per model.
+    AutoPowerOff,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 28] = [
+    pub const ALL: [SettingId; 29] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -91,6 +93,7 @@ impl SettingId {
         SettingId::ButtonFunction,
         SettingId::PowerOnVolume,
         SettingId::Led,
+        SettingId::AutoPowerOff,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -124,6 +127,7 @@ impl SettingId {
             SettingId::ButtonFunction => "button_function",
             SettingId::PowerOnVolume => "power_on_volume",
             SettingId::Led => "led",
+            SettingId::AutoPowerOff => "auto_power_off",
         }
     }
 
