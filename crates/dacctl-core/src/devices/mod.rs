@@ -4,6 +4,7 @@
 pub mod fiio;
 pub mod ibasso;
 pub mod jcally;
+pub mod moondrop;
 pub mod nicehck;
 pub mod tanchjim;
 pub mod topping;

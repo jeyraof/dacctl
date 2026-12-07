@@ -165,10 +165,10 @@ describe("KT Micro: BUNNY and FISSION", () => {
 });
 
 describe("KT Micro models", () => {
-  /** The models found by product string under KT Micro's vendor id. */
+  /** The TANCHJIM models found by product string under KT Micro's vendor id (other brands', such as MOONDROP's, share it). */
   const ktmicroIds = () =>
     models()
-      .filter((m) => m.productNames.length > 0 && m.nameFilters.some((f) => f.vendorId === 0x31b2))
+      .filter((m) => m.vendor === "TANCHJIM" && m.productNames.length > 0 && m.nameFilters.some((f) => f.vendorId === 0x31b2))
       .map((m) => m.id);
 
   it("are the eleven DSP devices of the official app, found by product string", () => {
@@ -208,10 +208,11 @@ describe("KT Micro models", () => {
   });
 
   /** The EQ panel hides the global gain row, and the start page's summary leaves it out, exactly when the spec's range is one value. */
-  it("have no global gain to show, while every other model with an EQ keeps it", () => {
+  it("have no global gain to show, while every other TANCHJIM model with an EQ keeps it", () => {
     const model = (id: string) => models().find((m) => m.id === id)!;
     const ids = ktmicroIds();
-    for (const m of models().filter((m) => m.eq)) {
+    // Other brands' EQs without a global gain (MOONDROP's KT Micro and parameter HID models) hide it the same way.
+    for (const m of models().filter((m) => m.eq && m.vendor === "TANCHJIM")) {
       expect(hasGlobalGain(m.eq!), m.id).toBe(!ids.includes(m.id));
     }
     expect(hasGlobalGain(model("nicehck.octave").eq!)).toBe(true);

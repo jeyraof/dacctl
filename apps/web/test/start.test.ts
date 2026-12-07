@@ -31,7 +31,7 @@ const setting = (key: string, label = key): SettingSpec => ({
 
 describe("brandsOf", () => {
   it("lists each brand once, in the core's order", () => {
-    expect(brandsOf(models())).toEqual(["iBasso", "NiceHCK", "FiiO", "TOPPING", "TANCHJIM"]);
+    expect(brandsOf(models())).toEqual(["iBasso", "NiceHCK", "FiiO", "TOPPING", "TANCHJIM", "MOONDROP"]);
     expect(brandsOf([{ vendor: "B" }, { vendor: "A" }, { vendor: "B" }])).toEqual(["B", "A"]);
   });
 });

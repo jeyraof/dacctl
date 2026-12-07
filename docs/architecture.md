@@ -116,6 +116,10 @@ devices/
            ttgk_wired.rs 모델 정의 (TTGK `Profile`, OLA II DSP·BUNNY G·DSP M)
            ktmicro.rs  TANCHJIM KT Micro 레지스터 프로토콜 (드라이버 `KtMicroDriver`, 모델별 `Profile`)
            dsp_earphones.rs 모델 정의 (KT Micro `Profile`, DSP 이어폰 11개)
+  moondrop/ mod.rs     MODELS, UNSUPPORTED, VENDOR_ID
+            hid.rs     MOONDROP HID 프로토콜 (드라이버 `MoondropDriver`, 모델별 `Profile`)
+            dha15.rs   모델 정의 (MOONDROP `Profile`)
+            ktmicro.rs MOONDROP KTMicro 레지스터 프로토콜 (드라이버 `KtmicroDriver`, 모델별 `Profile`. CHU II DSP, OLD FASHIONED)
 ```
 
 모델마다 `DeviceModel.verified`가 있습니다. 실기기 검증(L3)을 마친 모델만 `true`입니다 ([장비 지원 단계](#장비-지원-단계)).
@@ -239,7 +243,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   그 밖의 오류는 전처럼 "Could not open the device picker: …"입니다.
 - **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 예전 줄임 이름
   `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`도 됩니다. 시뮬레이터 중에 사이드바에서 다른 모델을 누르면 그 모델의 시뮬레이터로 바뀝니다.
-  시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`, `topping.ts`, `tanchjim.ts`)가 모델 id별로 등록하고
+  시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`, `topping.ts`, `tanchjim.ts`, `moondrop.ts`)가 모델 id별로 등록하고
   (iBasso의 리포트 `0x4B` 모델은 `ibasso-hid64.ts`에 두고 `ibasso.ts`가 합침),
   여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`. TANCHJIM TTGK 장비는 `tanchjim-ttgk.ts`). `index.ts`는 모으기만 합니다. 시작 화면은 모든 모델에 시뮬레이터 링크를 둡니다.
   시뮬레이터는 프로토콜 문서에 적힌 응답(실기기에서 잡은 응답 바이트 포함)대로만 답하므로, 실기기 동작의 근거가 되지 않습니다.
@@ -247,7 +251,7 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   밴드와 전체 게인의 편집은 "Apply to device"를 누를 때만 장치에 씁니다 (EQ 적용은 장치 플래시에 저장되기 때문). EQ 밖의 설정은 바꾸는 즉시 씁니다.
   공식 프리셋은 코어(`EqSpec.presets`)에서 오고, 사용자 프리셋은 브라우저 localStorage(`dacctl.eqPresets.<model id>`)에 저장하며 JSON 파일로 내보내고 가져올 수 있습니다.
   장치에 저장된 프리셋 번호(`Eq.preset`)로 지금 어떤 프리셋인지 판단합니다. 사용자 프리셋은 공식 도구처럼 32부터 번호를 받습니다.
-- **장치가 프리셋을 갖는 EQ (FiiO, iBasso HID64):** `EqSpec.devicePresets`가 있으면 EQ 패널 머리에 EQ 스위치(`eq_enabled`, 그 설정이 있는 모델만)와 장치 프리셋 선택(`eq_preset`)이 오고,
+- **장치가 프리셋을 갖는 EQ (FiiO, iBasso HID64, MOONDROP FREEDSP):** `EqSpec.devicePresets`가 있으면 EQ 패널 머리에 EQ 스위치(`eq_enabled`, 그 설정이 있는 모델만)와 장치 프리셋 선택(`eq_preset`)이 오고,
   브라우저 프리셋 목록은 없습니다. 스위치와 프리셋 선택은 다른 설정처럼 바꾸는 즉시 장치에 씁니다(`setSetting`). 편집은 EQ가 켜져 있고 `devicePresets.editable`의 프리셋(USER1~10 등)일 때만 되고,
   "Apply to device"는 선택된 프리셋에 씁니다 (BTR25는 이것만으로 장치에 남아 별도 저장 버튼이 없고, 저장 명령이 필요한 모델은 드라이버가 Apply의 마지막에 보냄). 밴드마다 필터 종류(`EqSpec.filterTypes`)를 고를 수 있습니다.
   프리셋을 고른 뒤에는 드라이버의 `eq()`를 다시 보여 줍니다. 고른 뒤 다시 읽지 않는 장비(TOPPING: 연결할 때 받은 설정 목록에서 바로 보여 줌)도 패널이 새 프리셋의 값을 보이게 하려는 것입니다.

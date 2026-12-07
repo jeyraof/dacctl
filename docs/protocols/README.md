@@ -170,6 +170,31 @@ PID를 모르는 모델은 product string으로 찾지만, 장치 선택 창의 
 | LUNA AT (`TANCHJIM-LUNA AT`, 공식 앱 표시 이름 LUNA SILVER SWORD, 중국어 LUNA浅野天琪银之剑限定版) | LUNA와 같음 | 같음 |
 | SPACE (`TANCHJIM-SPACE`, 첫 SPACE. SPACE II·SPACE PRO와 다른 제품) | LUNA와 같음 (공식 앱이 LUNA와 같은 명령 클래스로 제어) | 같음 |
 
+### MOONDROP
+
+프로토콜: [MOONDROP HID](moondrop/hid.md) (`hid.rs`, 리포트 `0x4B`, 공식 웹앱 MOONDROP HUB). 코어: `crates/dacctl-core/src/devices/moondrop/`.
+
+프로토콜: [MOONDROP KTMicro 레지스터](moondrop/ktmicro.md) (`ktmicro.rs`, 리포트 `0x4B`의 10바이트 레지스터 프레임, 같은 공식 웹앱): CHU II DSP, OLD FASHIONED.
+
+프로토콜: [MOONDROP 파라미터 HID](moondrop/param-hid.md) (`param_hid.rs`, 같은 리포트와 프레임, 밴드 값만 보내고 계수는 장치가 계산): MM3A, GM01 Pro, GM01.
+
+| 모델 | 전송 | 문서 | 단계 | 검증 |
+| --- | --- | --- | --- | --- |
+| MOONRIVER3 | USB HID | [moondrop/moonriver-3.md](moondrop/moonriver-3.md) | L2 구현 (공식 웹앱 1.11.2 기준: 8밴드 PEQ와 필터 종류, 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| DAWN PRO 2 | USB HID | [moondrop/dawn-pro-2.md](moondrop/dawn-pro-2.md) | L2 구현 (공식 웹앱 1.11.2 기준: 8밴드 PEQ와 필터 종류, 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| FREEDSP PRO | USB HID | [moondrop/freedsp-pro.md](moondrop/freedsp-pro.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 5개, 8밴드 PEQ와 필터 종류, 전체 게인, 펌웨어 0.6부터 자동 프리게인, 장치에 저장) | Unverified |
+| FreeDSP Mini | USB HID | [moondrop/freedsp-mini.md](moondrop/freedsp-mini.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 5개, 8밴드 PEQ와 필터 종류, 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| DHA15 | USB HID | [moondrop/dha15.md](moondrop/dha15.md) | L2 구현 (공식 웹앱 1.11.2 기준: 8밴드 PEQ와 필터 종류, 전체 게인, 자동 프리게인(쓰기만), 장치에 저장) | Unverified |
+| RAYS | USB HID | [moondrop/rays.md](moondrop/rays.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 5개, 8밴드 PEQ(셸프 없음), 전체 게인, 펌웨어 0.2부터 자동 프리게인, 장치에 저장) | Unverified |
+| Marigold | USB HID | [moondrop/marigold.md](moondrop/marigold.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 3개, 8밴드 PEQ(셸프 없음), 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| POSITION | USB HID | [moondrop/position.md](moondrop/position.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 1개, 8밴드 PEQ(셸프 없음), 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| E.S. combo | USB HID | [moondrop/es-combo.md](moondrop/es-combo.md) | L2 구현 (공식 웹앱 1.11.2 기준: 장치 프리셋 4개, PEQ 칸 4, 8밴드 PEQ(셸프 없음), 전체 게인, 자동 프리게인, 장치에 저장) | Unverified |
+| CHU II DSP | USB HID | [moondrop/chu-ii-dsp.md](moondrop/chu-ii-dsp.md) | L2 구현 (공식 웹앱 1.11.2 기준, KTMicro 레지스터: 5밴드 PEQ 피킹만, 장치에 저장. KTMicro 공용 id `0x31B2:0x0113`이면서 product string "Chu2 DSP"인 장치만) | Unverified |
+| OLD FASHIONED | USB HID | [moondrop/old-fashioned.md](moondrop/old-fashioned.md) | L2 구현 (공식 웹앱 1.11.2 기준, KTMicro 레지스터: 5밴드 PEQ 피킹만, 장치에 저장) | Unverified |
+| MM3A | USB HID | [moondrop/mm3a.md](moondrop/mm3a.md) | L2 구현 (공식 웹앱 1.11.2 기준: 액티브 스피커, 장치 프리셋 4개(PEQ 겹치기), 8밴드 PEQ와 필터 종류, 자동 프리게인, 장치에 저장. 펌웨어 1.2.3 미만이면 EQ 없음) | Unverified |
+| GM01 Pro | USB HID (2.4 GHz 수신기) | [moondrop/gm01-pro.md](moondrop/gm01-pro.md) | L2 구현 (공식 웹앱 1.11.2 기준: 무선 게이밍 헤드셋, 10밴드 PEQ와 필터 종류, 자동 프리게인, 장치에 저장, 단계마다 헤드셋 연결 확인) | Unverified |
+| GM01 | USB HID (2.4 GHz 수신기) | [moondrop/gm01.md](moondrop/gm01.md) | L2 구현 (GM01 Pro와 같음) | Unverified |
+
 ## 공통 프로토콜 문서
 
 - [iBasso HID8](ibasso/hid8.md): DC-Tonfa, DC-Elite, DC07 Pro, DC07 Ultra, DC-Nunchaku가 쓰는 8바이트 HID 프로토콜
@@ -179,6 +204,9 @@ PID를 모르는 모델은 product string으로 찾지만, 장치 선택 창의 
 - [TOPPING HID](topping/hid.md): TOPPING Home WEB 공식 웹앱이 제어하는 TOPPING 장비(`152A:8750`)의 16바이트 프레임 (`22 33 … 66 77`, CRC-16), 여러 프레임 값, PEQ 설정 형식, 하트비트. 장치는 product string으로 식별
 - [TANCHJIM TTGK](tanchjim/ttgk.md): TANCHJIM STARGATE II 등 공식 TANCHJIM 앱의 TTGK 장비가 쓰는 리포트 `0x4B` 프로토콜 (WalkPlay 계열, 63바이트 프레임, 400 ms 간격)
 - [TANCHJIM KT Micro](tanchjim/ktmicro.md): TANCHJIM ONE DSP 등 공식 TANCHJIM 앱의 DSP 이어폰(KT Micro 칩, VID `0x31B2`)이 쓰는 리포트 `0x4B` 레지스터 프로토콜 (10바이트 프레임, EQ 레지스터 `0x26`–`0x2F`, 마이크 게인 `0x65`, 커밋 `53`)
+- [MOONDROP HID](moondrop/hid.md): MOONDROP HUB가 MOONRIVER3, DAWN PRO 2, FREEDSP PRO, FreeDSP Mini, DHA15 등에 쓰는 리포트 `0x4B` 프로토콜 (WalkPlay HID에서 갈라진 형태, 패딩한 프레임, EQ 번호와 자동 프리게인)
+- [MOONDROP KTMicro 레지스터](moondrop/ktmicro.md): MOONDROP HUB가 CHU II DSP, OLD FASHIONED에 쓰는 리포트 `0x4B`의 10바이트 레지스터 프레임 (밴드 레지스터 `0x26` ~ `0x2F` 읽기·쓰기와 저장만)
+- [MOONDROP 파라미터 HID](moondrop/param-hid.md): MOONDROP HUB가 MM3A 스피커와 Gaming Maestro 헤드셋(GM01 Pro, GM01)에 쓰는 같은 계열의 프로토콜 (밴드 값만 보내고 계수는 장치가 계산, 스피커의 펌웨어 조건, 헤드셋의 단계별 연결 확인)
 
 ## 작성 규칙
 

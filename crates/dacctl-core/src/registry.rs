@@ -1,11 +1,18 @@
-use crate::devices::{fiio, ibasso, jcally, nicehck, tanchjim, topping};
+use crate::devices::{fiio, ibasso, jcally, moondrop, nicehck, tanchjim, topping};
 use crate::model::{DeviceModel, UnsupportedModel};
 use crate::transport::{HidDeviceInfo, HidFilter, HidId};
 
 /// Every brand's model list, in the order the web app shows the brands. Each brand keeps its own list
 /// in `devices/<brand>/mod.rs`, so adding a model does not touch this file; adding a brand does.
-static BRANDS: &[&[&DeviceModel]] =
-    &[ibasso::MODELS, nicehck::MODELS, fiio::MODELS, topping::MODELS, jcally::MODELS, tanchjim::MODELS];
+static BRANDS: &[&[&DeviceModel]] = &[
+    ibasso::MODELS,
+    nicehck::MODELS,
+    fiio::MODELS,
+    topping::MODELS,
+    jcally::MODELS,
+    tanchjim::MODELS,
+    moondrop::MODELS,
+];
 
 /// Every brand's list of models it does not support, in the same brand order. Also kept per brand.
 static UNSUPPORTED: &[&[&UnsupportedModel]] = &[
@@ -15,6 +22,7 @@ static UNSUPPORTED: &[&[&UnsupportedModel]] = &[
     topping::UNSUPPORTED,
     jcally::UNSUPPORTED,
     tanchjim::UNSUPPORTED,
+    moondrop::UNSUPPORTED,
 ];
 
 /// Devices that no driver may open, whatever they are called: firmware bootloaders and repair modes that
@@ -108,6 +116,7 @@ mod tests {
         assert_eq!(identify(&info(0x2FC6, 0xF0B5, "")).unwrap().id, "ibasso.dc-elite");
         assert_eq!(identify(&info(0x3302, 0x39C3, "")).unwrap().id, "nicehck.octave");
         assert_eq!(identify(&info(0x2972, 0x0095, "")).unwrap().id, "fiio.btr25");
+        assert_eq!(identify(&info(0x35D8, 0x011D, "")).unwrap().id, "moondrop.dawn-pro-2");
     }
 
     /// Also: no two models claim the same USB ids.
@@ -321,7 +330,7 @@ mod tests {
                 assert!(covered, "{}", model.id);
             }
         }
-        for vendor_id in [0x0661, 0x2972, 0x2FC6, 0x3302] {
+        for vendor_id in [0x0661, 0x2972, 0x2FC6, 0x3302, 0x35D8] {
             assert!(filters.contains(&HidFilter::vendor(vendor_id)));
         }
     }
@@ -338,9 +347,11 @@ mod tests {
                 HidFilter::vendor(0x2972),
                 HidFilter::vendor(0x2FC6),
                 HidFilter::product(0x31B2, 0x0111),
+                HidFilter::product(0x31B2, 0x0113),
                 HidFilter::product(0x31B2, 0x1112),
                 HidFilter::product(0x31B2, 0x1119),
-                HidFilter::vendor(0x3302)
+                HidFilter::vendor(0x3302),
+                HidFilter::vendor(0x35D8)
             ]
         );
     }
