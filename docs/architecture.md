@@ -109,6 +109,13 @@ devices/
            dx5_ii.rs   모델 정의와 드라이버
            testing.rs  모델 테스트용 도우미 (테스트 빌드에만)
   jcally/  mod.rs      MODELS (비어 있음), UNSUPPORTED (지원하는 모델 없이 지원하지 않는 모델만)
+  tanchjim/ mod.rs     MODELS, UNSUPPORTED, VENDOR_ID (TTGK 장비), VENDOR_ID_KTMICRO (DSP 이어폰)
+           ttgk.rs     TANCHJIM TTGK 프로토콜 (드라이버 `TtgkDriver`, 모델별 `Profile`. WalkPlay 계열이지만 따로 둠)
+           stargate_ii.rs 모델 정의 (TTGK `Profile`)
+           space.rs    모델 정의 (TTGK `Profile`, SPACE II·SPACE PRO·SPACE PRO AT)
+           ttgk_wired.rs 모델 정의 (TTGK `Profile`, OLA II DSP·BUNNY G·DSP M)
+           ktmicro.rs  TANCHJIM KT Micro 레지스터 프로토콜 (드라이버 `KtMicroDriver`, 모델별 `Profile`)
+           dsp_earphones.rs 모델 정의 (KT Micro `Profile`, DSP 이어폰 11개)
 ```
 
 모델마다 `DeviceModel.verified`가 있습니다. 실기기 검증(L3)을 마친 모델만 `true`입니다 ([장비 지원 단계](#장비-지원-단계)).
@@ -232,9 +239,9 @@ pnpm build   # wasm 빌드, 타입 검사, dist/ 생성
   그 밖의 오류는 전처럼 "Could not open the device picker: …"입니다.
 - **시뮬레이터:** `?demo=<모델 id>`(예: `?demo=ibasso.dc-tonfa`)로 열면 장치 없이 UI를 볼 수 있습니다. 예전 줄임 이름
   `?demo=tonfa`, `?demo=elite`, `?demo=octave`, `?demo=btr25`도 됩니다. 시뮬레이터 중에 사이드바에서 다른 모델을 누르면 그 모델의 시뮬레이터로 바뀝니다.
-  시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`, `topping.ts`)가 모델 id별로 등록하고
+  시뮬레이터는 [`src/mocks/`](../apps/web/src/mocks/)에 있습니다: 제조사마다 모듈 하나(`ibasso.ts`, `nicehck.ts`, `fiio.ts`, `topping.ts`, `tanchjim.ts`)가 모델 id별로 등록하고
   (iBasso의 리포트 `0x4B` 모델은 `ibasso-hid64.ts`에 두고 `ibasso.ts`가 합침),
-  여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`). `index.ts`는 모으기만 합니다. 시작 화면은 모든 모델에 시뮬레이터 링크를 둡니다.
+  여러 제조사가 쓰는 프로토콜의 시뮬레이터는 따로 둡니다(`walkplay.ts`. TANCHJIM TTGK 장비는 `tanchjim-ttgk.ts`). `index.ts`는 모으기만 합니다. 시작 화면은 모든 모델에 시뮬레이터 링크를 둡니다.
   시뮬레이터는 프로토콜 문서에 적힌 응답(실기기에서 잡은 응답 바이트 포함)대로만 답하므로, 실기기 동작의 근거가 되지 않습니다.
 - **EQ 편집기:** 응답 곡선, 세로 슬라이더(게인과 Q, Q는 로그 눈금) 또는 표 보기, 전체 게인(Global Gain).
   밴드와 전체 게인의 편집은 "Apply to device"를 누를 때만 장치에 씁니다 (EQ 적용은 장치 플래시에 저장되기 때문). EQ 밖의 설정은 바꾸는 즉시 씁니다.

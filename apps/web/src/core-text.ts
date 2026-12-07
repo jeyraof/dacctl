@@ -28,8 +28,8 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   pcm_trim: "PCM 트림",
   pcm_dsd_volume_match: "PCM/DSD 볼륨 맞춤",
   dac_mode: "DAC 모드",
-  dre: "DRE 다이내믹 레인지",
-  amp_mode: { "Work Mode": "작동 모드", "DAC Analog Supply": "DAC 아날로그 전원" },
+  dre: { "DRE Dynamic Range": "DRE 다이내믹 레인지", "DRE Optimization": "DRE 최적화" },
+  amp_mode: { "Work Mode": "작동 모드", "DAC Analog Supply": "DAC 아날로그 전원", "DAC Output Mode": "DAC 출력 모드" },
   op_voltage: "앰프 OP 전압",
   coaxial_output: "동축 출력",
   screen_off_key_lock: "화면이 꺼지면 볼륨 노브 잠금",
@@ -179,6 +179,11 @@ const UNSUPPORTED_KO: Readonly<Record<string, { summary: string; reason: string;
     reason: "공식 앱이 USB ID, 기능, EQ 범위를 WalkPlay 온라인 서비스에서 받아 와요. DACctl은 그 서비스를 쓰지 않아요.",
     from: "Its official app gets its USB ids, features and EQ limits from WalkPlay's online service, which DACctl doesn't use.",
   },
+  "Vendor requests, not HID": {
+    summary: "HID가 아닌 벤더 요청",
+    reason: "공식 앱이 HID 리포트가 아니라 USB 벤더 요청으로 제어해요. DACctl 웹앱은 WebHID만 써요.",
+    from: "Its official app controls it with USB vendor requests, not HID reports. DACctl's web app speaks WebHID only.",
+  },
 };
 
 /** The core's warnings (`Update.warning`), matched by their English wording, with the Korean to fill. */
@@ -272,6 +277,11 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
     pattern:
       /^The DX1 II's PEQ config EQ(\d+) has separate left and right channels or uses an 11th band, so dacctl only shows its number\. Edit it in the official app\.$/,
     ko: (n) => `DX1 II의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로이거나 11번째 밴드를 써서 dacctl은 번호만 보여 줘요. 공식 앱에서 편집해 주세요.`,
+  },
+  {
+    pattern: /^The device reports filter type (\d+) on EQ band (\d+), which dacctl does not know, so it leaves the EQ alone\. Please report this\.$/,
+    ko: (type, band) =>
+      `장치가 EQ 밴드 ${band}의 필터 종류를 dacctl이 모르는 값 ${type}(으)로 알려 와서 EQ를 건드리지 않아요. 이 내용을 보고해 주세요.`,
   },
 ];
 

@@ -1,14 +1,21 @@
-use crate::devices::{fiio, ibasso, jcally, nicehck, topping};
+use crate::devices::{fiio, ibasso, jcally, nicehck, tanchjim, topping};
 use crate::model::{DeviceModel, UnsupportedModel};
 use crate::transport::{HidDeviceInfo, HidFilter, HidId};
 
 /// Every brand's model list, in the order the web app shows the brands. Each brand keeps its own list
 /// in `devices/<brand>/mod.rs`, so adding a model does not touch this file; adding a brand does.
-static BRANDS: &[&[&DeviceModel]] = &[ibasso::MODELS, nicehck::MODELS, fiio::MODELS, topping::MODELS, jcally::MODELS];
+static BRANDS: &[&[&DeviceModel]] =
+    &[ibasso::MODELS, nicehck::MODELS, fiio::MODELS, topping::MODELS, jcally::MODELS, tanchjim::MODELS];
 
 /// Every brand's list of models it does not support, in the same brand order. Also kept per brand.
-static UNSUPPORTED: &[&[&UnsupportedModel]] =
-    &[ibasso::UNSUPPORTED, nicehck::UNSUPPORTED, fiio::UNSUPPORTED, topping::UNSUPPORTED, jcally::UNSUPPORTED];
+static UNSUPPORTED: &[&[&UnsupportedModel]] = &[
+    ibasso::UNSUPPORTED,
+    nicehck::UNSUPPORTED,
+    fiio::UNSUPPORTED,
+    topping::UNSUPPORTED,
+    jcally::UNSUPPORTED,
+    tanchjim::UNSUPPORTED,
+];
 
 /// Devices that no driver may open, whatever they are called: firmware bootloaders and repair modes that
 /// official apps also ask the browser for.
@@ -330,6 +337,9 @@ mod tests {
                 HidFilter::product(0x152A, 0x8750),
                 HidFilter::vendor(0x2972),
                 HidFilter::vendor(0x2FC6),
+                HidFilter::product(0x31B2, 0x0111),
+                HidFilter::product(0x31B2, 0x1112),
+                HidFilter::product(0x31B2, 0x1119),
                 HidFilter::vendor(0x3302)
             ]
         );
