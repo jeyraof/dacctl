@@ -1,6 +1,7 @@
 //! Fosi Audio devices. They speak Fosi's XMOS HID protocol ([`hid`]); each model is a [`DeviceModel`]
 //! with a [`hid::Profile`] for its driver.
 
+pub mod c1;
 pub mod ds3;
 pub mod hid;
 
@@ -18,6 +19,7 @@ pub const PRODUCT_ID_SHARED: u16 = 0x889B;
 #[rustfmt::skip]
 pub(crate) static MODELS: &[&DeviceModel] = &[
     &ds3::DS3,
+    &c1::C1,
 ];
 
 /// Why the models below are not supported (official web app, see `docs/protocols/README.md`), and the same
@@ -25,6 +27,9 @@ pub(crate) static MODELS: &[&DeviceModel] = &[
 const PICTURE_TOOL: &str =
     "Its official web app only converts pictures for its screen into files. It sends nothing to the device.";
 const PICTURE_TOOL_SUMMARY: &str = "Picture tool only";
+const C3_MODES: &str =
+    "Its official app sets no volume or gain. Its EQ and mic switches depend on modes that reconnect it.";
+const C3_MODES_SUMMARY: &str = "Controls vary by mode";
 
 /// Fosi Audio models dacctl does not support, with the reason, in the order the web app lists them.
 // One model per line, so that changes adding models touch separate lines.
@@ -32,6 +37,8 @@ const PICTURE_TOOL_SUMMARY: &str = "Picture tool only";
 pub(crate) static UNSUPPORTED: &[&UnsupportedModel] = &[
     // The MD3 page of the official app is an image editor; its product string and USB ids are unknown.
     &UnsupportedModel { id: "fosi.md3", vendor: "Fosi Audio", name: "MD3", summary: PICTURE_TOOL_SUMMARY, reason: PICTURE_TOOL, product_names: &[] },
+    // The official app drives the C3 with three pages by firmware; see `docs/protocols/fosi/hid.md` ("C3").
+    &UnsupportedModel { id: "fosi.c3", vendor: "Fosi Audio", name: "C3", summary: C3_MODES_SUMMARY, reason: C3_MODES, product_names: &["Fosi Audio C3", "Fosi C3", "C3"] },
 ];
 
 #[cfg(test)]
@@ -65,6 +72,26 @@ mod tests {
         assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, ""), None);
         assert_eq!(found(VENDOR_ID, PRODUCT_ID_SHARED, "Fosi Audio DS3 Pro"), None);
         assert_eq!(found(0x152B, ds3::PRODUCT_ID_UAC1, ""), None);
+    }
+
+    /// The C1 by its four USB ids, and by its product strings under its vendor ids; the C3's ids and names
+    /// select nothing.
+    #[test]
+    fn the_c1_is_identified_and_the_c3_is_not() {
+        for vendor_id in [VENDOR_ID, c1::VENDOR_ID_ALT] {
+            for product_id in c1::PRODUCT_IDS {
+                assert_eq!(found(vendor_id, product_id, ""), Some("fosi.c1"));
+            }
+            assert_eq!(found(vendor_id, 0x7777, " fosi stepsense c1 "), Some("fosi.c1"));
+            // The C3's PIDs in the official app (`20C1` and `21C1` are not the C1's).
+            for product_id in [0x889C, 0x26C3, 0x20C1, 0x21C1, 0x8D77, 0x27C3, 0x8977] {
+                assert_eq!(found(vendor_id, product_id, ""), None);
+                assert_eq!(found(vendor_id, product_id, "Fosi Audio C3"), None);
+            }
+        }
+        let c3 = HidDeviceInfo { vendor_id: c1::VENDOR_ID_ALT, product_id: 0x26C3, product_name: "Fosi Audio C3" };
+        assert_eq!(crate::registry::identify_unsupported(&c3).map(|m| m.id), Some("fosi.c3"));
+        assert!(hid_filters().contains(&HidFilter::vendor(c1::VENDOR_ID_ALT)));
     }
 
     #[test]

@@ -81,6 +81,13 @@ pub enum Step {
     CurrentMode,
     /// Every band of the selected EQ mode (`GET_EQ_PARAMS`).
     Bands,
+    /// In a [`ByteSetting::after_set`] only: reads the setting back with its own read command (and index),
+    /// as an official app does that never reads the reply to the write. A write followed by this is sent
+    /// without waiting for a reply (Fosi Audio C1).
+    ReadBack,
+    /// Like [`Step::ReadBack`], but reads again, `gap_ms` apart and `tries` times at most, until the device
+    /// reports the value just written (the official C1 page's microphone volume).
+    ReadBackUntil { tries: u8, gap_ms: u32 },
 }
 
 /// When a setting may be shown and changed.
@@ -237,6 +244,12 @@ fn write(command: u8, payload: &[u8], settle_ms: u32) -> Request {
     request(command, payload, &[], 0, settle_ms)
 }
 
+/// A write sent without waiting for a reply, for settings the official app reads back instead
+/// ([`Step::ReadBack`]).
+fn unanswered_write(command: u8, payload: &[u8], settle_ms: u32) -> Request {
+    Request { reply: None, ..request(command, payload, &[], 0, settle_ms) }
+}
+
 fn band_read(mode: u8, band: u8, settle_ms: u32) -> Request {
     read(cmd::GET_EQ_PARAMS, &[mode, band], &[(2, mode), (3, band)], settle_ms)
 }
@@ -357,8 +370,38 @@ impl FosiDriver {
                 self.awaiting_current_mode.set(true);
                 Some(read(cmd::GET_EQ_MODE, &[CURRENT_MODE], &[], settle_ms))
             }
-            Step::AllModes | Step::CurrentMode | Step::Bands => None,
+            Step::AllModes | Step::CurrentMode | Step::Bands | Step::ReadBack | Step::ReadBackUntil { .. } => None,
         }
+    }
+
+    /// The write of a one-byte setting: without waiting for a reply when the official app reads the setting
+    /// back instead ([`Step::ReadBack`]).
+    fn setting_write(s: &ByteSetting, payload: &[u8]) -> Request {
+        match s.after_set.first() {
+            Some(Step::ReadBack | Step::ReadBackUntil { .. }) => unanswered_write(s.set, payload, STEP_GAP_MS),
+            _ => write(s.set, payload, STEP_GAP_MS),
+        }
+    }
+
+    /// The reads after writing `value` to a one-byte setting, in the official app's order.
+    fn after_set_reads(&self, s: &ByteSetting, value: u8) -> Vec<Request> {
+        let index: Vec<u8> = s.index.into_iter().collect();
+        let index_byte: Vec<(usize, u8)> = s.index.map(|i| (2, i)).into_iter().collect();
+        let at = 2 + index.len();
+        s.after_set
+            .iter()
+            .filter_map(|&step| match step {
+                Step::ReadBack => Some(read(s.get, &index, &index_byte, STEP_GAP_MS)),
+                Step::ReadBackUntil { tries, gap_ms } => {
+                    let mut until = index_byte.clone();
+                    until.push((at, value));
+                    let mut r = request(s.get, &index, &until, tries.saturating_sub(1), STEP_GAP_MS);
+                    r.timeout_ms = gap_ms;
+                    Some(r)
+                }
+                _ => self.step_request(step, STEP_GAP_MS),
+            })
+            .collect()
     }
 
     /// The next connect read, expanding the steps that depend on earlier replies.
@@ -683,8 +726,8 @@ impl Driver for FosiDriver {
                 let value = value as u8;
                 self.values[i] = Some(value);
                 let payload: Vec<u8> = s.index.into_iter().chain([value]).collect();
-                let mut out = vec![write(s.set, &payload, STEP_GAP_MS)];
-                out.extend(self.reads(s.after_set));
+                let mut out = vec![Self::setting_write(s, &payload)];
+                out.extend(self.after_set_reads(s, value));
                 Ok(out)
             }
         }

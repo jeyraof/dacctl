@@ -4,6 +4,7 @@ import type { Simulators } from "./index.ts";
 /** Fosi Audio simulators, by model id. */
 export const SIMULATORS: Simulators = {
   "fosi.ds3": { create: () => new MockFosiLink() },
+  "fosi.c1": { create: () => new MockFosiC1Link() },
 };
 
 const REPORT_ID = 0x01;
@@ -256,4 +257,131 @@ function ascii(text: string, length: number): number[] {
   const out = Array<number>(length).fill(0);
   [...text].forEach((ch, i) => i < length && (out[i] = ch.charCodeAt(0)));
   return out;
+}
+
+/** How a simulated C1 behaves. Every option has a default (see `MockFosiC1Link`). */
+export interface FosiC1SimOptions {
+  /** Answers writes in the feature report too (default), or leaves the previous reply there. */
+  answersWrites?: boolean;
+  /** Microphone volume reads that still report the old value after a write, as a slow device might. Default 0. */
+  staleMicReads?: number;
+}
+
+/**
+ * Simulated Fosi Audio C1, for UI work without hardware and for tests.
+ *
+ * It takes 63-byte output reports `[0x77, command, payload…]` on report 1 and answers in feature report 1
+ * as the official app's parser reads the C1 (docs/protocols/fosi/c1.md), with the report id first as
+ * WebHID returns it. It answers only the commands dacctl may send to a C1 and throws on others. Its state
+ * is invented (firmware 1.3.2, volume 40 of 67, high gain, microphone on at 20 of 25, monitor off, noise
+ * reduction on). It is not a reference for any real device's behaviour.
+ */
+export class MockFosiC1Link implements HidLink {
+  /** Every output report sent, in order. */
+  readonly sent: Uint8Array[] = [];
+  /** Every feature report read. */
+  featureReads = 0;
+  volume = 40;
+  gain = 1;
+  micVolume = 20;
+  /** The official app's `muteSwitch`: `1` is the microphone on, `0` muted. */
+  muteSwitch = 1;
+  listen = 0;
+  noiseReduction = 1;
+  private staleMicReads = 0;
+  private oldMicVolume = 0;
+  private feature: number[] = [];
+  private readonly options: Required<FosiC1SimOptions>;
+  private listeners = new Set<InputListener>();
+
+  constructor(options: FosiC1SimOptions = {}) {
+    this.options = { answersWrites: true, staleMicReads: 0, ...options };
+  }
+
+  async sendReport(reportId: number, data: Uint8Array<ArrayBuffer>): Promise<void> {
+    if (reportId !== REPORT_ID) throw new Error("the C1 takes report 1 only");
+    if (data.length !== FRAME_LEN || data[0] !== SYNC) throw new Error("the C1 takes 63-byte frames starting with 0x77");
+    this.sent.push(data.slice());
+    const reply = this.handle(Array.from(data));
+    if (reply) this.feature = reply;
+  }
+
+  async receiveFeatureReport(reportId: number): Promise<Uint8Array> {
+    if (reportId !== REPORT_ID) throw new Error("the C1 has feature report 1 only");
+    this.featureReads++;
+    const frame = Array<number>(FRAME_LEN).fill(0);
+    frame.splice(0, this.feature.length, ...this.feature);
+    return Uint8Array.from([REPORT_ID, ...frame]);
+  }
+
+  onInput(listener: InputListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  outputReportLength(reportId: number): number | null {
+    return reportId === REPORT_ID ? FRAME_LEN : null;
+  }
+
+  async close(): Promise<void> {
+    this.listeners.clear();
+  }
+
+  /** Presses the device's microphone mute button, which reports the switch in an input report. */
+  pressMute(): void {
+    this.muteSwitch = this.muteSwitch ? 0 : 1;
+    const report = Array<number>(FRAME_LEN).fill(0);
+    report.splice(0, 3, SYNC, 0xb2, this.muteSwitch);
+    for (const listener of this.listeners) listener(REPORT_ID, Uint8Array.from(report));
+  }
+
+  /** The feature report after a frame, or `null` to leave the previous one (a write the device does not answer). */
+  private handle(frame: number[]): number[] | null {
+    const [, c, p] = frame;
+    const reply = (...bytes: number[]) => [SYNC, c, ...bytes];
+    const written = (bytes: number[]) => (this.options.answersWrites ? bytes : null);
+    switch (c) {
+      case 0xa6:
+        // Firmware 1.3.2 (invented).
+        return reply(0x01, 0x03, 0x02);
+      case 0x94:
+        return reply(this.volume);
+      case 0x93:
+        this.volume = p;
+        return written(reply(p));
+      case 0xa1:
+        return reply(this.gain);
+      case 0xa0:
+        this.gain = p;
+        return written(reply(p));
+      case 0x9b:
+        if (this.staleMicReads > 0) {
+          this.staleMicReads--;
+          return reply(this.oldMicVolume);
+        }
+        return reply(this.micVolume);
+      case 0x9a:
+        this.oldMicVolume = this.micVolume;
+        this.micVolume = p;
+        this.staleMicReads = this.options.staleMicReads;
+        return written(reply(p));
+      case 0xb2:
+        return reply(this.muteSwitch);
+      case 0xb1:
+        this.muteSwitch = p;
+        return written(reply(0));
+      case 0xb4:
+        return reply(this.listen);
+      case 0xb3:
+        this.listen = p;
+        return written(reply(0));
+      case 0xc2:
+        return reply(this.noiseReduction);
+      case 0xc1:
+        this.noiseReduction = p;
+        return written(reply(p));
+      default:
+        throw new Error(`command 0x${c.toString(16)} is not one dacctl may send to a C1`);
+    }
+  }
 }
