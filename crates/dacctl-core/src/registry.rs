@@ -1,17 +1,22 @@
-use crate::devices::{fiio, ibasso, nicehck};
+use crate::devices::{fiio, ibasso, nicehck, topping};
 use crate::model::{DeviceModel, UnsupportedModel};
 use crate::transport::{HidDeviceInfo, HidFilter, HidId};
 
 /// Every brand's model list, in the order the web app shows the brands. Each brand keeps its own list
 /// in `devices/<brand>/mod.rs`, so adding a model does not touch this file; adding a brand does.
-static BRANDS: &[&[&DeviceModel]] = &[ibasso::MODELS, nicehck::MODELS, fiio::MODELS];
+static BRANDS: &[&[&DeviceModel]] = &[ibasso::MODELS, nicehck::MODELS, fiio::MODELS, topping::MODELS];
 
 /// Every brand's list of models it does not support, in the same brand order. Also kept per brand.
-static UNSUPPORTED: &[&[&UnsupportedModel]] = &[ibasso::UNSUPPORTED, nicehck::UNSUPPORTED, fiio::UNSUPPORTED];
+static UNSUPPORTED: &[&[&UnsupportedModel]] =
+    &[ibasso::UNSUPPORTED, nicehck::UNSUPPORTED, fiio::UNSUPPORTED, topping::UNSUPPORTED];
 
 /// Devices that no driver may open, whatever they are called: firmware bootloaders and repair modes that
 /// official apps also ask the browser for.
 static NEVER_OPEN: &[&[HidId]] = &[fiio::NEVER_OPEN];
+
+/// Brands whose official app tells models apart by a normalised product string rather than a whole one:
+/// each rule returns the model for a device it accepts. Tried after USB ids and whole product strings.
+static NAME_RULES: &[fn(&HidDeviceInfo) -> Option<&'static DeviceModel>] = &[topping::identify_by_name];
 
 /// Every supported device model, brand by brand.
 pub fn models() -> impl Iterator<Item = &'static DeviceModel> + Clone {
@@ -37,8 +42,8 @@ pub fn identify_unsupported(info: &HidDeviceInfo) -> Option<&'static Unsupported
 }
 
 /// Finds the model for a HID device: by (VID, PID) first, then by USB product string among models
-/// from the same vendor or whose `name_filters` accept the device. Never for a device in
-/// [`NEVER_OPEN`].
+/// from the same vendor or whose `name_filters` accept the device, then by a brand's own product string
+/// rule ([`NAME_RULES`]). Never for a device in [`NEVER_OPEN`].
 pub fn identify(info: &HidDeviceInfo) -> Option<&'static DeviceModel> {
     identify_among(models(), info)
 }
@@ -55,11 +60,12 @@ fn identify_among<'a>(
         return Some(model);
     }
     let name = info.product_name.trim();
-    models.into_iter().find(|m| {
+    let whole = models.into_iter().find(|m| {
         let by_name = m.hid_ids.iter().any(|h| h.vendor_id == info.vendor_id)
             || m.name_filters.iter().any(|f| f.matches(info.vendor_id, info.product_id));
         by_name && m.product_names.iter().any(|n| n.eq_ignore_ascii_case(name))
-    })
+    });
+    whole.or_else(|| NAME_RULES.iter().find_map(|rule| rule(info)))
 }
 
 /// Filters for the platform's HID picker (for example WebHID `requestDevice`): every vendor in the
@@ -122,6 +128,18 @@ mod tests {
         assert!(identify(&info(0x1234, 0x1234, "iBasso DC-Elite")).is_none());
         assert!(identify(&info(0x2FC6, 0x1234, "Something else")).is_none());
         assert_eq!(identify(&info(0x2972, 0x1234, "FIIO BTR25")).unwrap().id, "fiio.btr25");
+    }
+
+    /// TOPPING models share a PID and go by the official app's product string rule; other devices on
+    /// Thesycon's VID are not taken.
+    #[test]
+    fn identifies_topping_models_by_their_name_rule() {
+        assert_eq!(identify(&info(0x152A, 0x8750, "TOPPING DX5Ⅱ")).unwrap().id, "topping.dx5-ii");
+        assert_eq!(identify(&info(0x152A, 0x8750, "DX5 II")).unwrap().id, "topping.dx5-ii");
+        assert!(identify(&info(0x152A, 0x8750, "Some other DAC")).is_none());
+        assert!(identify(&info(0x152A, 0x8751, "DX5 II")).is_none());
+        assert!(hid_filters().contains(&HidFilter::product(0x152A, 0x8750)));
+        assert!(!hid_filters().contains(&HidFilter::vendor(0x152A)));
     }
 
     fn unopenable() -> Box<dyn Driver> {
@@ -306,6 +324,7 @@ mod tests {
             [
                 HidFilter::vendor(0x0661),
                 HidFilter::product(0x0A12, 0x4007),
+                HidFilter::product(0x152A, 0x8750),
                 HidFilter::vendor(0x2972),
                 HidFilter::vendor(0x2FC6),
                 HidFilter::vendor(0x3302)

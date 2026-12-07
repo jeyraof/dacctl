@@ -20,7 +20,7 @@ type Label = string | Readonly<Record<string, string>>;
 const SETTINGS_KO: Readonly<Record<string, Label>> = {
   volume: "볼륨",
   balance: "채널 밸런스",
-  gain: { Gain: "게인", "Gain Level": "게인 레벨", "AMP Gain": "앰프 게인" },
+  gain: { Gain: "게인", "Gain Level": "게인 레벨", "AMP Gain": "앰프 게인", "Headphone Gain": "헤드폰 게인", "Output Level": "출력 레벨" },
   dac_gain: "DAC 게인",
   digital_filter: "디지털 필터",
   dsd_filter: "DSD 필터",
@@ -35,6 +35,17 @@ const SETTINGS_KO: Readonly<Record<string, Label>> = {
   screen_off_key_lock: "화면이 꺼지면 볼륨 노브 잠금",
   screen_rotation: "화면 회전",
   screen_timeout: "화면 꺼짐 시간",
+  screen_brightness: "화면 밝기",
+  home_screen: "기본 화면",
+  ambient_light: "앰비언트 조명",
+  input: "입력",
+  output: "출력",
+  mute: "음소거",
+  polarity: "극성",
+  crossfeed: "크로스피드",
+  resident_display: "상시 표시",
+  auto_standby: "자동 대기",
+  remote_control: "리모컨",
   device_language: "장치 언어",
   theme_color: "장치 테마 색상",
   theme_mode: "테마 모드",
@@ -63,6 +74,14 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   "10s": "10초",
   "20s": "20초",
   "30s": "30초",
+  "60s": "60초",
+  "5s": "5초",
+  "1min": "1분",
+  "5min": "5분",
+  "10min": "10분",
+  never: "사용 안 함",
+  // Short, so that five screen-off times fit on one row.
+  "screen_timeout.never": "끔",
   always_on: "항상 켜짐",
   tube: "진공관",
   class_ab: "AB급",
@@ -70,6 +89,8 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   english: "영어",
   chinese: "중국어",
   japanese: "일본어",
+  simplified_chinese: "중국어 간체",
+  traditional_chinese: "중국어 번체",
   pink: "분홍",
   gold: "금색",
   yellow: "노랑",
@@ -77,6 +98,42 @@ const CHOICES_KO: Readonly<Record<string, Label>> = {
   cyan: "청록",
   blue: "파랑",
   purple: "보라",
+  aurora: "오로라",
+  orange: "주황",
+  peru: "페루",
+  pea_green: "완두콩색",
+  dark_khaki: "다크 카키",
+  rosy_brown: "로지 브라운",
+  purple_magic: "퍼플 매직",
+  bean_green: "빈 그린",
+  rose_brown: "로즈 브라운",
+  fantasy_purple: "판타지 퍼플",
+  white: "흰색",
+  "crossfeed.c1": "C1 · 작은 방",
+  "crossfeed.c2": "C2 · 스튜디오 룸",
+  "crossfeed.s1": "S1 · Improved 방식",
+  "crossfeed.s2": "S2 · Default 방식",
+  "crossfeed.s3": "S3 · ChuMoy 방식",
+  "crossfeed.s4": "S4 · JanMeier 방식",
+  inverted: "반전",
+  "polarity.normal": "정상",
+  vu: "VU 미터",
+  fft: "스펙트럼",
+  usb: "USB 오디오",
+  optical: "광",
+  coaxial: "동축",
+  bluetooth: "블루투스",
+  volume: "볼륨",
+  sample_rate: "샘플레이트",
+  auto: "자동",
+  "4v": "4 V 출력",
+  "5v": "5 V 출력",
+  optical_1: "광 1",
+  optical_2: "광 2",
+  coaxial_1: "동축 1",
+  coaxial_2: "동축 2",
+  aes: "AES 입력",
+  iis: "IIS 입력",
   static: "정적",
   dynamic: "동적",
 };
@@ -120,6 +177,91 @@ const WARNINGS_KO: readonly { pattern: RegExp; ko: (...groups: string[]) => stri
     pattern: /^The device reports (\d+) EQ bands, but dacctl expects (\d+) for the (.+), so it leaves the EQ alone\. Please report this\.$/,
     ko: (count, expected, model) =>
       `장치는 EQ 밴드가 ${count}개라고 알려 왔지만 dacctl은 ${model}에 ${expected}개를 예상해서 EQ를 건드리지 않아요. 이 내용을 보고해 주세요.`,
+  },
+  {
+    pattern: /^This DX5 II runs firmware V(.+); its official app controls it from V2\.37 on, so dacctl leaves it alone\. Update the firmware first\.$/,
+    ko: (version) => `이 DX5 II의 펌웨어는 V${version}이에요. 공식 앱은 V2.37부터 제어하므로 dacctl은 장치를 건드리지 않아요. 먼저 펌웨어를 업데이트해 주세요.`,
+  },
+  {
+    pattern: /^The DX5 II's PEQ config EQ(\d+) did not arrive in full\. Re-read to try again\.$/,
+    ko: (n) => `DX5 II의 PEQ 설정 EQ${n}을 다 받지 못했어요. 다시 읽어 보세요.`,
+  },
+  {
+    pattern:
+      /^The DX5 II's PEQ config EQ(\d+) has separate left and right channels or fewer than 11 bands, so dacctl only shows its name\. Edit it in the official app\.$/,
+    ko: (n) => `DX5 II의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로이거나 밴드가 11개보다 적어서 dacctl은 이름만 보여 줘요. 공식 앱에서 편집해 주세요.`,
+  },
+  {
+    pattern: /^This E50 II runs firmware V(.+); its official app controls it from V1\.52 on, so dacctl leaves it alone\. Update the firmware first\.$/,
+    ko: (version) => `이 E50 II의 펌웨어는 V${version}이에요. 공식 앱은 V1.52부터 제어하므로 dacctl은 장치를 건드리지 않아요. 먼저 펌웨어를 업데이트해 주세요.`,
+  },
+  {
+    pattern: /^The E50 II's settings did not read as its official app expects, so dacctl leaves it alone\. Please report this\.$/,
+    ko: () => "E50 II의 설정이 공식 앱이 예상하는 형식으로 읽히지 않아서 dacctl은 장치를 건드리지 않아요. 이 내용을 보고해 주세요.",
+  },
+  {
+    pattern: /^The E50 II's PEQ config EQ(\d+) did not arrive in full\. Re-read to try again\.$/,
+    ko: (n) => `E50 II의 PEQ 설정 EQ${n}을 다 받지 못했어요. 다시 읽어 보세요.`,
+  },
+  {
+    pattern: /^The E50 II's PEQ config EQ(\d+) has separate left and right channels, so dacctl only shows its name\. Edit it in the official app\.$/,
+    ko: (n) => `E50 II의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로라서 dacctl은 이름만 보여 줘요. 공식 앱에서 편집해 주세요.`,
+  },
+  {
+    pattern:
+      /^This D900's firmware does not support the control protocol its official app needs \(V1\.52 or later\), so dacctl leaves it alone\. Update the firmware first\.$/,
+    ko: () => "이 D900의 펌웨어는 공식 앱에 필요한 제어 프로토콜(V1.52 이상)을 지원하지 않아서 dacctl은 장치를 건드리지 않아요. 먼저 펌웨어를 업데이트해 주세요.",
+  },
+  {
+    pattern: /^The D900 sent a settings block dacctl does not understand, so it changes nothing\. Re-read to try again\.$/,
+    ko: () => "D900이 dacctl이 알 수 없는 설정 값을 보내서 아무것도 바꾸지 않아요. 다시 읽어 보세요.",
+  },
+  {
+    pattern: /^The D900 refused a change \(command (0x[0-9A-F]{4}), status (\d+)\) and keeps its current value\.$/,
+    ko: (command, status) => `D900이 변경을 거절해서(명령 ${command}, 상태 ${status}) 지금 값을 그대로 둬요.`,
+  },
+  {
+    pattern: /^The D900 could not send its PEQ configs \(status (\d+)\)\. Re-read to try again\.$/,
+    ko: (status) => `D900이 PEQ 설정을 보내지 못했어요(상태 ${status}). 다시 읽어 보세요.`,
+  },
+  {
+    pattern: /^The D900's PEQ configs did not arrive consistently\. Re-read to try again\.$/,
+    ko: () => "D900의 PEQ 설정이 앞뒤가 맞지 않게 왔어요. 다시 읽어 보세요.",
+  },
+  {
+    pattern: /^The D900's PEQ config EQ(\d+) did not arrive in full\. Re-read to try again\.$/,
+    ko: (n) => `D900의 PEQ 설정 EQ${n}을 다 받지 못했어요. 다시 읽어 보세요.`,
+  },
+  {
+    pattern: /^The D900's PEQ config EQ(\d+) has separate left and right channels, so dacctl only shows its name\. Edit it in the official app\.$/,
+    ko: (n) => `D900의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로라서 dacctl은 이름만 보여 줘요. 공식 앱에서 편집해 주세요.`,
+  },
+  {
+    pattern: /^The DX9 Discrete sent settings dacctl does not recognise, so it changes nothing\. Its official app needs firmware V0\.46 or later\.$/,
+    ko: () => "DX9 Discrete가 dacctl이 알아볼 수 없는 설정을 보내서 아무것도 바꾸지 않아요. 공식 앱은 펌웨어 V0.46 이상이 필요해요.",
+  },
+  {
+    pattern: /^The DX9 Discrete's PEQ config EQ(\d+) did not arrive in full\. Re-read to try again\.$/,
+    ko: (n) => `DX9 Discrete의 PEQ 설정 EQ${n}을 다 받지 못했어요. 다시 읽어 보세요.`,
+  },
+  {
+    pattern:
+      /^The DX9 Discrete's PEQ config EQ(\d+) has separate left and right channels or fewer than 11 bands, so dacctl only shows its name\. Edit it in the official app\.$/,
+    ko: (n) => `DX9 Discrete의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로이거나 밴드가 11개보다 적어서 dacctl은 이름만 보여 줘요. 공식 앱에서 편집해 주세요.`,
+  },
+  {
+    pattern:
+      /^This DX1 II reports the older command set \(or no command set\), so dacctl changes only its input, PCM filter, headphone gain and PEQ\. Update the firmware to change the rest\.$/,
+    ko: () => "이 DX1 II는 이전 명령 체계를 쓰거나 체계를 알려 주지 않아서 dacctl은 입력, PCM 필터, 헤드폰 게인, PEQ만 바꿔요. 나머지를 바꾸려면 펌웨어를 업데이트해 주세요.",
+  },
+  {
+    pattern: /^The DX1 II's PEQ config EQ(\d+) did not arrive in full\. Re-read to try again\.$/,
+    ko: (n) => `DX1 II의 PEQ 설정 EQ${n}을 다 받지 못했어요. 다시 읽어 보세요.`,
+  },
+  {
+    pattern:
+      /^The DX1 II's PEQ config EQ(\d+) has separate left and right channels or uses an 11th band, so dacctl only shows its number\. Edit it in the official app\.$/,
+    ko: (n) => `DX1 II의 PEQ 설정 EQ${n}은 왼쪽·오른쪽 채널이 따로이거나 11번째 밴드를 써서 dacctl은 번호만 보여 줘요. 공식 앱에서 편집해 주세요.`,
   },
 ];
 

@@ -98,6 +98,8 @@
   - 모델 정의: `devices/<brand>/<model>.rs`. 예: `nicehck/octave.rs`(WalkPlay `Profile`), `fiio/btr25.rs`(FiiO `Profile`). 제조사 VID는 `mod.rs`의 `VENDOR_ID`.
   - 식별: PID를 알면 `hid_ids`에 적습니다. 공식 앱이 product string으로 모델을 고르고 PID를 모르면 `name_filters`(예: FiiO `APP_FILTERS`)와 `product_names`로 찾습니다.
     이 필터는 장치 선택 창에도 들어가므로 공식 앱의 필터에서 부트로더·복구 장치를 뺀 것만 둡니다.
+    공식 앱이 정규화한 이름의 일부로 모델을 고르면(TOPPING: 여러 모델이 PID 하나를 같이 씀) 그 제조사의 규칙을 레지스트리의 `NAME_RULES`에 두고,
+    모델은 `product_names`에 공식 규칙의 패턴을 적습니다 ([TOPPING HID](protocols/topping/hid.md#모델-식별)).
   - 한 제조사 전용 프로토콜: `devices/<brand>/<protocol>.rs`. 예: `ibasso/hid8.rs`, `fiio/hid.rs`.
   - 여러 제조사가 쓰는 프로토콜: `devices/<protocol>.rs`. 예: `walkplay.rs`.
   - 모델 id는 `<brand>.<model>`이고 소문자, 숫자, `-`만 씁니다 (웹앱이 사진과 시뮬레이터를 이 id로 찾음).
@@ -108,6 +110,8 @@
   - `timeout_ms`/`retries`를 둡니다. 응답이 가끔 빠져서 1회 재시도가 실제로 필요했습니다.
   - 장치가 연속 프레임을 놓치면 `settle_ms`를 둡니다 (WalkPlay 20 ms, DAC 설정 변경 뒤 700 ms).
   - 앞 응답을 보고 정해지는 요청(밴드 수를 읽은 뒤의 밴드 읽기 등)은 `take_requests`로 넘깁니다. 러너는 요청마다(초기 조회, 설정 변경, EQ 적용) 이것을 불러 먼저 보냅니다.
+  - 공식 앱이 연결해 있는 동안 하트비트를 보내면 `Driver::keepalive`로 주기와 요청을 돌려줍니다. 러너가 초기 조회 뒤 그 주기로 보냅니다 (TOPPING).
+    연결을 끊을 때 보내는 명령은 뜻을 확인하기 전에는 보내지 않습니다 (TOPPING `1111`).
   - 공식 앱이 장치 설명자의 출력 리포트 길이까지 채워 보내는데 그 길이를 모르면 `Packet::HidOutputPadded`로 플랫폼에 맡깁니다 (FiiO 어댑터 경로).
 - **입력 (`handle_input(report_id, data)`):** 다른 리포트 ID(미디어 키 등)는 무시합니다.
 - **쓰기 (`set`):** 여러 필드를 한 프레임에 쓰는 장비는 read-modify-write로 씁니다. 현재 값을 모르면 `NotReady`를 돌려줍니다.
@@ -180,4 +184,6 @@
 | 백그라운드 탭의 타이머 지연 | 대기 시간이 1초로 늘어남 | 동작에는 문제없음. 로그 해석할 때만 참고 |
 | 커뮤니티 자료의 밴드 수가 틀림 | devicePEQ는 FiiO FX17·FP3·OAK NANO를 10밴드, TINY A/B·JIEZI를 5밴드로 적었지만 제품 페이지는 8밴드, 10밴드 | 밴드 수는 제품 페이지에서 확인하고, 드라이버는 장치가 보고한 밴드 수가 모델과 다르면 EQ를 건드리지 않기 (FiiO 드라이버의 밴드 수 검사) |
 | 공식 앱이 PID가 아니라 product string으로 모델을 고름 | FiiO Control은 VID `0x2972` 전체를 열고 `HIDDevice.productName`으로 모델을 정함. 대부분의 PID는 공개 자료에 없음 | `name_filters`와 `product_names`로 식별. 필터는 공식 앱의 목록에서 부트로더·복구 장치를 뺀 것만 |
+| 같은 PID, 모델마다 다른 명령 표 | TOPPING은 DX1 II·DX5 II·E50 II·DX9 Discrete·D900이 `152A:8750` 하나를 같이 쓰고, `0x7127`이 DX5 II에서는 장치 이름, D900에서는 USB 선택, `0x712E`가 DX5 II에서는 펌웨어 업데이트, E50 II에서는 장면 저장 | product string 규칙으로 모델을 먼저 정하고, 명령 표와 금지 명령 목록은 모델 파일과 모델 문서에 두기. 공통 층에는 모델과 상관없는 명령만 |
+| 공식 앱 안에서 해석이 엇갈림 | TOPPING PEQ 필터 종류 번호 2–5를 한 모듈은 LP·HP·LS·HS, 다른 모듈은 LS·HS·LP·HP로 읽음 | 확인될 때까지 사용자가 그 값을 고르지 못하게 하고, 장치에서 읽은 값은 그대로 되돌려 쓰기 |
 | 커뮤니티 구현의 명령 이름이 틀림 | devicePEQ는 FiiO BTR17·K17·K19의 "저장"을 `0x21`로 적었지만 공식 앱에서 `0x21`은 공장 초기화 | 명령의 뜻은 공식 앱으로 확인. 커뮤니티 구현의 명령은 공식 앱이 같은 용도로 보낼 때만 씀 |

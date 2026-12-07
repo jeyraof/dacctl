@@ -36,6 +36,30 @@ pub enum SettingId {
     ScreenOffKeyLock,
     ScreenRotation,
     ScreenTimeout,
+    /// Brightness of the device's screen. Choices are per model.
+    ScreenBrightness,
+    /// What the device's screen shows at rest, such as the normal page, a VU meter or a spectrum.
+    /// Choices are per model.
+    HomeScreen,
+    /// Ambient lighting of the device. Choices are per model.
+    AmbientLight,
+    /// Selected audio input. Choices are per model.
+    Input,
+    /// Selected audio output. Choices are per model.
+    Output,
+    /// `1` mutes the output.
+    Mute,
+    /// Absolute polarity of the output. Choices are per model (normal, inverted).
+    Polarity,
+    /// Headphone crossfeed. Choices are per model.
+    Crossfeed,
+    /// The reading a device's segment display keeps showing, such as the volume or the sample rate (unlike
+    /// [`SettingId::HomeScreen`], which picks a page of a graphic screen). Choices are per model.
+    ResidentDisplay,
+    /// Idle time before the device goes to standby by itself. Choice values are per model (minutes, `0` never).
+    AutoStandby,
+    /// `1` lets the device's infrared remote control it.
+    RemoteControl,
     /// Language of the device's own screen. Choice values are per model.
     DeviceLanguage,
     /// Accent colour of the device's screen. Choices are per model.
@@ -53,7 +77,7 @@ pub enum SettingId {
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 24] = [
+    pub const ALL: [SettingId; 35] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -71,6 +95,17 @@ impl SettingId {
         SettingId::ScreenOffKeyLock,
         SettingId::ScreenRotation,
         SettingId::ScreenTimeout,
+        SettingId::ScreenBrightness,
+        SettingId::HomeScreen,
+        SettingId::AmbientLight,
+        SettingId::Input,
+        SettingId::Output,
+        SettingId::Mute,
+        SettingId::Polarity,
+        SettingId::Crossfeed,
+        SettingId::ResidentDisplay,
+        SettingId::AutoStandby,
+        SettingId::RemoteControl,
         SettingId::DeviceLanguage,
         SettingId::ThemeColor,
         SettingId::ThemeMode,
@@ -100,6 +135,17 @@ impl SettingId {
             SettingId::ScreenOffKeyLock => "screen_off_key_lock",
             SettingId::ScreenRotation => "screen_rotation",
             SettingId::ScreenTimeout => "screen_timeout",
+            SettingId::ScreenBrightness => "screen_brightness",
+            SettingId::HomeScreen => "home_screen",
+            SettingId::AmbientLight => "ambient_light",
+            SettingId::Input => "input",
+            SettingId::Output => "output",
+            SettingId::Mute => "mute",
+            SettingId::Polarity => "polarity",
+            SettingId::Crossfeed => "crossfeed",
+            SettingId::ResidentDisplay => "resident_display",
+            SettingId::AutoStandby => "auto_standby",
+            SettingId::RemoteControl => "remote_control",
             SettingId::DeviceLanguage => "device_language",
             SettingId::ThemeColor => "theme_color",
             SettingId::ThemeMode => "theme_mode",
