@@ -1,13 +1,15 @@
 import type { HidLink, InputListener } from "../link.ts";
 import type { Simulators } from "./index.ts";
 
-/** SHANLING simulators, by model id. The UA6 and UA6 II speak the "AA 55" protocol (docs/protocols/shanling/aa55.md). */
+/** SHANLING simulators, by model id. The UA6, UA6 II, UA7 and UA1 II speak the "AA 55" protocol (docs/protocols/shanling/aa55.md). */
 export const SIMULATORS: Simulators = {
   "shanling.ua6": { create: () => new MockAa55Link("ua6") },
   "shanling.ua6-ii": { create: () => new MockAa55Link("ua6-ii") },
+  "shanling.ua7": { create: () => new MockAa55Link("ua7") },
+  "shanling.ua1-ii": { create: () => new MockAa55Link("ua1-ii") },
 };
 
-export type Aa55Model = "ua6" | "ua6-ii";
+export type Aa55Model = "ua6" | "ua6-ii" | "ua7" | "ua1-ii";
 
 const REPORT_ID = 0x01;
 const FRAME_LEN = 40;
@@ -40,6 +42,19 @@ const PROFILES: Record<Aa55Model, Aa55Profile> = {
     pages: { 1: [1, 2, 3, 4], 2: [6, 9, 7, 5], 3: [10, 12, null, null] },
     values: { 1: 40, 2: 1, 3: 0, 4: -2, 5: 0, 6: 8, 7: 0, 9: 15, 10: 1, 12: 4 },
   },
+  // UA7 (ua7.md): 11 is the tube switch and 21 the DRE switch, which its app hides; page 3 byte 4 is unknown.
+  // Values are made up.
+  ua7: {
+    version: [0x01, 0x00, 0x05],
+    pages: { 1: [1, 2, 3, 4], 2: [6, 9, 7, 5], 3: [8, null, 11, 21] },
+    values: { 1: 35, 2: 0, 3: 6, 4: 0, 5: 0, 6: 6, 7: 0, 8: 0, 9: 30, 11: 1, 21: 0 },
+  },
+  // UA1 II (ua1-ii.md): 21 is the screen offset (50–60). Values are made up.
+  "ua1-ii": {
+    version: [0x01, 0x00, 0x02],
+    pages: { 1: [1, 2, 3, 4], 2: [6, 9, 7, null], 3: [21, null, null, null] },
+    values: { 1: 30, 2: 0, 3: 0, 4: 0, 6: 5, 7: 0, 9: 20, 21: 55 },
+  },
 };
 
 /** The protocol's checksum: the bitwise NOT of the low byte of the sum. */
@@ -50,7 +65,7 @@ export function checksum(bytes: ArrayLike<number>): number {
 }
 
 /**
- * Simulated SHANLING UA6 or UA6 II, for UI work without hardware and for tests.
+ * Simulated SHANLING UA6, UA6 II, UA7 or UA1 II, for UI work without hardware and for tests.
  *
  * It takes 40-byte frames on report `0x01` (`AA 55 10 setting value 01 … checksum`), answers a page read
  * (setting `FF`) with `AA 55 <0x20 + page> v0 v1 v2 v3 00`, and stores a write and echoes it as

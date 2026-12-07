@@ -6,7 +6,11 @@
 //! for it (`name_filters`) and its USB product string.
 
 pub mod aa55;
+#[cfg(test)]
+mod aa55_testing;
+pub mod ua1_ii;
 pub mod ua6;
+pub mod ua7;
 
 use crate::model::{DeviceModel, UnsupportedModel};
 
@@ -17,6 +21,9 @@ pub const VENDOR_ID: u16 = 0x20B1;
 /// product string. Which PID each model has is not known.
 pub const PRODUCT_ID_UA6_A: u16 = 0x3039;
 pub const PRODUCT_ID_UA6_B: u16 = 0x303A;
+/// The PIDs the official app opens for the UA7 and the UA1 II.
+pub const PRODUCT_ID_UA7: u16 = 0x3021;
+pub const PRODUCT_ID_UA1_II: u16 = 0x3033;
 
 /// SHANLING models, in the order the web app lists them. The registry picks this list up.
 // One model per line, so that changes adding models touch separate lines.
@@ -24,6 +31,8 @@ pub const PRODUCT_ID_UA6_B: u16 = 0x303A;
 pub(crate) static MODELS: &[&DeviceModel] = &[
     &ua6::UA6,
     &ua6::UA6_II,
+    &ua7::UA7,
+    &ua1_ii::UA1_II,
 ];
 
 /// Why the vendor-request models are not supported (official app, see `docs/protocols/README.md`), and the

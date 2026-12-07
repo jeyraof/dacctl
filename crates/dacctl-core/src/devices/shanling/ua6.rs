@@ -13,19 +13,19 @@ use super::{PRODUCT_ID_UA6_A, PRODUCT_ID_UA6_B, VENDOR_ID};
 const UA6_FILTERS: &[HidFilter] =
     &[HidFilter::product(VENDOR_ID, PRODUCT_ID_UA6_A), HidFilter::product(VENDOR_ID, PRODUCT_ID_UA6_B)];
 
-const fn choice(value: i32, key: &'static str, label: &'static str) -> Choice {
+pub(super) const fn choice(value: i32, key: &'static str, label: &'static str) -> Choice {
     Choice { value, key, label }
 }
 
-const fn spec(id: SettingId, label: &'static str, kind: SettingKind) -> SettingSpec {
+pub(super) const fn spec(id: SettingId, label: &'static str, kind: SettingKind) -> SettingSpec {
     SettingSpec { id, label, kind, unit: Unit::NONE }
 }
 
-const fn field(id: SettingId, command: u8, codec: Codec) -> Field {
+pub(super) const fn field(id: SettingId, command: u8, codec: Codec) -> Field {
     Field { id, command, codec }
 }
 
-const GAIN: &[Choice] = &[choice(0, "low", "Low"), choice(1, "high", "High")];
+pub(super) const GAIN: &[Choice] = &[choice(0, "low", "Low"), choice(1, "high", "High")];
 
 /// The UA6 has four DACs; the app's switch reads Dual when off and Quad when on.
 const UA6_DAC_MODE: &[Choice] = &[choice(0, "dual", "Dual DAC"), choice(1, "quad", "Quad DAC")];
@@ -33,7 +33,7 @@ const UA6_DAC_MODE: &[Choice] = &[choice(0, "dual", "Dual DAC"), choice(1, "quad
 const UA6_II_DAC_MODE: &[Choice] = &[choice(0, "quad", "Quad DAC"), choice(1, "octo", "Octo DAC")];
 
 /// Names as in the official app (`getDigitalFilterList`), which numbers them F0 to F4.
-const FILTERS: &[Choice] = &[
+pub(super) const FILTERS: &[Choice] = &[
     choice(0, "sharp", "Sharp Roll-off (F0)"),
     choice(1, "slow", "Slow Roll-off (F1)"),
     choice(2, "low_delay_sharp", "Low Delay Sharp Roll-off (F2)"),
@@ -43,16 +43,16 @@ const FILTERS: &[Choice] = &[
 
 /// The app's "Button function settings": the buttons change the UA6's own volume, send volume keys to the
 /// phone, or skip tracks.
-const BUTTON_FUNCTION: &[Choice] = &[
+pub(super) const BUTTON_FUNCTION: &[Choice] = &[
     choice(0, "dac_volume", "DAC Volume +/-"),
     choice(1, "system_volume", "System Volume +/-"),
     choice(2, "prev_next_track", "Previous/Next Track"),
 ];
 
-const UA6_ROTATION: &[Choice] =
+pub(super) const UA6_ROTATION: &[Choice] =
     &[choice(0, "deg_0", "0°"), choice(1, "deg_90", "90°"), choice(2, "deg_180", "180°"), choice(3, "deg_270", "270°")];
 /// The app hides 90° and 270° on the UA6 II and sends 1 for 180°.
-const UA6_II_ROTATION: &[Choice] = &[choice(0, "deg_0", "0°"), choice(1, "deg_180", "180°")];
+pub(super) const UA6_II_ROTATION: &[Choice] = &[choice(0, "deg_0", "0°"), choice(1, "deg_180", "180°")];
 
 /// Seconds, in the app's order; 0 turns the screensaver off.
 const SCREENSAVER: &[Choice] = &[
@@ -140,7 +140,7 @@ const UA6_II_FIELDS: &[Field] = &[
     field(SettingId::ThemeMode, 12, Codec::Unsigned),
 ];
 
-const PAGE_1: Page = Page {
+pub(super) const PAGE_1: Page = Page {
     number: 1,
     values: [Some(SettingId::Volume), Some(SettingId::Gain), Some(SettingId::DigitalFilter), Some(SettingId::Balance)],
 };
