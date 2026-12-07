@@ -33,7 +33,7 @@ SHANLING USB DAC·앰프를 무엇으로 제어하는지, 모델마다 어떤 �
 | UA6, UA6 II | `Shanling UA6`, `Shanling UA6 II` | `0x3039`, `0x303A` (두 모델 모두 둘 다 받음. product string으로 구분, `isUa6II`) | `UA6Activity` (`UA6Manager`는 보내는 데 쓰지 않음) | 인터페이스 2의 인터럽트 엔드포인트, 41바이트 `01 AA 55 …` 프레임, 9바이트 입력 ([AA 55 HID](aa55.md)) | **지원 (L2)** |
 | UA7 | `Shanling UA7` | `0x3021` | `Xi2Activity` | AA 55 (같은 프레임) | 다음 단계 |
 | UA1 II | `Shanling UA1 II` | `0x3033` | `UA1SecActivity` | AA 55 | 다음 단계 |
-| H7, H5, H2, H0, EH3 | `Shanling H7`, `Shanling H5`, `Shanling H2`, `Shanling H0`, `Shanling EH3` | `0x301F` (함께 씀) | `H7_USBControl`/`H7Manager`, `H0Activity`/`H0Manager`, `EH3_USBActivity`/`EH3Manager` | 인터페이스 4(H2는 3)의 인터럽트 엔드포인트, 8바이트 `C7 A3 …` 프레임 | 다음 단계 |
+| H7, H5, H2, H0, EH3 | `Shanling H7`, `Shanling H5`, `Shanling H2`, `Shanling H0`, `Shanling EH3` | `0x301F` (함께 씀) | `H7_USBControl`/`H7Manager`(H7, H5, H2), `H0Activity`/`H0Manager`, `EH3_USBActivity`/`EH3Manager` | 인터페이스 4(H2는 3)의 인터럽트 엔드포인트, 리포트 ID 없는 8바이트 `C7 A3 …` 프레임 ([C7 A3 HID](c7a3.md)) | **지원 (L2)**: [H7](h7.md), [H5](h5.md), [H2](h2.md), [H0](h0.md), [EH3](eh3.md) |
 | EH50 | `Shanling EH50` | `0x301F` | `P1Activity`/`P1UsbController` | 인터페이스 3, 리포트 3(41바이트 `03 AA 55 …`, AA 55와 같은 틀에 byte 5가 `00`) + 리포트 1(64바이트 텍스트 명령, PEQ) | 다음 단계 |
 | UA1 | `Shanling UA1` | `0x302F` | `UA1Control` | USB 벤더 요청 (아래) | 지원하지 않음 |
 | UA1 Pro | `Shanling UA1 Pro` | `0x302E` | `UA1ProControl` | USB 벤더 요청 | 지원하지 않음 |

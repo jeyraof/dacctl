@@ -55,10 +55,12 @@ pub enum SettingId {
     /// What the device's buttons do, such as change its own volume, send volume keys to the host or skip
     /// tracks. Choices are per model.
     ButtonFunction,
+    /// Idle time after which a battery-powered device switches itself off. Choice values are per model.
+    AutoPowerOff,
 }
 
 impl SettingId {
-    pub const ALL: [SettingId; 26] = [
+    pub const ALL: [SettingId; 27] = [
         SettingId::Volume,
         SettingId::Balance,
         SettingId::Gain,
@@ -85,6 +87,7 @@ impl SettingId {
         SettingId::EqPreset,
         SettingId::ScreenBrightness,
         SettingId::ButtonFunction,
+        SettingId::AutoPowerOff,
     ];
 
     /// Stable string key for serialization, presets and i18n lookups.
@@ -116,6 +119,7 @@ impl SettingId {
             SettingId::EqPreset => "eq_preset",
             SettingId::ScreenBrightness => "screen_brightness",
             SettingId::ButtonFunction => "button_function",
+            SettingId::AutoPowerOff => "auto_power_off",
         }
     }
 

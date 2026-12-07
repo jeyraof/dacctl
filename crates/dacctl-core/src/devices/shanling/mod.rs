@@ -6,6 +6,10 @@
 //! for it (`name_filters`) and its USB product string.
 
 pub mod aa55;
+pub mod c7a3;
+pub mod eh3;
+pub mod h0;
+pub mod h7;
 pub mod ua6;
 
 use crate::model::{DeviceModel, UnsupportedModel};
@@ -18,12 +22,21 @@ pub const VENDOR_ID: u16 = 0x20B1;
 pub const PRODUCT_ID_UA6_A: u16 = 0x3039;
 pub const PRODUCT_ID_UA6_B: u16 = 0x303A;
 
+/// The PID the official app opens for the H7, H5, H2, H0 and EH3 (and the EH50 and UA1s), which it tells
+/// apart by the product string.
+pub const PRODUCT_ID_H_SERIES: u16 = 0x301F;
+
 /// SHANLING models, in the order the web app lists them. The registry picks this list up.
 // One model per line, so that changes adding models touch separate lines.
 #[rustfmt::skip]
 pub(crate) static MODELS: &[&DeviceModel] = &[
     &ua6::UA6,
     &ua6::UA6_II,
+    &h7::H7,
+    &h7::H5,
+    &h7::H2,
+    &h0::H0,
+    &eh3::EH3,
 ];
 
 /// Why the vendor-request models are not supported (official app, see `docs/protocols/README.md`), and the

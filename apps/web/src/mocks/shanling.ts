@@ -1,10 +1,12 @@
 import type { HidLink, InputListener } from "../link.ts";
 import type { Simulators } from "./index.ts";
+import { SIMULATORS as C7A3 } from "./shanling-c7a3.ts";
 
 /** SHANLING simulators, by model id. The UA6 and UA6 II speak the "AA 55" protocol (docs/protocols/shanling/aa55.md). */
 export const SIMULATORS: Simulators = {
   "shanling.ua6": { create: () => new MockAa55Link("ua6") },
   "shanling.ua6-ii": { create: () => new MockAa55Link("ua6-ii") },
+  ...C7A3,
 };
 
 export type Aa55Model = "ua6" | "ua6-ii";
