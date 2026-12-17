@@ -5,7 +5,8 @@
 //! Frames are `[AA 0A | BB 0B, seq_hi, seq_lo, cmd, len, payload…, crc8, EE]`. `AA 0A` writes and `BB 0B`
 //! reads; replies start with `BB 0B` and are told apart by the command byte. The official app sends frames
 //! in one of two ways, and each model's [`Profile`] says which: zero-padded to the output report, or exactly
-//! as long as the frame; writes awaited or not. A BTR25 answers on report `0x07` with sequence `00 00` and
+//! as long as the frame; writes awaited or not. A BTR15's unnumbered HID interface takes the official `zt()`
+//! raw frames verbatim (sequence `00 00`, CRC slot `00`, no padding). A BTR25 answers on report `0x07` with sequence `00 00` and
 //! CRC `00`, and echoes each write as an `AA 0A` frame. Its writes wait for that echo and are resent without
 //! it: a BTR25 once dropped a band write.
 //!
@@ -52,6 +53,9 @@ const INIT_READS: &[u8] = &[CMD_EQ_SWITCH, CMD_EQ_BAND_COUNT, CMD_EQ_PRESET, CMD
 const EQ_READS: &[u8] = &[CMD_EQ_BAND_COUNT, CMD_EQ_PRESET, CMD_EQ_GLOBAL_GAIN];
 /// The EQ switch alone, for models that read the rest only with the EQ on.
 const SWITCH_READ: &[u8] = &[CMD_EQ_SWITCH];
+/// Reads that skip the band-count query, for a model whose band count is known but whose device does not
+/// answer `0x18` (BTR15): global gain, then preset; the bands are queued from the known count.
+const PRESET_GAIN_READS: &[u8] = &[CMD_EQ_GLOBAL_GAIN, CMD_EQ_PRESET];
 
 /// How a model speaks the protocol, as the official app treats it. Each model file defines one and opens
 /// [`FiioDriver`] with it.
@@ -89,6 +93,9 @@ pub enum Padding {
     ReportSize,
     /// Exactly the frame, `8 + payload` bytes, as the official app's legacy path sends them.
     None,
+    /// The official `zt()` raw frame, `8 + payload` bytes: sequence `00 00` and CRC slot `00`, unpadded. Padded
+    /// 32-byte frames glitched the USB audio on a tested BTR15; its interface takes these raw frames (report 0).
+    Raw,
 }
 
 /// How a write is confirmed.
@@ -140,6 +147,17 @@ impl EqSwitch {
 pub fn crc8(data: &[u8]) -> u8 {
     data.iter()
         .fold(0u8, |crc, &byte| (0..8).fold(crc ^ byte, |c, _| if c & 1 != 0 { (c >> 1) ^ 0x8C } else { c >> 1 }))
+}
+
+/// One official `zt()` frame, without padding: sequence `00 00` and CRC slot `00`.
+fn frame_zero(head: [u8; 2], cmd: u8, payload: &[u8]) -> Vec<u8> {
+    let len = u8::try_from(payload.len()).expect("payload too long");
+    let mut out = Vec::with_capacity(payload.len() + FRAME_OVERHEAD);
+    out.extend_from_slice(&head);
+    out.extend([0, 0, cmd, len]);
+    out.extend_from_slice(payload);
+    out.extend([0, END]);
+    out
 }
 
 /// One frame, without padding.
@@ -240,8 +258,10 @@ pub struct FiioDriver {
     /// Set while the next EQ switch reply decides whether to read the rest of the EQ ([`EQ_READS`]): at
     /// connect for models whose reads need the EQ on, and after turning the EQ on.
     reads_after_switch: Cell<bool>,
-    /// Bands still to read, after a band count reply.
+    /// Bands still to read, after a band count reply or from a known band count.
     band_reads: VecDeque<u8>,
+    /// Band count for a model that does not answer the band-count query (BTR15).
+    known_band_count: Option<u8>,
     eq_on: Option<bool>,
     preset: Option<u32>,
     /// EQ global gain, tenths of a dB.
@@ -267,11 +287,22 @@ impl FiioDriver {
             reads: Cell::new(&[]),
             reads_after_switch: Cell::new(false),
             band_reads: VecDeque::new(),
+            known_band_count: None,
             eq_on,
             preset: None,
             global_gain: None,
             bands: Vec::new(),
         }
+    }
+
+    /// Use a band count the model knows, skipping the device's band-count query. For devices that do not
+    /// answer `0x18` (BTR15). The bands are read before the preset and global gain, like the normal path
+    /// after a band-count reply.
+    pub fn with_band_count(mut self, count: u8) -> Self {
+        self.known_band_count = Some(count);
+        self.bands = vec![None; usize::from(count)];
+        self.band_reads = (0..count).collect();
+        self
     }
 
     fn next_seq(&self) -> u16 {
@@ -283,15 +314,16 @@ impl FiioDriver {
     /// The next frame, padded as the profile says.
     fn packet(&self, head: [u8; 2], cmd: u8, payload: &[u8]) -> Packet {
         let report_id = self.profile.report_id;
-        let mut data = frame(head, self.next_seq(), cmd, payload);
         match self.profile.padding {
+            Padding::Raw => Packet::HidOutput { report_id, data: frame_zero(head, cmd, payload) },
             Padding::Fixed(len) => {
+                let mut data = frame(head, self.next_seq(), cmd, payload);
                 assert!(data.len() <= len, "frame longer than the report");
                 data.resize(len, 0);
                 Packet::HidOutput { report_id, data }
             }
-            Padding::ReportSize => Packet::HidOutputPadded { report_id, data },
-            Padding::None => Packet::HidOutput { report_id, data },
+            Padding::ReportSize => Packet::HidOutputPadded { report_id, data: frame(head, self.next_seq(), cmd, payload) },
+            Padding::None => Packet::HidOutput { report_id, data: frame(head, self.next_seq(), cmd, payload) },
         }
     }
 
@@ -393,12 +425,16 @@ impl Driver for FiioDriver {
 
     fn init_requests(&self) -> Vec<Request> {
         let switch = self.profile.eq_switch;
-        let reads = match switch {
-            EqSwitch::Fixed => EQ_READS,
-            _ if switch.reads_need_on() => SWITCH_READ,
-            _ => INIT_READS,
+        let reads = if self.known_band_count.is_some() {
+            PRESET_GAIN_READS
+        } else {
+            match switch {
+                EqSwitch::Fixed => EQ_READS,
+                _ if switch.reads_need_on() => SWITCH_READ,
+                _ => INIT_READS,
+            }
         };
-        self.reads_after_switch.set(switch.reads_need_on());
+        self.reads_after_switch.set(self.known_band_count.is_none() && switch.reads_need_on());
         self.reads.set(&reads[1..]);
         vec![self.get(reads[0], &[])]
     }
